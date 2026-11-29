@@ -1,7 +1,8 @@
-# Liq Terminal (V61)
+# Liq Terminal (V62)
 
 Un terminal **local**, qui tourne uniquement sur ton PC. Il rassemble :
 
+- **Positions sans chiffres sur le graphique** (V62) : seulement les zones d'objectif et de stop ; double-clic sur la position pour afficher ou cacher ses chiffres (voir « V62 » plus bas).
 - **VWAP ancrés avec bandes et menu des éléments rangé par module** (V61) : semaine, semaine passée, mois, trimestre, trimestre passé et années, chacun avec sa bande colorée pâle sous les bougies ; menu « ＋ Éléments » en cartes sur plusieurs colonnes (voir « V61 » plus bas).
 - **Positions longue et courte dans les dessins** (V60) : objectif et stop avec leur couleur chacun, ratio, quantité et dollars pour le montant risqué, et le résultat sur les bougies (voir « V60 » plus bas).
 - **La vue TPO comme celle de TradingView** (V59) : un seul graphique avec le prix en ligne, un profil par séance (POC prolongé, zone de valeur, première heure, ouverture et clôture), les VWAP glissants 7 et 30 jours en escalier, et la fusion des séances (voir « V59 » plus bas).
@@ -148,6 +149,18 @@ En bas de l'onglet, le **journal des poches balayées** indique, pour chaque poc
 - **Contenu du message.** Chaque message contient les probabilités : chance d'atteinte en 24 h et rebond comparé au hasard.
 - **Démarrage.** Au démarrage, le terminal envoie un seul résumé, sans rafale. Il envoie au maximum 6 alertes par heure.
 - **Condition.** Le terminal doit tourner, donc le PC doit être allumé.
+
+## Ce qui est nouveau en V62 : les positions ne cachent plus le graphique
+
+Les positions longue et courte des outils de dessin n'écrivent plus leurs chiffres sur le graphique : on ne voit que la **zone d'objectif** et la **zone de stop** autour de l'entrée.
+
+- **Double-clic sur la position** : les chiffres apparaissent (objectif, stop, ratio, quantité, ce qu'est devenue la position).
+- **Encore un double-clic** : ils disparaissent.
+- Le bouton **« ⓘ Infos »** de la barre de la position fait la même chose.
+- Chaque position garde son choix, même après avoir rechargé la page.
+- Le texte qu'on écrit soi-même sur une position (bouton « T Texte ») reste affiché.
+- Une position choisie montre toujours ses prix (entrée, objectif, stop) sur l'échelle de droite, en dehors du graphique.
+- La zone devient plus foncée quand l'objectif ou le stop est touché, même sans les chiffres.
 
 ## Ce qui est nouveau en V61 : VWAP ancrés avec bandes, et un menu des éléments rangé par module
 

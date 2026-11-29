@@ -51,7 +51,7 @@ out.longStop = info(pos('long', 91, 100, 110, 95, 0));         // après l'heure
 out.shortTp = info(pos('short', 91, 100, 94, 105, 0));          // courte : le plus bas 92 atteint l'objectif 94
 out.wait = info(pos('long', 85, 120, 130, 115, 0));             // le prix n'atteint jamais l'entrée
 out.open = info(pos('long', 96, 100, 120, 80, 0));              // entrée touchée, ni objectif ni stop
-const it = pos('long', 85, 100, 110, 95, 50);
+const it = Object.assign(pos('long', 85, 100, 110, 95, 50), {info: true});   // V62 : chiffres affichés (double-clic)
 T.store.s.SOLUSDT = [it];
 const g = T.geom(it, G);
 out.labels = g.plabs.map(b => b.lines.join(' / '));

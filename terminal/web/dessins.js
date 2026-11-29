@@ -12,6 +12,8 @@
 // couleur ; étiquettes : prix et écart en %, ratio risque / rendement, quantité et gains / pertes en dollars pour le montant risqué (repris
 // du réglage « je risque … $ par idée » de la page Historique), et ce qu'est devenue la position sur les bougies (en attente de l'entrée,
 // en cours, objectif atteint, stop touché). Poignées : entrée, objectif, stop, largeur.
+// V62 : ces chiffres ne s'écrivent plus sur le graphique par défaut (seulement les deux zones) : double-clic sur la position (ou bouton
+// « ⓘ Infos » de sa barre) pour les afficher, encore un double-clic pour les cacher. Gardé pour chaque position (champ info).
 // V59 : aussi sur le graphique de la vue TPO (mêmes dessins : une seule liste partagée par tous les graphiques). Un graphique autre que le
 // principal donne ses bougies par dReady() (données prêtes), dPer() (secondes par bougie) et dBar(t) (plus haut, plus bas, clôture).
 class Dessins {
@@ -287,13 +289,19 @@ class Dessins {
       return {x0, y0, x1: x0 + w, y1: y0 + h, lines, bg};
     };
     const cx = (P.l + P.r) / 2, upT = P.yt < P.ye;
+    g.pinfo = I;
+    if (!it.info) {                                                   // V62 : rien d'écrit sur le graphique tant qu'on ne double-clique pas sur la position
+      g.plabs = it.label ? [mk([String(it.label).split('\n')[0]], cx, P.ye - 10, true, 'rgba(18,21,28,0.92)')] : [];   // seulement le texte qu'on y a écrit soi-même
+      g.plabs.forEach(b => g.boxes.push([b.x0, b.y0, b.x1, b.y1]));
+      return;
+    }
     const tl = mk([`Objectif ${f(it.tp)} (${Dessins.pctTxt(I.tpPct)})${I.qty ? ' · +' + Dessins.money(I.gain) : ''}`], cx, P.yt, !upT, it.tpColor);
     const sl = mk([`Stop ${f(it.sl)} (${Dessins.pctTxt(I.slPct)})${I.qty ? ' · −' + Dessins.money(I.risk) : ''}`], cx, P.ys, upT, it.slColor);
     const mid = [];
     if (it.label) mid.push(String(it.label).split('\n')[0]);
     mid.push(`Ratio ${I.rr.toFixed(2).replace('.', ',')}${I.qty ? ` · ${Dessins.qtyTxt(I.qty)} ${base} (${Dessins.money(I.qty * it.p)})` : ''}`, ST[I.st]);
     const ml = mk(mid, cx, P.ye - (mid.length * 14 + 6) / 2 - 3, true, 'rgba(18,21,28,0.92)');
-    g.plabs = [tl, sl, ml]; g.pinfo = I;
+    g.plabs = [tl, sl, ml];
     g.plabs.forEach(b => g.boxes.push([b.x0, b.y0, b.x1, b.y1]));
   }
   // V60 : l'objectif reste du bon côté de l'entrée, le stop de l'autre (au moins 0,01 % d'écart)
@@ -559,7 +567,10 @@ class Dessins {
     const pt = this.rel(e), hit = this.inPlot(pt, G) ? this.hit(pt, G) : null;
     if (!hit) return;
     e.preventDefault(); e.stopPropagation();
-    const it = this.get(hit.id); if (it) { this.select(it.id); this.edit(it); }
+    const it = this.get(hit.id); if (!it) return;
+    this.select(it.id);
+    if (Dessins.isPos(it)) this.change(it, 'info', !it.info);         // V62 : double-clic sur une position : ses chiffres apparaissent ou disparaissent
+    else this.edit(it);
   }
   ctxMenu(e) {
     if (!this.onChart(e) || this.store.hide) return;
@@ -726,11 +737,12 @@ class Dessins {
         btn('slColor', `<i class="dtsw" data-k="slColor" style="background:${it.slColor}"></i> Stop`, 'Couleur de la zone de stop') +
         btn('fill', `▧ ${Math.round((it.fill != null ? it.fill : 0.22) * 100)} %`, 'Opacité des deux zones') +
         btn('risk', it.risk > 0 ? 'Risque ' + Dessins.money(it.risk) : 'Risque $', 'Montant risqué (perte au stop) : donne la quantité à prendre et les gains et pertes en dollars') +
-        btn('flip', '⇅', T === 'long' ? 'Passer en position courte (objectif et stop inversés autour de l\'entrée)' : 'Passer en position longue (objectif et stop inversés autour de l\'entrée)') :
+        btn('flip', '⇅', T === 'long' ? 'Passer en position courte (objectif et stop inversés autour de l\'entrée)' : 'Passer en position longue (objectif et stop inversés autour de l\'entrée)') +
+        btn('info', 'ⓘ Infos', it.info ? 'Cacher les chiffres sur le graphique (double-clic sur la position aussi)' : 'Afficher les chiffres : objectif, stop, ratio, quantité (double-clic sur la position aussi)', on(it.info)) :
         btn('color', `<i class="dtsw" data-k="color" style="background:${it.color}"></i>`, 'Couleur')) +
       (line && !pos ? btn('w', `<i class="dtlw" style="height:${it.w || 1}px"></i>`, 'Épaisseur du trait') + btn('st', Dessins.stIcon(it.st), 'Style du trait : plein, tirets, pointillés') : '') +
       (T === 'rect' ? btn('fill', `▧ ${Math.round((it.fill || 0) * 100)} %`, 'Remplissage du rectangle') : '') +
-      btn('txt', T === 'text' ? 'Modifier' : 'T ' + (it.label ? 'Texte ✓' : 'Texte'), T === 'text' ? 'Modifier le texte (double-clic aussi)' : 'Écrire sur ce dessin (double-clic aussi)') +
+      btn('txt', T === 'text' ? 'Modifier' : 'T ' + (it.label ? 'Texte ✓' : 'Texte'), T === 'text' ? 'Modifier le texte (double-clic aussi)' : pos ? 'Écrire sur cette position' : 'Écrire sur ce dessin (double-clic aussi)') +
       (pos ? '' : btn('fs', `${it.fs || (T === 'text' ? 14 : 12)} px`, 'Taille du texte')) +
       (T === 'text' ? btn('bg', 'Fond', 'Fond sombre derrière le texte', on(it.bg)) + btn('bold', '<b>G</b>', 'Texte en gras', on(it.bold)) : '') +
       (T === 'trend' ? btn('extL', '⇤', 'Prolonger vers la gauche', on(it.extL)) + btn('extR', '⇥', 'Prolonger vers la droite', on(it.extR)) : '') +
@@ -810,6 +822,7 @@ class Dessins {
     const a = b.dataset.fa;
     if (['color', 'tpColor', 'slColor', 'risk', 'w', 'st', 'fill', 'fs'].includes(a)) return this.togglePop(a, b, it);
     if (a === 'flip') return this.flip(it);
+    if (a === 'info') return this.change(it, 'info', !it.info);
     if (a === 'txt') return this.edit(it);
     if (['extL', 'extR', 'lock', 'bg', 'bold'].includes(a)) return this.change(it, a, !it[a]);
     if (a === 'axis') return this.change(it, 'axis', it.axis === false);
