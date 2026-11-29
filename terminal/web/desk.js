@@ -62,9 +62,11 @@ const Desk = (() => {
   const CATS = ['Niveaux', 'VWAP', 'Profils de volume', 'TPO', 'Volume et delta', 'Dérivés', 'Carnet et gros ordres', 'Options', 'Idées'];
   const CAT_SUB = {'Volume et delta': 'qui achète, qui vend', 'Dérivés': 'intérêt ouvert, funding, liquidations', 'Carnet et gros ordres': 'ordres en attente et exécutés'};
   // V61 : VWAP ancrés avec bandes : ancres proposées (celles de ton modèle TradingView cochées au départ)
-  const VB = [['W', 'semaine'], ['pW', 'semaine passée'], ['M', 'mois'], ['pM', 'mois passé'], ['Q', 'trimestre'], ['pQ', 'trimestre passé'], ['Y', 'année'], ['pY', 'année passée'], ['ppY', 'il y a deux ans']];
-  const VB_DEF = ['W', 'pW', 'M', 'Q', 'pQ', 'Y', 'pY', 'ppY'];
-  const vbKeys = s => Array.isArray(s.vbK) ? VB.map(v => v[0]).filter(k => s.vbK.includes(k)) : VB_DEF.slice();
+  const YR = new Date().getUTCFullYear();
+  const VB = [['W', 'semaine'], ['pW', 'semaine passée'], ['M', 'mois'], ['pM', 'mois passé'], ['Q', 'trimestre'], ['pQ', 'trimestre passé'], ['Y', 'année ' + YR], ['pY', String(YR - 1)], ['ppY', String(YR - 2)], ['pppY', String(YR - 3)]];   // V63 : les années écrites en chiffres, et une de plus
+  const VB_DEF = ['W', 'pW', 'M', 'Q', 'pQ', 'Y', 'pY', 'ppY', 'pppY'];
+  // V63 : une liste choisie avant la V63 reçoit l'année d'il y a trois ans en plus (une fois : dès qu'on coche ou décoche, la liste est la sienne)
+  const vbKeys = s => Array.isArray(s.vbK) ? VB.map(v => v[0]).filter(k => s.vbK.includes(k) || (k === 'pppY' && !s.vbV)) : VB_DEF.slice();
   const VIEWS = {main: 'Graphique', blank: 'Vierge', heat: 'Heatmap'};
   const PRESET = {main: {zones: true, sess: true, vwap: true, vol: true, plan: true}, blank: {}, heat: {heat: true, liqmap: false, big: true, vol: true, plan: true}};
   const VIEW_TF = {heat: '5m'};                                   // unité de temps de départ d'une vue (ensuite : la dernière choisie dans cette vue)
@@ -383,7 +385,7 @@ const Desk = (() => {
     chooser.addEventListener('change', e => {
       const t = e.target, s = curSet();
       if (t.dataset.wtog) { setPane(t.dataset.wtog, t.checked); return; }
-      if (t.dataset.vbk) { const cur = vbKeys(s); s.vbK = t.checked ? [...cur, t.dataset.vbk] : cur.filter(x => x !== t.dataset.vbk); changed(); return; }   // V61
+      if (t.dataset.vbk) { const cur = vbKeys(s); s.vbK = t.checked ? [...cur, t.dataset.vbk] : cur.filter(x => x !== t.dataset.vbk); s.vbV = 2; changed(); return; }   // V61 ; V63 : vbV
       if (t.dataset.chel) { if (t.checked) s.els[t.dataset.chel] = true; else delete s.els[t.dataset.chel]; changed([...PROF_KEYS, 'dom'].includes(t.dataset.chel)); }
       else if (t.dataset.copt) { s[t.dataset.copt] = ['absorbMode', 'fundMode', 'oiMode', 'oiColor', 'deltaUnit', 'cvdMode', 'cvdReset', 'gexScope', 'gexSrc', 'gexLevels', 'gexZones', 'gexBars', 'sizeMkt', 'sizeGroups', 'sizeReset', 'sizeScale', 'vpDelta', 'heatContrast', 'heatScale', 'vbMult', 'vbFill'].includes(t.dataset.copt) ? t.value : ['deltaCvd', 'deltaBars', 'deltaThr'].includes(t.dataset.copt) ? t.value === '1' : +t.value; changed(t.dataset.copt === 'vpDelta'); }
       else if (t.dataset.ptog != null) { LT.togglePlan(t.dataset.ptog); fillChooser(); }

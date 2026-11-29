@@ -1,7 +1,8 @@
-# Liq Terminal (V62)
+# Liq Terminal (V63)
 
 Un terminal **local**, qui tourne uniquement sur ton PC. Il rassemble :
 
+- **VWAP 2023 avec sa bande** (V63) : dans « VWAP ancrés avec bandes », avec 2026, 2025 et 2024 (voir « V63 » plus bas).
 - **Positions sans chiffres sur le graphique** (V62) : seulement les zones d'objectif et de stop ; double-clic sur la position pour afficher ou cacher ses chiffres (voir « V62 » plus bas).
 - **VWAP ancrés avec bandes et menu des éléments rangé par module** (V61) : semaine, semaine passée, mois, trimestre, trimestre passé et années, chacun avec sa bande colorée pâle sous les bougies ; menu « ＋ Éléments » en cartes sur plusieurs colonnes (voir « V61 » plus bas).
 - **Positions longue et courte dans les dessins** (V60) : objectif et stop avec leur couleur chacun, ratio, quantité et dollars pour le montant risqué, et le résultat sur les bougies (voir « V60 » plus bas).
@@ -149,6 +150,16 @@ En bas de l'onglet, le **journal des poches balayées** indique, pour chaque poc
 - **Contenu du message.** Chaque message contient les probabilités : chance d'atteinte en 24 h et rebond comparé au hasard.
 - **Démarrage.** Au démarrage, le terminal envoie un seul résumé, sans rafale. Il envoie au maximum 6 alertes par heure.
 - **Condition.** Le terminal doit tourner, donc le PC doit être allumé.
+
+## Ce qui est nouveau en V63 : le VWAP 2023 dans les VWAP ancrés avec bandes
+
+« VWAP ancrés avec bandes » a une ancre de plus : **l'année d'il y a trois ans** (2023 en 2026), avec sa bande, en gris bleuté.
+
+- Elle est cochée au départ.
+- Si tu avais déjà choisi tes ancres, 2023 est ajoutée une fois à ta liste. Tu peux la décocher, et ce choix est gardé.
+- Dans les réglages, les années sont écrites en chiffres : 2026, 2025, 2024, 2023.
+- Comme les autres années, la liste avance au 1er janvier : en 2027, ce seront 2027, 2026, 2025 et 2024.
+- Elle n'est calculée que si l'historique de la paire remonte jusque-là : oui pour BTC (depuis 2019) et SOL (depuis 2020), non pour PUMP.
 
 ## Ce qui est nouveau en V62 : les positions ne cachent plus le graphique
 

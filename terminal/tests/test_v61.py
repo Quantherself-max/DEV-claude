@@ -96,7 +96,7 @@ class ServiceTest(unittest.TestCase):
 class PageTest(unittest.TestCase):
     def test_element_and_settings(self):
         desk = read("desk.js")
-        for s in ("vwapb: ['VWAP ancrés avec bandes'", "'vwapY', 'avwap', 'vwapb',", "const VB_DEF = ['W', 'pW', 'M', 'Q', 'pQ', 'Y', 'pY', 'ppY'];",
+        for s in ("vwapb: ['VWAP ancrés avec bandes'", "'vwapY', 'avwap', 'vwapb',", "const VB_DEF = ['W', 'pW', 'M', 'Q', 'pQ', 'Y', 'pY', 'ppY'",
                   "data-vbk=", "sel('vbMult'", "sel('vbFill'", "'vbMult', 'vbFill'].includes(t.dataset.copt)", "vbK: vbKeys(s)"):
             self.assertIn(s, desk, s)
         panels = read("panels.js")

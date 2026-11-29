@@ -1563,7 +1563,7 @@ class Panel {
   // V61 : couleurs des VWAP ancrés avec bandes : vert pour la semaine et la semaine passée (comme le modèle TradingView), gris un peu teintés
   // pour les autres (pour qu'on les distingue sans que le graphique devienne un arc-en-ciel)
   static get BAND_COL() {
-    return {W: '#66bb6a', pW: '#a5d6a7', M: '#a8b8c8', pM: '#8fa1b3', Q: '#bdbdbd', pQ: '#9a9a9a', Y: '#d2c7b6', pY: '#aa9f92', ppY: '#8a8a8a'};
+    return {W: '#66bb6a', pW: '#a5d6a7', M: '#a8b8c8', pM: '#8fa1b3', Q: '#bdbdbd', pQ: '#9a9a9a', Y: '#d2c7b6', pY: '#aa9f92', ppY: '#8a8a8a', pppY: '#7f8b96'};   // V63 : pppY (il y a trois ans) gris bleuté
   }
   static hexA(c, a) { const n = parseInt(String(c).slice(1, 7), 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; }
   // V61 : bandes des VWAP ancrés (±1 ou ±2 écarts-types) : zones pâles SOUS les bougies, bords fins ; les plus longues ancres d'abord
@@ -1576,7 +1576,7 @@ class Panel {
     if (!r || !n) return;
     const i0 = Math.max(0, Math.floor(r.from) - 2), i1 = Math.min(n - 1, Math.ceil(r.to) + 2), xs = [];
     for (let i = i0; i <= i1; i++) xs[i] = ts.timeToCoordinate(S.times[i]);
-    const order = ['ppY', 'pY', 'Y', 'pQ', 'Q', 'pM', 'M', 'pW', 'W'], py = v => this.series.priceToCoordinate(v);
+    const order = ['pppY', 'ppY', 'pY', 'Y', 'pQ', 'Q', 'pM', 'M', 'pW', 'W'], py = v => this.series.priceToCoordinate(v);
     const show = S.bands.filter(b => (o.vbK || []).includes(b.key)).sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
     ctx.save(); ctx.beginPath(); ctx.rect(0, 0, L.plotW, bot); ctx.clip();
     show.forEach(b => {

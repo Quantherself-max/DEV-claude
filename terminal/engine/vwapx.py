@@ -100,12 +100,12 @@ def series(h1, chart_times, tf_ms, anchors, kinds=("D", "W", "M", "Y"), fine_fro
 
 
 # ---------- V61 : VWAP ancrés avec bandes (comme « Anchored VWAP with Bands » de TradingView) ----------
-BAND_KEYS = ("W", "pW", "M", "pM", "Q", "pQ", "Y", "pY", "ppY")
+BAND_KEYS = ("W", "pW", "M", "pM", "Q", "pQ", "Y", "pY", "ppY", "pppY")   # V63 : pppY, l'année d'il y a trois ans (2023 en 2026)
 
 
 def band_anchors(now_ms):
     """Ancres des VWAP avec bandes, à l'instant now_ms (UTC) : semaine (lundi 00 h), semaine passée, mois, mois passé, trimestre,
-    trimestre passé, année, et les deux années d'avant. [(clé, nom, ms)]. Chaque VWAP part de son ancre et continue jusqu'à maintenant."""
+    trimestre passé, année, et les trois années d'avant (V63 : la troisième ajoutée). [(clé, nom, ms)]. Chaque VWAP part de son ancre et continue jusqu'à maintenant."""
     d = datetime.fromtimestamp(now_ms / 1000.0, timezone.utc)
     day0 = int(datetime(d.year, d.month, d.day, tzinfo=timezone.utc).timestamp() * 1000)
     w = day0 - d.weekday() * DAY
@@ -115,7 +115,8 @@ def band_anchors(now_ms):
     pq = d.year * 12 + q0 - 4
     return [("W", "Semaine", w), ("pW", "Semaine passée", w - 7 * DAY), ("M", "Mois", ms(d.year, d.month)), ("pM", "Mois passé", ms(pm // 12, pm % 12 + 1)),
             ("Q", "Trimestre", ms(d.year, q0)), ("pQ", "Trimestre passé", ms(pq // 12, pq % 12 + 1)),
-            ("Y", str(d.year), ms(d.year, 1)), ("pY", str(d.year - 1), ms(d.year - 1, 1)), ("ppY", str(d.year - 2), ms(d.year - 2, 1))]
+            ("Y", str(d.year), ms(d.year, 1)), ("pY", str(d.year - 1), ms(d.year - 1, 1)), ("ppY", str(d.year - 2), ms(d.year - 2, 1)),
+            ("pppY", str(d.year - 3), ms(d.year - 3, 1))]
 
 
 def bands(h1, chart_times, tf_ms, anchors, fine_from=None, fine_ms=300_000):
