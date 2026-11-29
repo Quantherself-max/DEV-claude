@@ -14,6 +14,9 @@
 // en cours, objectif atteint, stop touché). Poignées : entrée, objectif, stop, largeur.
 // V62 : ces chiffres ne s'écrivent plus sur le graphique par défaut (seulement les deux zones) : double-clic sur la position (ou bouton
 // « ⓘ Infos » de sa barre) pour les afficher, encore un double-clic pour les cacher. Gardé pour chaque position (champ info).
+// V64 : suivi du trade comme sur TradingView : dès que le prix touche l'entrée, une zone plus foncée et un trait pointillé vont de la
+// bougie d'entrée au prix actuel (couleur de l'objectif si le trade gagne, du stop s'il perd), et s'arrêtent sur la bougie où l'objectif
+// ou le stop est touché. Le résultat en cours (en % et en dollars) s'ajoute aux chiffres du double-clic.
 // V59 : aussi sur le graphique de la vue TPO (mêmes dessins : une seule liste partagée par tous les graphiques). Un graphique autre que le
 // principal donne ses bougies par dReady() (données prêtes), dPer() (secondes par bougie) et dBar(t) (plus haut, plus bas, clôture).
 class Dessins {
@@ -225,6 +228,7 @@ class Dessins {
       g.hs.push({x: x1, y: ye, tk: 't1', pk: 'p', col: '#d6d6d6'}, {x: x1, y: yt, pk: 'tp', c: 'ns', col: it.tpColor}, {x: x1, y: ys, pk: 'sl', c: 'ns', col: it.slColor},
         {x: x2, y: ye, tk: 't2', c: 'ew', col: '#d6d6d6'});
       this.posLabels(it, g);
+      g.track = this.track(it, g, G);
     } else if (T === 'text') {
       const x = this.tx(it.t, G), y = this.py(it.p); if (x == null || y == null) return null;
       const fs = it.fs || 14, lh = Math.round(fs * 1.3), lines = String(it.text || '').split('\n'), pad = it.bg ? 6 : 3;
@@ -253,16 +257,20 @@ class Dessins {
   posInfo(it) {
     const long = it.type === 'long', risk = it.risk > 0 ? it.risk : 0, dS = Math.abs(it.p - it.sl), dT = Math.abs(it.tp - it.p);
     const qty = risk && dS > 0 ? risk / dS : 0;
-    let active = false, st = 'wait', at = null;
-    this.scan(it.t1, it.t2, (t, h, l) => {
-      if (!active) { if (l <= it.p && it.p <= h) { active = true; st = 'open'; } else return false; }
+    let active = false, st = 'wait', at = null, inAt = null, last = null, cur = null;
+    this.scan(it.t1, it.t2, (t, h, l, c) => {
+      if (!active) { if (l <= it.p && it.p <= h) { active = true; st = 'open'; inAt = t; } else return false; }
+      last = t; cur = c != null && isFinite(c) ? c : (h + l) / 2;                     // V64 : bougie et prix actuels pendant le trade
       if (long ? l <= it.sl : h >= it.sl) { st = 'stop'; at = t; return true; }          // stop et objectif dans la même bougie : le stop d'abord (prudent)
       if (long ? h >= it.tp : l <= it.tp) { st = 'tp'; at = t; return true; }
       return false;
     });
-    return {long, rr: dS > 0 ? dT / dS : 0, tpPct: (it.tp - it.p) / it.p * 100, slPct: (it.sl - it.p) / it.p * 100, qty, risk, gain: qty * dT, st, at};
+    // V64 : où en est le trade : prix de sortie (objectif, stop) ou prix actuel, résultat par unité, en % et en dollars pour le montant risqué
+    const out = st === 'tp' ? it.tp : st === 'stop' ? it.sl : st === 'open' ? cur : null, d = out == null ? null : (out - it.p) * (long ? 1 : -1);
+    return {long, rr: dS > 0 ? dT / dS : 0, tpPct: (it.tp - it.p) / it.p * 100, slPct: (it.sl - it.p) / it.p * 100, qty, risk, gain: qty * dT, st, at,
+      inAt, last, out, pnlPct: d == null ? null : d / it.p * 100, pnl: d == null ? null : d * qty};
   }
-  // bougies de t0 à t1 (secondes) : fn(heure, plus haut, plus bas) jusqu'à ce qu'elle rende true
+  // bougies de t0 à t1 (secondes) : fn(heure, plus haut, plus bas, clôture) jusqu'à ce qu'elle rende true
   scan(t0, t1, fn) {
     if (this.p.dScan) return this.p.dScan(t0, t1, fn);
     const st = LT.st, cs = st.data ? st.data.candles : [], lb = st.lastBarObj, per = this.per();
@@ -272,9 +280,9 @@ class Dessins {
     for (let i = lo; i < cs.length && cs[i][0] <= t1; i++) {
       const c = cs[i], live = lb && lb.time === c[0];
       lastT = c[0];
-      if (fn(c[0], live ? lb.high : c[2], live ? lb.low : c[3])) return;
+      if (fn(c[0], live ? lb.high : c[2], live ? lb.low : c[3], live ? lb.close : c[4])) return;
     }
-    if (lb && lb.time > (lastT == null ? -Infinity : lastT) && lb.time + per > t0 && lb.time <= t1) fn(lb.time, lb.high, lb.low);
+    if (lb && lb.time > (lastT == null ? -Infinity : lastT) && lb.time + per > t0 && lb.time <= t1) fn(lb.time, lb.high, lb.low, lb.close);
   }
   static money(v) { return Math.round(Math.abs(v)).toLocaleString('fr-FR') + ' $'; }
   static qtyTxt(q) { return (q >= 100 ? q.toFixed(0) : q >= 1 ? q.toFixed(2) : q.toPrecision(3)).replace('.', ','); }
@@ -299,7 +307,8 @@ class Dessins {
     const sl = mk([`Stop ${f(it.sl)} (${Dessins.pctTxt(I.slPct)})${I.qty ? ' · −' + Dessins.money(I.risk) : ''}`], cx, P.ys, upT, it.slColor);
     const mid = [];
     if (it.label) mid.push(String(it.label).split('\n')[0]);
-    mid.push(`Ratio ${I.rr.toFixed(2).replace('.', ',')}${I.qty ? ` · ${Dessins.qtyTxt(I.qty)} ${base} (${Dessins.money(I.qty * it.p)})` : ''}`, ST[I.st]);
+    const res = I.st === 'open' && I.pnlPct != null ? ` ${Dessins.pctTxt(I.pnlPct)}${I.qty ? ' · ' + (I.pnl >= 0 ? '+' : '−') + Dessins.money(I.pnl) : ''}` : '';   // V64
+    mid.push(`Ratio ${I.rr.toFixed(2).replace('.', ',')}${I.qty ? ` · ${Dessins.qtyTxt(I.qty)} ${base} (${Dessins.money(I.qty * it.p)})` : ''}`, ST[I.st] + res);
     const ml = mk(mid, cx, P.ye - (mid.length * 14 + 6) / 2 - 3, true, 'rgba(18,21,28,0.92)');
     g.plabs = [tl, sl, ml];
     g.plabs.forEach(b => g.boxes.push([b.x0, b.y0, b.x1, b.y1]));
@@ -430,12 +439,31 @@ class Dessins {
     if (strong) { ctx.lineWidth = 1; ctx.strokeStyle = Dessins.rgba(it.tpColor, 0.9); ctx.strokeRect(Math.round(P.l) + 0.5, Math.round(Math.min(P.ye, P.yt)) + 0.5, Math.round(w), Math.round(Math.abs(P.ye - P.yt)));
       ctx.strokeStyle = Dessins.rgba(it.slColor, 0.9); ctx.strokeRect(Math.round(P.l) + 0.5, Math.round(Math.min(P.ye, P.ys)) + 0.5, Math.round(w), Math.round(Math.abs(P.ye - P.ys))); }
     ctx.strokeStyle = '#cfcfcf'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(P.l, Math.round(P.ye) + 0.5); ctx.lineTo(P.r, Math.round(P.ye) + 0.5); ctx.stroke();
+    const tr = g.track;
+    if (tr) {                                                         // V64 : suivi du trade, comme sur TradingView
+      ctx.fillStyle = Dessins.rgba(tr.col, Math.min(0.85, a + 0.3)); ctx.fillRect(tr.l, Math.min(P.ye, tr.y), tr.r - tr.l, Math.abs(tr.y - P.ye));
+      ctx.setLineDash([4, 3]); ctx.lineWidth = 1.2; ctx.strokeStyle = 'rgba(235,235,235,0.9)';
+      ctx.beginPath(); ctx.moveTo(tr.xa, P.ye); ctx.lineTo(tr.xb, tr.y); ctx.stroke(); ctx.setLineDash([]);
+      const dot = (x, y, f, r) => { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fillStyle = f; ctx.fill(); ctx.lineWidth = 1; ctx.strokeStyle = '#0f1116'; ctx.stroke(); };
+      dot(tr.xa, P.ye, '#f0f0f0', 3.5);                              // entrée touchée
+      dot(tr.xb, tr.y, tr.done ? tr.col : '#f0f0f0', tr.done ? 4.5 : 3); // sortie (objectif ou stop) ou prix actuel
+    }
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = this.font(11, true);
     (g.plabs || []).forEach(b => {
       ctx.fillStyle = b.bg.startsWith('#') ? Dessins.rgba(b.bg, 0.92) : b.bg; ctx.fillRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
       ctx.fillStyle = b.bg.startsWith('#') && Dessins.light(b.bg) ? '#0b0b0b' : '#ffffff';
       b.lines.forEach((t, i) => ctx.fillText(t, (b.x0 + b.x1) / 2, b.y0 + 10 + i * 14));
     });
+  }
+  // V64 : zone du trade depuis la bougie où l'entrée a été touchée jusqu'à la bougie actuelle (prix actuel) ou jusqu'à la bougie de sortie
+  // (objectif ou stop) ; couleur de l'objectif quand le trade gagne, du stop quand il perd. Rien tant que l'entrée n'est pas touchée.
+  track(it, g, G) {
+    const I = g.pinfo, P = g.pos;
+    if (!I || I.inAt == null || I.out == null || !G) return null;
+    const done = I.st === 'tp' || I.st === 'stop', xa0 = this.tx(I.inAt, G), xb0 = this.tx(done ? I.at : I.last, G), y = this.py(I.out);
+    if (xa0 == null || xb0 == null || y == null) return null;
+    const xa = Math.max(P.l, Math.min(P.r, xa0)), xb = Math.max(xa, Math.min(P.r, xb0)), win = (I.out - it.p) * (I.long ? 1 : -1) >= 0;
+    return {xa, xb, y, l: xa, r: Math.max(xb, xa + 3), done, col: win ? it.tpColor : it.slColor};
   }
   handles(it, g, strong) {
     const ctx = this.ctx;

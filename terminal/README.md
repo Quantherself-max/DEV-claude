@@ -1,7 +1,8 @@
-# Liq Terminal (V63)
+# Liq Terminal (V64)
 
 Un terminal **local**, qui tourne uniquement sur ton PC. Il rassemble :
 
+- **Suivi du trade sur les positions dessinées** (V64) : comme sur TradingView, la zone du trade suit le prix dès que l'entrée est touchée, jusqu'à l'objectif ou au stop (voir « V64 » plus bas).
 - **VWAP 2023 avec sa bande** (V63) : dans « VWAP ancrés avec bandes », avec 2026, 2025 et 2024 (voir « V63 » plus bas).
 - **Positions sans chiffres sur le graphique** (V62) : seulement les zones d'objectif et de stop ; double-clic sur la position pour afficher ou cacher ses chiffres (voir « V62 » plus bas).
 - **VWAP ancrés avec bandes et menu des éléments rangé par module** (V61) : semaine, semaine passée, mois, trimestre, trimestre passé et années, chacun avec sa bande colorée pâle sous les bougies ; menu « ＋ Éléments » en cartes sur plusieurs colonnes (voir « V61 » plus bas).
@@ -150,6 +151,22 @@ En bas de l'onglet, le **journal des poches balayées** indique, pour chaque poc
 - **Contenu du message.** Chaque message contient les probabilités : chance d'atteinte en 24 h et rebond comparé au hasard.
 - **Démarrage.** Au démarrage, le terminal envoie un seul résumé, sans rafale. Il envoie au maximum 6 alertes par heure.
 - **Condition.** Le terminal doit tourner, donc le PC doit être allumé.
+
+## Ce qui est nouveau en V64 : le suivi du trade sur les positions dessinées
+
+Les positions longue et courte des outils de dessin suivent maintenant le trade, comme sur TradingView.
+
+- **Tant que le prix n'a pas touché l'entrée** : rien ne change, on voit les deux zones.
+- **Dès que le prix touche l'entrée** :
+  - une zone plus foncée part de la bougie d'entrée et va jusqu'au prix actuel, sur la bougie en cours ;
+  - un trait pointillé relie le point d'entrée au prix actuel ;
+  - la zone est de la couleur de l'objectif quand le trade gagne, de la couleur du stop quand il perd ;
+  - elle avance avec chaque nouvelle bougie.
+- **Quand l'objectif ou le stop est touché** : la zone et le trait s'arrêtent sur cette bougie, avec un point de la couleur de l'objectif ou du stop. La zone touchée devient plus foncée.
+- **Au bord droit de la position**, le suivi s'arrête, comme sur TradingView. Pour suivre plus longtemps, il suffit d'étirer la position par sa poignée de droite.
+- **Avec le double-clic** (chiffres affichés), l'état indique aussi le résultat en cours : « en cours +0,42 % · +35 $ » (les dollars pour le montant risqué choisi).
+- Le suivi se lit sur les bougies du graphique. Si l'objectif et le stop sont dans la même bougie, le terminal compte le stop (prudent).
+- Le suivi marche aussi sur le graphique TPO.
 
 ## Ce qui est nouveau en V63 : le VWAP 2023 dans les VWAP ancrés avec bandes
 

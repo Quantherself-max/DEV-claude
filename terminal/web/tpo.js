@@ -122,7 +122,7 @@ const TPO = (() => {
       const T = this.times;
       let lo = 0, hi = T.length;
       while (lo < hi) { const m = (lo + hi) >> 1; if (T[m] + this.perS <= t0) lo = m + 1; else hi = m; }
-      for (let i = lo; i < T.length && T[i] <= t1; i++) { const b = this.bars.get(T[i]); if (b && fn(T[i], b[0], b[1])) return; }
+      for (let i = lo; i < T.length && T[i] <= t1; i++) { const b = this.bars.get(T[i]); if (b && fn(T[i], b[0], b[1], b[2])) return; }   // V64 : avec la clôture (suivi du trade)
     }
     plotWidth() {
       const w = this.chart.timeScale().width();
