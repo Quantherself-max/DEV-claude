@@ -8,6 +8,8 @@
 // double-clic (écrire), Alt+T, Alt+H, Alt+J, Alt+V, Alt+R, Alt+X (outils). Double-clic sur un outil : il reste actif.
 // Chaque dessin est fixé à un prix et à une heure : il garde sa place sur toutes les unités de temps. Gardés par symbole dans les
 // réglages de la page (clé liqDraw), donc copiés sur le disque du terminal et partagés entre ordinateurs comme les autres réglages.
+// V59 : aussi sur le graphique de la vue TPO (mêmes dessins : une seule liste partagée par tous les graphiques). Un graphique autre que le
+// principal donne ses bougies par dReady() (données prêtes), dPer() (secondes par bougie) et dBar(t) (plus haut, plus bas, clôture).
 class Dessins {
   static get KEY() { return 'liqDraw'; }
   static get TOOLS() {
@@ -61,7 +63,8 @@ class Dessins {
     this.ctx = this.cv.getContext('2d');
     this.tool = 'cur'; this.keep = false; this.sel = null; this.hov = null; this.curK = ''; this.mk = null; this.drag = null; this.ed = null;
     this.pop = null; this.eat = {}; this.undoS = []; this.sym = null; this.pt = null; this.barKey = '';
-    this.store = Dessins.load();
+    this.store = Dessins.shared || (Dessins.shared = Dessins.load());   // V59 : une seule liste pour tous les graphiques
+    (Dessins.all = Dessins.all || []).push(this);
     this.bar = document.createElement('div'); this.bar.className = 'dtbar'; this.host.appendChild(this.bar);
     this.opener = document.createElement('button'); this.opener.type = 'button'; this.opener.className = 'dtopen';
     this.opener.title = 'Outils de dessin'; this.opener.innerHTML = Dessins.ICON.pen; this.host.appendChild(this.opener);
@@ -121,12 +124,12 @@ class Dessins {
   // ---------- géométrie ----------
   geo() {
     const p = this.p, st = LT.st, d = st.data;
-    if (!d || d.symbol !== st.symbol || !p.n) return null;
+    if (p.dReady ? !p.dReady() : (!d || d.symbol !== st.symbol || !p.n)) return null;
     const L = p.layout(); if (!L) return null;
     const w = this.body.clientWidth, h = this.body.clientHeight;
     return {L, w, h, pw: p.plotWidth() || L.plotW, cb: p.candleBottom(h)};
   }
-  per() { return LT.TF_SEC[LT.st.tf] || 3600; }
+  per() { return this.p.dPer ? this.p.dPer() : LT.TF_SEC[LT.st.tf] || 3600; }
   py(v) { const y = this.p.series.priceToCoordinate(v); return y == null || !isFinite(y) ? null : y; }
   yp(y) { const v = this.p.series.coordinateToPrice(y); return v == null || !isFinite(v) ? null : v; }
   tx(t, G) {
@@ -146,6 +149,7 @@ class Dessins {
     return last + (i - Math.round(il)) * this.per();
   }
   barAt(t) {
+    if (this.p.dBar) return this.p.dBar(t);
     const st = LT.st, lb = st.lastBarObj;
     if (lb && lb.time === t) return [lb.open, lb.high, lb.low, lb.close];
     const cs = st.data ? st.data.candles : [];
@@ -598,9 +602,7 @@ class Dessins {
   }
   fold(on) {
     this.store.fold = !!on; this.save();
-    this.host.classList.toggle('dt-fold', !!on);
-    this.headBtn();
-    if (on) this.setTool('cur');
+    (Dessins.all || [this]).forEach(d => { d.host.classList.toggle('dt-fold', !!on); d.headBtn(); if (on) d.setTool('cur'); });
     LT.st.version++;
   }
   // V58.1 : le bouton « ✎ Dessin » en haut du graphique est allumé quand la barre est ouverte

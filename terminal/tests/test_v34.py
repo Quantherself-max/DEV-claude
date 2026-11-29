@@ -17,9 +17,10 @@ TPO_JS = (WEB / "tpo.js").read_text(encoding="utf-8")
 
 class PageTests(unittest.TestCase):
     def test_controls(self):
-        for k in ('data-a="${act}"', "btn('merge'", "btn('split'", "btn('expand'", "btn('splitall'", 'data-tpo-o="expand"', "function items(", "function merge(", "function pick("):
+        # V59 : la vue TPO est un graphique dans le temps (comme TradingView) : plus de profils « dépliés » ; fusionner et séparer restent
+        for k in ('data-a="${act}"', "btn('merge'", "btn('split'", "btn('splitall'", "function items(", "function merge(", "function pick("):
             self.assertIn(k, TPO_JS)
-        for k in ("addEventListener('contextmenu'", "function menu(", "Fusionner avec la séance précédente", "Fusionner avec la séance suivante", "Tout déplier", "Tout séparer"):
+        for k in ("addEventListener('contextmenu'", "function menu(", "Fusionner avec la séance précédente", "Fusionner avec la séance suivante", "Tout séparer"):
             self.assertIn(k, TPO_JS)                                                           # V34.1 : menu du clic droit
         self.assertNotIn('<span class="tpoact" data-act>', TPO_JS)                            # boutons sur le graphique, plus dans l'en-tête trop étroit
         self.assertIn('<div class="tpoact" data-act>', TPO_JS)

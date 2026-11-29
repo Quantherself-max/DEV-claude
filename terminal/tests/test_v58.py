@@ -133,7 +133,7 @@ class PageTest(unittest.TestCase):
         self.assertIn("'lt.histRiskUsd', 'liqDraw'];", app)                  # partagés entre ordinateurs avec les autres réglages
         self.assertIn("'dessins.js': 'Dessins'", app)                         # fichier bloqué : redemandé, cause cherchée
         self.assertIn("toast, syncSoon, setTf, showErr};", app)
-        for s in (".dtbar{", ".dtfloat{", ".dtpop{", ".dted{", ".pbody .dcv{z-index:3;pointer-events:none}", ".panel.k-main.dt-on{padding-left:38px}"):
+        for s in (".dtbar{", ".dtfloat{", ".dtpop{", ".dted{", ".pbody .dcv{z-index:3;pointer-events:none}", ".panel.dt-on{padding-left:38px}"):
             self.assertIn(s, css, s)
 
     def test_easy_to_find(self):

@@ -1,7 +1,8 @@
-# Liq Terminal (V58.1)
+# Liq Terminal (V59)
 
 Un terminal **local**, qui tourne uniquement sur ton PC. Il rassemble :
 
+- **La vue TPO comme celle de TradingView** (V59) : un seul graphique avec le prix en ligne, un profil par séance (POC prolongé, zone de valeur, première heure, ouverture et clôture), les VWAP glissants 7 et 30 jours en escalier, et la fusion des séances (voir « V59 » plus bas).
 - **Des outils de dessin sur le graphique, comme TradingView** (V58) : ligne de tendance, demi-droite, lignes horizontales et verticales, rectangle et texte ; couleur, épaisseur, style, remplissage, texte sur chaque dessin, verrou et aimant ; gardés par symbole avec tes réglages (voir « V58 » plus bas).
 - **Un assistant qui lit tout le terminal, dans son propre onglet** (V52) : pose une question, Claude va lui-même chercher les données utiles dans le terminal (niveaux, profils, Quant, options et baleines, liquidations, idées, macro) avant de répondre (voir « V52 » plus bas).
 - **Les baleines des options et les positions ouvertes sur 24 heures, dans un onglet Quant rangé** (V51) : chaque gros ordre d'options BTC avec sa stratégie, sa prime et son sens ; les options où les positions s'ouvrent et se ferment ; l'onglet en rubriques fixes (voir « V51 » plus bas).
@@ -145,6 +146,40 @@ En bas de l'onglet, le **journal des poches balayées** indique, pour chaque poc
 - **Contenu du message.** Chaque message contient les probabilités : chance d'atteinte en 24 h et rebond comparé au hasard.
 - **Démarrage.** Au démarrage, le terminal envoie un seul résumé, sans rafale. Il envoie au maximum 6 alertes par heure.
 - **Condition.** Le terminal doit tourner, donc le PC doit être allumé.
+
+## Ce qui est nouveau en V59 : la vue TPO refaite comme le TPO de TradingView
+
+Avant, la vue TPO montrait une colonne par type de séance, avec des profils serrés côte à côte, sans échelle du temps. Maintenant, tout tient **sur un seul graphique**, comme ton modèle TradingView :
+- **le prix en ligne** (la clôture de chaque tranche), avec son prix sur l'échelle ;
+- **un profil TPO par séance**, posé au début de la séance : une case grise par tranche de temps à chaque prix touché. Les cases sont plus claires dans la zone de valeur. Un profil tient dans la largeur de sa séance ;
+- **le POC en rouge**, prolongé vers la droite : les POC vierges (jamais retraversés, par défaut), tous les POC, ou aucun ;
+- **VAH et VAL** en pointillés, jusqu'au profil suivant, avec leur nom à gauche du profil ;
+- **la première heure** : une barre blanche au bord gauche du profil (le lundi pour la semaine, la première semaine pour le mois) ;
+- **l'ouverture** (à gauche du profil) et **la clôture** (à droite de sa ligne) ;
+- **les VWAP glissants 7 jours et 30 jours**, en escalier comme sur TradingView, avec leur nom au bout de la ligne et leur valeur sur l'échelle. On peut ajouter **90, 180 et 365 jours**. Un VWAP glissant est le prix moyen pondéré par le volume des N derniers jours, recalculé chaque jour. Il utilise le prix moyen exact de chaque heure quand le montant échangé est connu. Il n'est pas affiché quand l'historique est plus court que la fenêtre ;
+- **le plus haut et le plus bas** de ce qui est affiché, en pointillés, avec leur prix sur l'échelle ;
+- **une légende** en haut à gauche : le symbole, le prix et la valeur de chaque VWAP affiché.
+
+**Séances au choix :** 1 jour (tranches de 30 minutes, par défaut), 1 semaine (4 heures), 1 mois (1 jour), 4 heures et 1 heure (5 minutes).
+
+**Comme sur le graphique principal :** molette pour zoomer, glisser pour se déplacer, glisser l'échelle des prix pour étirer, double-clic pour recadrer. Le survol d'un profil donne ses chiffres (POC, zone de valeur, ouverture, clôture, première heure, type de journée).
+
+**Fusionner des séances (comme sur ton modèle) :**
+- un clic choisit un profil, Maj + clic en choisit plusieurs, puis « Fusionner » ;
+- ou un clic droit : fusionner avec la séance précédente, la suivante, jusqu'à la séance en cours, séparer.
+
+Le profil fusionné a son propre POC, sa zone de valeur et son volume. Les fusions sont gardées par paire.
+
+**Les outils de dessin** (V58) sont aussi sur ce graphique : bouton « ✎ Dessin » et barre à gauche. Ce sont **les mêmes dessins** que sur le graphique principal : une ligne tracée ici apparaît là-bas, et inversement.
+
+Sous le graphique restent la lecture de la séance en cours (type de journée, forme, ouverture, règle des 80 %…) et ce que dit l'historique sur ces repères.
+
+**Vérifié** dans un navigateur, en données simulées :
+- les cinq types de séance, sur BTC, SOL et PUMP ;
+- la fusion et le menu du clic droit ;
+- un dessin tracé sur le TPO, retrouvé sur le graphique principal.
+
+Les VWAP glissants sont vérifiés par des tests sur des bougies connues. Les vraies données Binance n'ont pas pu être testées depuis la machine de développement.
 
 ## Ce qui est nouveau en V58.1 : les outils de dessin se trouvent tout de suite
 

@@ -17,7 +17,7 @@ from data.store import DataStore, H1, M5, DAY, OI_DAYS
 from engine.atr import CALENDAR, INTERVAL_MS, avg_price, resample, resample_cal, rma_atr
 from engine import bias as bias_engine
 from engine import cvd as cvd_engine
-from engine import fine, liqsweep, pocketrank, sessionvp
+from engine import fine, liqsweep, pocketrank, rollvwap, sessionvp
 from engine import absorption as absorb_engine
 from engine import tpo as tpo_engine
 from engine import tpostudy
@@ -1019,6 +1019,20 @@ class Market:
             bars = self.store.m5
         return tpo_engine.sessions(bars, kind, now, n, rows, self._tpo_cache, fp=self.fp)
 
+    def rolling_vwap(self, since_ms: int) -> dict:
+        """V59 : VWAP glissants 7, 30, 90, 180 et 365 jours, un point par jour depuis since_ms (bougies 1 h, la bougie en cours comprise),
+        gardés tant que la dernière bougie ne change pas."""
+        h1 = self.store.h1
+        if not h1:
+            return {}
+        key = (len(h1), h1[-1].t, h1[-1].c, h1[-1].v, since_ms - since_ms % rollvwap.DAY)
+        c = getattr(self, "_rv_cache", None)
+        if c and c[0] == key:
+            return c[1]
+        r = rollvwap.rolling(h1, since_ms)
+        self._rv_cache = (key, r)
+        return r
+
     TPO_MARK_KINDS = ("D", "4h", "1h", "W", "M")
     # mesure affichee a cote des absorptions de chaque unite de temps (la plus proche disponible)
     ABS_STUDY_TF = {"5m": ("5m", "15m", "1h"), "15m": ("15m", "1h"), "1h": ("1h",), "4h": ("4h", "1h"), "1d": ("1d", "4h")}
@@ -1320,12 +1334,14 @@ class Service:
         with self.lock:
             r = m.tpo(kind, max(1, min(60, n)) if n else None, max(6, min(240, rows)) if rows else None)
             price = m.price()
+            ss = r.get("sessions") or []
+            rv = m.rolling_vwap(ss[0]["start"]) if ss else {}                 # V59 : VWAP glissants de la vue TPO
         base = symbol[:-4] if symbol.endswith("USDT") else symbol
         rep = reports_mod.load(self.report_dirs, base, "tpo")
         study = tpostudy.compact(rep or reports_mod.load(self.report_dirs, "BTC", "tpo"), kind)   # mesure sur l'historique (BTC par defaut)
         if study and not rep and base != "BTC":
             study["proxy"] = True                                  # mesure faite sur le bitcoin, pas sur cette paire
-        return {"symbol": symbol, "ready": True, "price": price, "now": self.source.now_ms(), **r, "study": study}
+        return {"symbol": symbol, "ready": True, "price": price, "now": self.source.now_ms(), **r, "study": study, "rolling": rv}
 
     def schedule_external(self, wait: bool = False) -> None:
         if not self.ext or self._ext_running:
