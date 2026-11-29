@@ -1,7 +1,8 @@
-# Liq Terminal (V57)
+# Liq Terminal (V58)
 
 Un terminal **local**, qui tourne uniquement sur ton PC. Il rassemble :
 
+- **Des outils de dessin sur le graphique, comme TradingView** (V58) : ligne de tendance, demi-droite, lignes horizontales et verticales, rectangle et texte ; couleur, épaisseur, style, remplissage, texte sur chaque dessin, verrou et aimant ; gardés par symbole avec tes réglages (voir « V58 » plus bas).
 - **Un assistant qui lit tout le terminal, dans son propre onglet** (V52) : pose une question, Claude va lui-même chercher les données utiles dans le terminal (niveaux, profils, Quant, options et baleines, liquidations, idées, macro) avant de répondre (voir « V52 » plus bas).
 - **Les baleines des options et les positions ouvertes sur 24 heures, dans un onglet Quant rangé** (V51) : chaque gros ordre d'options BTC avec sa stratégie, sa prime et son sens ; les options où les positions s'ouvrent et se ferment ; l'onglet en rubriques fixes (voir « V51 » plus bas).
 - **Des profils de volume plus longs, et le delta à chaque prix** (V50) : trimestre, mois précédent, année, année précédente et tout l'historique, chacun avec une colonne delta en face (voir « V50 » plus bas).
@@ -144,6 +145,52 @@ En bas de l'onglet, le **journal des poches balayées** indique, pour chaque poc
 - **Contenu du message.** Chaque message contient les probabilités : chance d'atteinte en 24 h et rebond comparé au hasard.
 - **Démarrage.** Au démarrage, le terminal envoie un seul résumé, sans rafale. Il envoie au maximum 6 alertes par heure.
 - **Condition.** Le terminal doit tourner, donc le PC doit être allumé.
+
+## Ce qui est nouveau en V58 : des outils de dessin sur le graphique, comme TradingView
+
+Une **barre verticale à gauche du graphique principal** donne les outils de dessin.
+
+**Les outils :**
+- **Curseur** : choisir un dessin, le glisser, l'étirer par ses poignées.
+- **Ligne de tendance** : deux points. On glisse puis on lâche, ou on clique deux fois.
+- **Demi-droite** : une ligne de tendance qui se prolonge vers la droite.
+- **Ligne horizontale** : un prix, sur toute la largeur, avec son prix sur l'échelle de droite.
+- **Demi-droite horizontale** : part d'une bougie et va vers la droite.
+- **Ligne verticale** : une heure.
+- **Rectangle** : deux coins opposés, rempli (pour une zone d'offre ou de demande).
+- **Texte** : un clic à l'endroit voulu, puis on écrit. Entrée valide, Maj+Entrée passe à la ligne.
+- **Aimant** : un point placé près d'une bougie se colle à son ouverture, son plus haut, son plus bas ou sa clôture.
+- **Masquer / afficher** tous les dessins, **tout effacer** (le symbole affiché seulement), **replier la barre** (le crayon à gauche la rouvre).
+
+**Un dessin choisi** (un clic dessus) montre sa barre de réglages, que l'on peut déplacer par sa poignée :
+- **couleur** : 12 couleurs, ou n'importe quelle autre avec le sélecteur ;
+- **épaisseur** (1 à 4 pixels) et **style du trait** (plein, tirets, pointillés) ;
+- **remplissage** du rectangle (0 à 40 %) ;
+- **texte sur n'importe quel dessin** (« T Texte », ou un double-clic sur le dessin), et sa **taille** ;
+- pour le texte : **fond** sombre et **gras** ;
+- **prolonger** une ligne de tendance (à gauche, à droite) ou un rectangle (vers la droite) ;
+- **prix sur l'échelle** pour la ligne horizontale ;
+- **verrouiller** (le dessin ne bouge plus : glisser dessus déplace le graphique), **dupliquer**, **supprimer**.
+
+Le style choisi est retenu : le dessin suivant du même type le reprend.
+
+**Clavier :**
+- Suppr : supprimer le dessin choisi ;
+- Échap : lâcher l'outil ou le dessin ;
+- Ctrl+Z : annuler la dernière modification (aussi après « tout effacer ») ;
+- Alt+H : une ligne horizontale tout de suite au prix pointé ;
+- Alt+T, Alt+J, Alt+V, Alt+R, Alt+X : ligne de tendance, demi-droite horizontale, ligne verticale, rectangle, texte ;
+- un double-clic sur un outil le garde actif pour enchaîner plusieurs dessins.
+
+**Où ils sont gardés.** Chaque dessin est fixé à un prix et à une heure : il reste à sa place sur toutes les unités de temps. Les dessins sont gardés **par symbole** (ceux du SOL ne s'affichent pas sur le BTC) et **avec tes réglages** : sur le disque du terminal, recopiés sur tes autres ordinateurs et compris dans « Exporter mes réglages ».
+
+**Vérifié** dans un navigateur, en données simulées :
+- création de chaque outil ;
+- couleur, remplissage, épaisseur, style et texte ;
+- déplacement et étirement, sans que le graphique bouge ;
+- verrou, aimant, masquer, replier, Suppr et Ctrl+Z ;
+- changement d'unité de temps et de symbole ;
+- rechargement de la page, et copie dans les réglages du terminal.
 
 ## Ce qui est nouveau en V57 : la heatmap du carnet se lit enfin
 

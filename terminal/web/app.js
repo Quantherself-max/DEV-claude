@@ -195,7 +195,7 @@ const LAYOUTS = {main: ['main'], blank: ['main'], heat: ['main'], '1': ['main'],
 const needs = k => (LAYOUTS[st.layout] || LAYOUTS.main).includes(k) && st.page === 'desk';
 // ---------- V36 : mêmes réglages sur tous tes ordinateurs : la page envoie ses réglages au terminal (copie sur le disque et, si
 // choisi, dans un dossier synchronisé par le cloud) et reprend la version la plus récente au démarrage et quand tu reviens sur la fenêtre ----------
-const SYNC_KEYS = ['liqPrefs', 'liqTab', 'liqPage', 'liqMacroOpen', 'lt.histRiskUsd'];
+const SYNC_KEYS = ['liqPrefs', 'liqTab', 'liqPage', 'liqMacroOpen', 'lt.histRiskUsd', 'liqDraw'];   // V58 : liqDraw, les dessins du graphique
 const sync = {last: null, timer: null, busy: false, input: 0, state: null, ok: true};
 const lsGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* stockage indisponible */ } };
@@ -739,7 +739,7 @@ function banner(kind, html) {
   b.className = kind; b.hidden = false;
   if (b.innerHTML !== html) b.innerHTML = html;
 }
-const NEED_API = 57;                                                   // adresses /api attendues par ces pages (V17 : /api/tpo, V18 : /api/macroweek, V19 : TPO enrichi, V20 : TPO semaine et mois, V21 : absorptions, V24 : fiche détaillée des idées /api/history/trade, V24.2 : diagnostic Telegram /api/telegram/diagnose, V25 : /api/macromonth, V25.1 et V25.2 : idées dans l'autre sens et leur réglage, V25.3 : état d'envoi de chaque configuration, V26 : gamma des options BTC, V28 : heatmap du carnet /api/heatmap, V35 : funding dans /api/indicators, V37 : positions, delta en dollars, CVD spot, funding pondéré, V38 : gamma par échéance et par bourse dans /api/state, V39 : /api/sizeflow, V40 : /api/gex, V40.1 : historique du flux par taille, V42 : prix sous 0,01 $ (PUMP), V43 : repères des sous-fenêtres, V44 : /api/cexflow, liquidations et gros ordres des bourses, V45 : /api/quant, moteur exact, V46 : états allégés (« v », « same », « tail »), V47 : carte des liquidations depuis 2021, V48 : comptant contre perpétuels dans /api/quant, V49 : démarrage qui réessaie, V50 : /api/profiles, profils longs et delta par prix, V51 : baleines des options et variations de l'intérêt ouvert dans /api/quant, V52 : assistant avec les outils du terminal, « focus » et « progress » dans /api/chat, V53 : fenêtres sous le graphique dans leurs propres graphiques, V54 : unité de temps 3 minutes, V55 : liquidations par bougie dans /api/indicators, V56 : levier, stops et baleines détaillées dans /api/quant, V57 : colonnes sans photo dans /api/heatmap)
+const NEED_API = 58;                                                   // adresses /api attendues par ces pages (V17 : /api/tpo, V18 : /api/macroweek, V19 : TPO enrichi, V20 : TPO semaine et mois, V21 : absorptions, V24 : fiche détaillée des idées /api/history/trade, V24.2 : diagnostic Telegram /api/telegram/diagnose, V25 : /api/macromonth, V25.1 et V25.2 : idées dans l'autre sens et leur réglage, V25.3 : état d'envoi de chaque configuration, V26 : gamma des options BTC, V28 : heatmap du carnet /api/heatmap, V35 : funding dans /api/indicators, V37 : positions, delta en dollars, CVD spot, funding pondéré, V38 : gamma par échéance et par bourse dans /api/state, V39 : /api/sizeflow, V40 : /api/gex, V40.1 : historique du flux par taille, V42 : prix sous 0,01 $ (PUMP), V43 : repères des sous-fenêtres, V44 : /api/cexflow, liquidations et gros ordres des bourses, V45 : /api/quant, moteur exact, V46 : états allégés (« v », « same », « tail »), V47 : carte des liquidations depuis 2021, V48 : comptant contre perpétuels dans /api/quant, V49 : démarrage qui réessaie, V50 : /api/profiles, profils longs et delta par prix, V51 : baleines des options et variations de l'intérêt ouvert dans /api/quant, V52 : assistant avec les outils du terminal, « focus » et « progress » dans /api/chat, V53 : fenêtres sous le graphique dans leurs propres graphiques, V54 : unité de temps 3 minutes, V55 : liquidations par bougie dans /api/indicators, V56 : levier, stops et baleines détaillées dans /api/quant, V57 : colonnes sans photo dans /api/heatmap, V58 : outils de dessin, même niveau pour que la page et le terminal aillent ensemble)
 const LAUNCHER = /Mac/.test(navigator.platform || navigator.userAgent) ? 'Lancer-Terminal-Mac.command' : 'Lancer-Terminal-Windows.bat';
 const serverOld = () => !!st.cfg && !(st.cfg.api >= NEED_API);
 function updateBanner(d) {
@@ -1469,7 +1469,7 @@ function loop() {
 function hasMod(name) { try { return typeof window[name] !== 'undefined' || new Function('return typeof ' + name + ' !== "undefined"')(); } catch (e) { return false; } }
 // V54.3 : quand un fichier n'arrive pas, la page demande au serveur qui l'a arrêté : le serveur (il répond une erreur), le navigateur
 // (le serveur envoie le fichier mais une extension l'empêche d'arriver ou de s'exécuter) ou le serveur arrêté.
-const MOD_WHY = {}, MOD_OF = {'qtab.js': 'QUANTV', 'gex.js': 'GEXV'};
+const MOD_WHY = {}, MOD_OF = {'qtab.js': 'QUANTV', 'gex.js': 'GEXV', 'dessins.js': 'Dessins'};
 async function probeFile(f) {
   const t = ms => new Promise((_, no) => setTimeout(() => no(new Error('délai')), ms));
   try {
@@ -1490,7 +1490,7 @@ function modMissing(tab, file) {
   return `<section class="card"><h2>La page ${esc(tab)} n'a pas pu se charger</h2><p>Le fichier <b>${esc(file)}</b> n'a pas pu démarrer : ${esc(why)}.</p>` + tip + '</section>';
 }
 async function loadMissing() {
-  for (const [g, f] of [['QUANTV', 'qtab.js'], ['GEXV', 'gex.js']]) {
+  for (const [g, f] of [['QUANTV', 'qtab.js'], ['GEXV', 'gex.js'], ['Dessins', 'dessins.js']]) {
     if (hasMod(g)) continue;
     await new Promise(res => { const s = document.createElement('script'); s.src = f + '?r=' + Date.now(); s.onload = s.onerror = res; setTimeout(res, 8000); document.head.appendChild(s); });
   }
@@ -1573,7 +1573,7 @@ function openSymbol(sym, page) {
   const cfg = await bootConfig();
   window.LT = {serverNow: () => Date.now() + (st.clockOff || 0), st, api, fmtP, pxDec, pxFormat, fmtPct, num, sPct, pr, edgeOf, edgeChip, TF_SEC, TF_LABEL, TF_TITLE, barStart, barEnd, leftTxt, rgba, COL_L, COL_S, byId, ladderZones, essentialZones, shownZones,
     serverOld, LAUNCHER, OPEN_ST, shownPools, impOf, fmtQty, fmtUsdShort, pollFlow, openTf, levelColor, livePrice, placeLabels, usdFmt, biasHtml, oppOf, parisAt, select, savePrefs, syncAllTools, refreshAll, maximize, pollHeat, PER, openSymbol, setPlan, updatePlan, togglePlan, planReset, planVisible,
-    panels: () => panels, switchSymbol, applyLayout, setTf, showErr};
+    panels: () => panels, switchSymbol, applyLayout, setTf, showErr, toast, syncSoon};
   // V53.1 : chaque étape du démarrage est protégée : une erreur est affichée, et le chargement des données part quand même
   const step = (name, fn) => { try { fn(); } catch (e) { showErr(e, 'démarrage (' + name + ')'); } };
   await loadMissing();                                                  // V54.2 : qtab.js ou gex.js pas arrivé : redemandé une fois ; V54.3 : cause cherchée

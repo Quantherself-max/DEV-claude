@@ -73,6 +73,9 @@ class Panel {
       if (tt !== this.crossT) { this.crossT = tt; if (this.panes().length) this.sig = ''; }
     });
     this.applyTheme();
+    if (kind === 'main' && typeof Dessins !== 'undefined') {                // V58 : outils de dessin (dessins.js)
+      try { this.tr = new Dessins(this); } catch (e) { this.tr = null; setTimeout(() => LT.showErr && LT.showErr(e, 'outils de dessin'), 0); }
+    }
     this.chart.subscribeClick(p => this.onClick(p));
     this.body.addEventListener('mousemove', ev => this.onMove(ev));
     this.body.addEventListener('mouseleave', () => { this.tipEl.hidden = true; });
@@ -599,7 +602,7 @@ class Panel {
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0); this.hctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.ctx.clearRect(0, 0, w, h); this.hctx.clearRect(0, 0, w, h);
     this._occ = [];
-    const L = this.layout(); if (!L) return;
+    const L = this.layout(); if (!L) { this.drawTraces(); return; }
     this._L = L;
     if (this.kind === 'liq') { this.drawHeat(L, w, h); this.drawLiq(L, w, h); }
     else if (this.kind === 'vp') { this.applySeries(); this.drawVP(L, w, h); }
@@ -608,7 +611,13 @@ class Panel {
       this.safePanes(() => this.syncSubcharts(L.d));                     // V53 : sous-fenêtres dans leurs propres graphiques
       this.drawMain(L, w, h);
       this.safePanes(() => this.headPanes(L));
+      this.drawTraces();
     }
+  }
+  // V58 : les dessins ont leur propre calque (au-dessus de tout le reste) ; une erreur n'arrête jamais le graphique
+  drawTraces() {
+    if (!this.tr) return;
+    try { this.tr.render(); } catch (e) { this.trErr = (this.trErr || 0) + 1; if (this.trErr <= 3 && LT.showErr) LT.showErr(e, 'outils de dessin'); }
   }
   // V53.1 : une erreur dans les fenêtres du dessous ne bloque jamais les bougies : elle est montrée, et après trois erreurs les fenêtres
   // s'arrêtent pour cette page (elles reviennent au prochain chargement). Adresse « ?secours » : page sans ces fenêtres.
