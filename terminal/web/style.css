@@ -1013,3 +1013,5 @@ body.theme-nuit .dtbar{background:#0f0f0f;border-right-color:#1d1d1d}
 .dtrow button{height:22px;min-width:0;padding:0 6px;font-size:11px;border:1px solid #2e3445}
 .dted{position:absolute;z-index:9;resize:none;overflow:hidden;background:rgba(12,14,20,.94);border:1px solid #4c8dff;border-radius:4px;padding:4px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.3;outline:none;box-shadow:0 4px 16px rgba(0,0,0,.5)}
 .dted::placeholder{color:#6d7383;font-weight:400}
+.ptools .drawbtn.on{color:#9bb8ff;border-color:#3d5a9e;background:rgba(41,98,255,.14)}   /* V58.1 : barre de dessin ouverte */
+#verTag{margin-left:4px;color:var(--text)}

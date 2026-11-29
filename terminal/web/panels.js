@@ -376,7 +376,9 @@ class Panel {
   // ---------- barre d'outils ----------
   // V28 : graphique à éléments : un seul bouton « ＋ Éléments » (menu de desk.js) ; les éléments choisis sont listés dans la légende du graphique
   static tools(kind) {
-    if (kind === 'main') return '<span class="viewname"></span><button type="button" class="ddb elbtn" data-elbtn title="Choisir ce qui est dessiné sur ce graphique">＋ Éléments</button>' +
+    // V58.1 : « ✎ Dessin » ouvre ou replie la barre des outils de dessin (à gauche du graphique)
+    if (kind === 'main') return '<span class="viewname"></span><button type="button" class="ddb elbtn drawbtn" data-drawbtn title="Outils de dessin : lignes de tendance, lignes horizontales et verticales, rectangles, texte (barre à gauche du graphique)">✎ Dessin</button>' +
+      '<button type="button" class="ddb elbtn" data-elbtn title="Choisir ce qui est dessiné sur ce graphique">＋ Éléments</button>' +
       '<button type="button" class="ddb elbtn" data-winbtn title="Fenêtres sous le graphique : intérêt ouvert, delta et CVD, funding, flux par taille d\'ordre (spot, perpétuel) ; les ajouter, les retirer, les ranger">▤ Fenêtres</button>' +
       '<button class="mini" data-flowreset title="Remettre à zéro le volume échangé affiché dans le carnet">↺ volumes</button>';
     if (kind === 'liq') return `<span class="seg mini" data-hours><button data-h="24">24 h</button><button data-h="72">3 j</button><button data-h="168">7 j</button><button data-h="0">29 j</button></span>` +
@@ -399,6 +401,11 @@ class Panel {
   }
   onTool(ev) {
     const t = ev.target, st = LT.st;
+    if (ev.type === 'click' && t.closest('[data-drawbtn]')) {
+      if (this.tr) this.tr.fold(!this.tr.store.fold);
+      else if (LT.toast) LT.toast('Les outils de dessin n\'ont pas pu se charger (fichier dessins.js) : recharge la page ; si ça continue, regarde le message d\'erreur en bas de la page');
+      return;
+    }
     if (ev.type === 'click' && t.closest('[data-winbtn]')) { Desk.toggleWin(t.closest('[data-winbtn]')); return; }
     if (ev.type === 'click' && t.closest('[data-elbtn]')) { Desk.toggleChooser(t.closest('[data-elbtn]')); return; }
     if (ev.type === 'click' && t.closest('[data-hours] button')) {

@@ -864,6 +864,7 @@ function resetSymbolData() {
 }
 function buildControls(cfg) {
   st.cfg = cfg;
+  if ($('#verTag')) $('#verTag').textContent = ` · Terminal V${cfg.version || '?'}`;      // V58.1 : version installée, visible en bas de page
   if (!st.symbol && st.instTab && cfg.symbols.includes(st.instTab)) st.symbol = st.instTab;     // V28 : on reprend sur l'onglet d'instrument quitté
   if (!cfg.symbols.includes(st.symbol)) st.symbol = cfg.symbols[0];
   const sel = $('#symbol'); sel.innerHTML = cfg.symbols.map(s => `<option${s === st.symbol ? ' selected' : ''}>${s}</option>`).join('');

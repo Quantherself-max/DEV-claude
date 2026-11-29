@@ -1,4 +1,4 @@
-# Liq Terminal (V58)
+# Liq Terminal (V58.1)
 
 Un terminal **local**, qui tourne uniquement sur ton PC. Il rassemble :
 
@@ -145,6 +145,11 @@ En bas de l'onglet, le **journal des poches balayées** indique, pour chaque poc
 - **Contenu du message.** Chaque message contient les probabilités : chance d'atteinte en 24 h et rebond comparé au hasard.
 - **Démarrage.** Au démarrage, le terminal envoie un seul résumé, sans rafale. Il envoie au maximum 6 alertes par heure.
 - **Condition.** Le terminal doit tourner, donc le PC doit être allumé.
+
+## Ce qui est nouveau en V58.1 : les outils de dessin se trouvent tout de suite
+
+- **Un bouton « ✎ Dessin »** en haut du graphique principal, à côté de « ＋ Éléments ». Il ouvre ou replie la barre des outils de dessin, à gauche du graphique. Il est allumé quand la barre est ouverte.
+- **La version installée est écrite en bas de la page** (« Terminal V58 »). Si elle n'y est pas, ou si elle indique une version plus ancienne, la mise à jour n'est pas encore installée : Réglages ⚙ → « Mises à jour automatiques » → « Installer maintenant ».
 
 ## Ce qui est nouveau en V58 : des outils de dessin sur le graphique, comme TradingView
 

@@ -68,6 +68,7 @@ class Dessins {
     this.fl = document.createElement('div'); this.fl.className = 'dtfloat'; this.fl.hidden = true; this.body.appendChild(this.fl);
     this.host.classList.add('dt-on');
     this.host.classList.toggle('dt-fold', !!this.store.fold);
+    this.headBtn();
     this.buildBar();
     this.listen();
   }
@@ -598,9 +599,12 @@ class Dessins {
   fold(on) {
     this.store.fold = !!on; this.save();
     this.host.classList.toggle('dt-fold', !!on);
+    this.headBtn();
     if (on) this.setTool('cur');
     LT.st.version++;
   }
+  // V58.1 : le bouton « ✎ Dessin » en haut du graphique est allumé quand la barre est ouverte
+  headBtn() { const b = this.host.querySelector('[data-drawbtn]'); if (b) b.classList.toggle('on', !this.store.fold); }
 
   // ---------- barre du dessin choisi ----------
   showFloat() {

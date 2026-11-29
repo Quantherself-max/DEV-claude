@@ -136,6 +136,15 @@ class PageTest(unittest.TestCase):
         for s in (".dtbar{", ".dtfloat{", ".dtpop{", ".dted{", ".pbody .dcv{z-index:3;pointer-events:none}", ".panel.k-main.dt-on{padding-left:38px}"):
             self.assertIn(s, css, s)
 
+    def test_easy_to_find(self):
+        # V58.1 : bouton « ✎ Dessin » en haut du graphique (ouvre ou replie la barre) et version installée en bas de page
+        panels, js, idx, app = read("panels.js"), read("dessins.js"), read("index.html"), read("app.js")
+        self.assertIn('data-drawbtn title="Outils de dessin', panels)
+        self.assertIn("if (this.tr) this.tr.fold(!this.tr.store.fold);", panels)
+        self.assertIn("b.classList.toggle('on', !this.store.fold)", js)
+        self.assertIn('<span id="verTag"></span></footer>', idx)
+        self.assertIn("Terminal V${cfg.version || '?'}", app)
+
     def test_version(self):
         self.assertGreaterEqual((int(server.VERSION), server.API_LEVEL), (58, 58))
         self.assertRegex(read("app.js"), r"const NEED_API = (5[89]|[6-9]\d);")
