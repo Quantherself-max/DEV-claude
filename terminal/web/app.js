@@ -1573,7 +1573,7 @@ function openSymbol(sym, page) {
   const cfg = await bootConfig();
   window.LT = {serverNow: () => Date.now() + (st.clockOff || 0), st, api, fmtP, pxDec, pxFormat, fmtPct, num, sPct, pr, edgeOf, edgeChip, TF_SEC, TF_LABEL, TF_TITLE, barStart, barEnd, leftTxt, rgba, COL_L, COL_S, byId, ladderZones, essentialZones, shownZones,
     serverOld, LAUNCHER, OPEN_ST, shownPools, impOf, fmtQty, fmtUsdShort, pollFlow, openTf, levelColor, livePrice, placeLabels, usdFmt, biasHtml, oppOf, parisAt, select, savePrefs, syncAllTools, refreshAll, maximize, pollHeat, PER, openSymbol, setPlan, updatePlan, togglePlan, planReset, planVisible,
-    panels: () => panels, switchSymbol, applyLayout, setTf, showErr, toast, syncSoon};
+    panels: () => panels, switchSymbol, applyLayout, toast, syncSoon, setTf, showErr};
   // V53.1 : chaque étape du démarrage est protégée : une erreur est affichée, et le chargement des données part quand même
   const step = (name, fn) => { try { fn(); } catch (e) { showErr(e, 'démarrage (' + name + ')'); } };
   await loadMissing();                                                  // V54.2 : qtab.js ou gex.js pas arrivé : redemandé une fois ; V54.3 : cause cherchée

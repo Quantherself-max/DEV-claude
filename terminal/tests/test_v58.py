@@ -126,12 +126,13 @@ class PageTest(unittest.TestCase):
 
     def test_wired_in_the_page(self):
         idx, panels, app, css = read("index.html"), read("panels.js"), read("app.js"), read("style.css")
-        self.assertLess(idx.index('<script src="dessins.js">'), idx.index('<script src="panels.js">'))
+        self.assertLess(idx.index('<script src="panels.js">'), idx.index('<script src="dessins.js">'))   # chargé avant app.js, qui crée les graphiques
+        self.assertLess(idx.index('<script src="dessins.js">'), idx.index('<script src="app.js">'))
         self.assertIn("this.tr = new Dessins(this);", panels)
         self.assertIn("this.drawTraces();", panels)
         self.assertIn("'lt.histRiskUsd', 'liqDraw'];", app)                  # partagés entre ordinateurs avec les autres réglages
         self.assertIn("'dessins.js': 'Dessins'", app)                         # fichier bloqué : redemandé, cause cherchée
-        self.assertIn("toast, syncSoon};", app)
+        self.assertIn("toast, syncSoon, setTf, showErr};", app)
         for s in (".dtbar{", ".dtfloat{", ".dtpop{", ".dted{", ".pbody .dcv{z-index:3;pointer-events:none}", ".panel.k-main.dt-on{padding-left:38px}"):
             self.assertIn(s, css, s)
 
