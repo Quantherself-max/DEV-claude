@@ -8,6 +8,10 @@
 // double-clic (écrire), Alt+T, Alt+H, Alt+J, Alt+V, Alt+R, Alt+X (outils). Double-clic sur un outil : il reste actif.
 // Chaque dessin est fixé à un prix et à une heure : il garde sa place sur toutes les unités de temps. Gardés par symbole dans les
 // réglages de la page (clé liqDraw), donc copiés sur le disque du terminal et partagés entre ordinateurs comme les autres réglages.
+// V60 : positions longue et courte comme sur TradingView : une zone d'objectif et une zone de stop autour du prix d'entrée, chacune avec sa
+// couleur ; étiquettes : prix et écart en %, ratio risque / rendement, quantité et gains / pertes en dollars pour le montant risqué (repris
+// du réglage « je risque … $ par idée » de la page Historique), et ce qu'est devenue la position sur les bougies (en attente de l'entrée,
+// en cours, objectif atteint, stop touché). Poignées : entrée, objectif, stop, largeur.
 // V59 : aussi sur le graphique de la vue TPO (mêmes dessins : une seule liste partagée par tous les graphiques). Un graphique autre que le
 // principal donne ses bougies par dReady() (données prêtes), dPer() (secondes par bougie) et dBar(t) (plus haut, plus bas, clôture).
 class Dessins {
@@ -22,15 +26,19 @@ class Dessins {
       ['vline', 'Ligne verticale : une heure (Alt+V)'],
       ['rect', 'Rectangle : deux coins opposés (Alt+R)'],
       ['text', 'Texte : clic à l\'endroit voulu, puis écrire (Alt+X)'],
+      ['long', 'Position longue : clic au prix d\'entrée ; objectif au-dessus, stop en dessous, à régler par leurs poignées (Alt+L)'],
+      ['short', 'Position courte : clic au prix d\'entrée ; objectif en dessous, stop au-dessus, à régler par leurs poignées (Alt+S)'],
     ];
   }
-  static get NAME() { return {trend: 'Ligne de tendance', hline: 'Ligne horizontale', hray: 'Demi-droite horizontale', vline: 'Ligne verticale', rect: 'Rectangle', text: 'Texte'}; }
+  static get NAME() { return {trend: 'Ligne de tendance', hline: 'Ligne horizontale', hray: 'Demi-droite horizontale', vline: 'Ligne verticale', rect: 'Rectangle', text: 'Texte', long: 'Position longue', short: 'Position courte'}; }
   static get COLORS() { return ['#2962ff', '#00bcd4', '#26a69a', '#4caf50', '#ffeb3b', '#ffb300', '#ff9800', '#ef5350', '#e91e63', '#ab47bc', '#ffffff', '#9e9e9e']; }
   static get DEF() {
     return {trend: {color: '#2962ff', w: 2, st: 0}, hline: {color: '#ff9800', w: 1, st: 0}, hray: {color: '#ffb300', w: 1, st: 0},
-      vline: {color: '#9e9e9e', w: 1, st: 2}, rect: {color: '#2962ff', w: 1, st: 0, fill: 0.15}, text: {color: '#ffffff', fs: 14, bg: false}};
+      vline: {color: '#9e9e9e', w: 1, st: 2}, rect: {color: '#2962ff', w: 1, st: 0, fill: 0.15}, text: {color: '#ffffff', fs: 14, bg: false},
+      long: {color: '#b0b0b0', tpColor: '#26a69a', slColor: '#ef5350', fill: 0.22}, short: {color: '#b0b0b0', tpColor: '#26a69a', slColor: '#ef5350', fill: 0.22}};
   }
-  static get STYLE() { return ['color', 'w', 'st', 'fill', 'fs', 'bg']; }
+  static get STYLE() { return ['color', 'w', 'st', 'fill', 'fs', 'bg', 'tpColor', 'slColor', 'risk']; }
+  static isPos(it) { return !!it && (it.type === 'long' || it.type === 'short'); }
   static get FONT() { return '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'; }
   static get ICON() {
     const s = b => `<svg viewBox="0 0 28 28" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${b}</svg>`;
@@ -44,6 +52,8 @@ class Dessins {
       vline: s('<path d="M14 3v22"/>' + dot(14, 14)),
       rect: s('<rect x="5" y="8" width="18" height="12" rx="1"/>' + dot(5, 8) + dot(23, 20)),
       text: s('<path d="M7 7.5h14M14 7.5V22M11 22h6" stroke-width="2"/>'),
+      long: s('<rect x="5" y="6" width="18" height="16" rx="1"/><path d="M5 15h18" stroke-dasharray="2 2"/><path d="M14 13V8.5M11.5 11l2.5-2.5 2.5 2.5"/>'),
+      short: s('<rect x="5" y="6" width="18" height="16" rx="1"/><path d="M5 13h18" stroke-dasharray="2 2"/><path d="M14 15v4.5M11.5 17l2.5 2.5 2.5-2.5"/>'),
       mag: s('<path d="M8 6h4v8a2 2 0 0 0 4 0V6h4v8a6 6 0 0 1-12 0z"/><path d="M8 10h4M16 10h4"/>'),
       eye: s('<path d="M3 14s4-7 11-7 11 7 11 7-4 7-11 7S3 14 3 14z"/><circle cx="14" cy="14" r="3"/>'),
       eyeOff: s('<path d="M3 14s4-7 11-7 11 7 11 7-4 7-11 7S3 14 3 14z"/><path d="M5 5l18 18"/>'),
@@ -89,7 +99,8 @@ class Dessins {
   }
   static valid(it) {
     if (!it || typeof it !== 'object' || typeof it.id !== 'string' || !Dessins.NAME[it.type]) return false;
-    const need = {trend: ['t1', 'p1', 't2', 'p2'], rect: ['t1', 'p1', 't2', 'p2'], hline: ['p'], vline: ['t'], hray: ['t', 'p'], text: ['t', 'p']}[it.type];
+    const need = {trend: ['t1', 'p1', 't2', 'p2'], rect: ['t1', 'p1', 't2', 'p2'], hline: ['p'], vline: ['t'], hray: ['t', 'p'], text: ['t', 'p'],
+      long: ['t1', 't2', 'p', 'tp', 'sl'], short: ['t1', 't2', 'p', 'tp', 'sl']}[it.type];
     return need.every(k => typeof it[k] === 'number' && isFinite(it[k]));
   }
   save() {
@@ -107,7 +118,8 @@ class Dessins {
   remember(it) {
     const d = {};
     Dessins.STYLE.forEach(k => { if (it[k] !== undefined) d[k] = it[k]; });
-    this.store.def[it.type] = d;
+    if (Dessins.isPos(it)) { this.store.def.long = Object.assign({}, d); this.store.def.short = Object.assign({}, d); }   // V60 : mêmes couleurs et même risque pour les deux sens
+    else this.store.def[it.type] = d;
   }
   pushUndo(before) {
     this.undoS.push({sym: LT.st.symbol, j: before || JSON.stringify(this.list())});
@@ -201,6 +213,16 @@ class Dessins {
       if ((it.fill || 0) > 0) g.boxes.push([l, t, r, b]);
       g.hs.push({x: x1, y: y1, tk: 't1', pk: 'p1'}, {x: x2, y: y1, tk: 't2', pk: 'p1'}, {x: x1, y: y2, tk: 't1', pk: 'p2'}, {x: x2, y: y2, tk: 't2', pk: 'p2'});
       g.lab = {x: l + 7, y: t + 5, al: 'left', bl: 'top'};
+    } else if (T === 'long' || T === 'short') {
+      const x1 = this.tx(it.t1, G), x2 = this.tx(it.t2, G), ye = this.py(it.p), yt = this.py(it.tp), ys = this.py(it.sl);
+      if (x1 == null || x2 == null || ye == null || yt == null || ys == null) return null;
+      const l = Math.min(x1, x2), r = Math.max(x1, x2, l + 6);
+      g.pos = {l, r, ye, yt, ys};
+      g.boxes.push([l, Math.min(ye, yt), r, Math.max(ye, yt)], [l, Math.min(ye, ys), r, Math.max(ye, ys)]);
+      g.segs.push([l, ye, r, ye]);
+      g.hs.push({x: x1, y: ye, tk: 't1', pk: 'p', col: '#d6d6d6'}, {x: x1, y: yt, pk: 'tp', c: 'ns', col: it.tpColor}, {x: x1, y: ys, pk: 'sl', c: 'ns', col: it.slColor},
+        {x: x2, y: ye, tk: 't2', c: 'ew', col: '#d6d6d6'});
+      this.posLabels(it, g);
     } else if (T === 'text') {
       const x = this.tx(it.t, G), y = this.py(it.p); if (x == null || y == null) return null;
       const fs = it.fs || 14, lh = Math.round(fs * 1.3), lines = String(it.text || '').split('\n'), pad = it.bg ? 6 : 3;
@@ -210,7 +232,7 @@ class Dessins {
       g.box = [x - pad, top - pad, x + tw + pad, top + lines.length * lh + pad];
       g.boxes.push(g.box);
     }
-    if (T !== 'text' && it.label && g.lab) {
+    if (T !== 'text' && !g.pos && it.label && g.lab) {
       const fs = it.fs || 12, lh = Math.round(fs * 1.3), lines = String(it.label).split('\n'), A = g.lab;
       this.ctx.font = this.font(fs, true);
       const tw = Math.max(...lines.map(s => this.ctx.measureText(s).width)), H = lines.length * lh;
@@ -224,6 +246,62 @@ class Dessins {
       g.boxes.push([x0, y0, x1, y1]);
     }
     return g;
+  }
+  // V60 : chiffres d'une position (ratio, écarts, quantité et dollars pour le montant risqué, ce qu'elle est devenue sur les bougies)
+  posInfo(it) {
+    const long = it.type === 'long', risk = it.risk > 0 ? it.risk : 0, dS = Math.abs(it.p - it.sl), dT = Math.abs(it.tp - it.p);
+    const qty = risk && dS > 0 ? risk / dS : 0;
+    let active = false, st = 'wait', at = null;
+    this.scan(it.t1, it.t2, (t, h, l) => {
+      if (!active) { if (l <= it.p && it.p <= h) { active = true; st = 'open'; } else return false; }
+      if (long ? l <= it.sl : h >= it.sl) { st = 'stop'; at = t; return true; }          // stop et objectif dans la même bougie : le stop d'abord (prudent)
+      if (long ? h >= it.tp : l <= it.tp) { st = 'tp'; at = t; return true; }
+      return false;
+    });
+    return {long, rr: dS > 0 ? dT / dS : 0, tpPct: (it.tp - it.p) / it.p * 100, slPct: (it.sl - it.p) / it.p * 100, qty, risk, gain: qty * dT, st, at};
+  }
+  // bougies de t0 à t1 (secondes) : fn(heure, plus haut, plus bas) jusqu'à ce qu'elle rende true
+  scan(t0, t1, fn) {
+    if (this.p.dScan) return this.p.dScan(t0, t1, fn);
+    const st = LT.st, cs = st.data ? st.data.candles : [], lb = st.lastBarObj, per = this.per();
+    let lo = 0, hi = cs.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (cs[m][0] + per <= t0) lo = m + 1; else hi = m; }
+    let lastT = null;
+    for (let i = lo; i < cs.length && cs[i][0] <= t1; i++) {
+      const c = cs[i], live = lb && lb.time === c[0];
+      lastT = c[0];
+      if (fn(c[0], live ? lb.high : c[2], live ? lb.low : c[3])) return;
+    }
+    if (lb && lb.time > (lastT == null ? -Infinity : lastT) && lb.time + per > t0 && lb.time <= t1) fn(lb.time, lb.high, lb.low);
+  }
+  static money(v) { return Math.round(Math.abs(v)).toLocaleString('fr-FR') + ' $'; }
+  static qtyTxt(q) { return (q >= 100 ? q.toFixed(0) : q >= 1 ? q.toFixed(2) : q.toPrecision(3)).replace('.', ','); }
+  static pctTxt(v) { return (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(2).replace('.', ',') + ' %'; }
+  posLabels(it, g) {
+    const P = g.pos, I = this.posInfo(it), f = LT.fmtP, ctx = this.ctx, base = String(LT.st.symbol || '').replace(/USDT$/, '');
+    const ST = {wait: 'en attente de l\'entrée', open: 'en cours', tp: 'objectif atteint ✓', stop: 'stop touché ✗'};
+    const mk = (lines, cx, y, below, bg) => {
+      ctx.font = this.font(11, true);
+      const w = Math.max(...lines.map(t => ctx.measureText(t).width)) + 12, h = lines.length * 14 + 6;
+      const x0 = Math.round(cx - w / 2), y0 = Math.round(below ? y + 3 : y - 3 - h);
+      return {x0, y0, x1: x0 + w, y1: y0 + h, lines, bg};
+    };
+    const cx = (P.l + P.r) / 2, upT = P.yt < P.ye;
+    const tl = mk([`Objectif ${f(it.tp)} (${Dessins.pctTxt(I.tpPct)})${I.qty ? ' · +' + Dessins.money(I.gain) : ''}`], cx, P.yt, !upT, it.tpColor);
+    const sl = mk([`Stop ${f(it.sl)} (${Dessins.pctTxt(I.slPct)})${I.qty ? ' · −' + Dessins.money(I.risk) : ''}`], cx, P.ys, upT, it.slColor);
+    const mid = [];
+    if (it.label) mid.push(String(it.label).split('\n')[0]);
+    mid.push(`Ratio ${I.rr.toFixed(2).replace('.', ',')}${I.qty ? ` · ${Dessins.qtyTxt(I.qty)} ${base} (${Dessins.money(I.qty * it.p)})` : ''}`, ST[I.st]);
+    const ml = mk(mid, cx, P.ye - (mid.length * 14 + 6) / 2 - 3, true, 'rgba(18,21,28,0.92)');
+    g.plabs = [tl, sl, ml]; g.pinfo = I;
+    g.plabs.forEach(b => g.boxes.push([b.x0, b.y0, b.x1, b.y1]));
+  }
+  // V60 : l'objectif reste du bon côté de l'entrée, le stop de l'autre (au moins 0,01 % d'écart)
+  static fixPos(it) {
+    if (!Dessins.isPos(it)) return;
+    const e = Math.abs(it.p) * 1e-4 || 1e-9, up = it.type === 'long' ? 1 : -1;
+    if ((it.tp - it.p) * up < e) it.tp = it.p + up * e;
+    if ((it.p - it.sl) * up < e) it.sl = it.p - up * e;
   }
   static dseg(px, py, x1, y1, x2, y2) {
     const dx = x2 - x1, dy = y2 - y1, l2 = dx * dx + dy * dy;
@@ -276,7 +354,7 @@ class Dessins {
       this.paint(it, g, on || hov);
       if (it.type === 'hline' && it.axis !== false) axis.push([it.p, it.color, on]);
       if (on) {
-        g.hs.forEach(q => { if (q.pk && it.type !== 'hline') axis.push([it[q.pk], it.color, true]); if (q.tk) times.push([it[q.tk], q.x, it.color]); });
+        g.hs.forEach(q => { if (q.pk && it.type !== 'hline') axis.push([it[q.pk], q.col || it.color, true]); if (q.tk) times.push([it[q.tk], q.x, q.col || it.color]); });
         if (g.box) { ctx.setLineDash([3, 3]); ctx.lineWidth = 1; ctx.strokeStyle = Dessins.rgba(it.color, 0.8); ctx.strokeRect(Math.round(g.box[0]) + 0.5, Math.round(g.box[1]) + 0.5, Math.round(g.box[2] - g.box[0]), Math.round(g.box[3] - g.box[1])); ctx.setLineDash([]); }
       }
       if ((on || hov) && !it.lock) this.handles(it, g, on);
@@ -297,6 +375,7 @@ class Dessins {
     ctx.lineJoin = 'miter'; ctx.lineWidth = strong && it.type !== 'text' ? lw + 0.6 : lw; ctx.strokeStyle = c;
     ctx.setLineDash(Dessins.dash(it.st, lw)); ctx.lineCap = it.st === 2 ? 'round' : 'butt';
     const crisp = v => lw % 2 ? Math.round(v) + 0.5 : Math.round(v);
+    if (g.pos) { this.paintPos(it, g, strong); return; }
     if (g.rect) {
       const [l, t, r, b] = g.rect;
       if ((it.fill || 0) > 0) { ctx.fillStyle = Dessins.rgba(c, it.fill); ctx.fillRect(l, t, r - l, b - t); }
@@ -333,11 +412,28 @@ class Dessins {
       ctx.restore();
     }
   }
+  paintPos(it, g, strong) {
+    const ctx = this.ctx, P = g.pos, a = it.fill != null ? it.fill : 0.22, I = g.pinfo || {}, w = P.r - P.l;
+    ctx.setLineDash([]);
+    ctx.fillStyle = Dessins.rgba(it.tpColor, Math.min(0.9, a + (I.st === 'tp' ? 0.14 : 0)));
+    ctx.fillRect(P.l, Math.min(P.ye, P.yt), w, Math.abs(P.ye - P.yt));
+    ctx.fillStyle = Dessins.rgba(it.slColor, Math.min(0.9, a + (I.st === 'stop' ? 0.14 : 0)));
+    ctx.fillRect(P.l, Math.min(P.ye, P.ys), w, Math.abs(P.ye - P.ys));
+    if (strong) { ctx.lineWidth = 1; ctx.strokeStyle = Dessins.rgba(it.tpColor, 0.9); ctx.strokeRect(Math.round(P.l) + 0.5, Math.round(Math.min(P.ye, P.yt)) + 0.5, Math.round(w), Math.round(Math.abs(P.ye - P.yt)));
+      ctx.strokeStyle = Dessins.rgba(it.slColor, 0.9); ctx.strokeRect(Math.round(P.l) + 0.5, Math.round(Math.min(P.ye, P.ys)) + 0.5, Math.round(w), Math.round(Math.abs(P.ye - P.ys))); }
+    ctx.strokeStyle = '#cfcfcf'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(P.l, Math.round(P.ye) + 0.5); ctx.lineTo(P.r, Math.round(P.ye) + 0.5); ctx.stroke();
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = this.font(11, true);
+    (g.plabs || []).forEach(b => {
+      ctx.fillStyle = b.bg.startsWith('#') ? Dessins.rgba(b.bg, 0.92) : b.bg; ctx.fillRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
+      ctx.fillStyle = b.bg.startsWith('#') && Dessins.light(b.bg) ? '#0b0b0b' : '#ffffff';
+      b.lines.forEach((t, i) => ctx.fillText(t, (b.x0 + b.x1) / 2, b.y0 + 10 + i * 14));
+    });
+  }
   handles(it, g, strong) {
     const ctx = this.ctx;
     g.hs.forEach(q => {
       ctx.beginPath(); ctx.arc(q.x, q.y, strong ? 4.5 : 3.5, 0, Math.PI * 2);
-      ctx.fillStyle = '#0f1116'; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = it.color || '#2962ff'; ctx.stroke();
+      ctx.fillStyle = '#0f1116'; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = q.col || it.color || '#2962ff'; ctx.stroke();
     });
   }
   axisTag(p, c, strong, G) {
@@ -423,6 +519,7 @@ class Dessins {
       const s = this.snap(pt);
       if (d.h.tk && s.t != null) it[d.h.tk] = s.t;
       if (d.h.pk && s.p != null) it[d.h.pk] = s.p;
+      Dessins.fixPos(it);
     } else this.shift(it, d.orig, pt.x - d.x0, pt.y - d.y0, G);
     this.render();
   }
@@ -440,6 +537,7 @@ class Dessins {
       if (typeof o[tk] === 'number') it[tk] = o[tk] + nb * per;
       if (typeof o[pk] === 'number') { const y = this.py(o[pk]), v = y == null ? null : this.yp(y + dy); if (v != null) it[pk] = v; }
     }
+    for (const pk of ['tp', 'sl']) if (typeof o[pk] === 'number') { const y = this.py(o[pk]), v = y == null ? null : this.yp(y + dy); if (v != null) it[pk] = v; }
   }
   move(e) {
     if (this.drag) return;
@@ -485,7 +583,7 @@ class Dessins {
     }
     if ((e.key === 'Delete' || e.key === 'Backspace') && this.sel && !mod) { e.preventDefault(); this.remove(this.sel); return; }
     if (e.altKey && !mod) {
-      const t = {KeyT: 'trend', KeyH: 'hline', KeyJ: 'hray', KeyV: 'vline', KeyR: 'rect', KeyX: 'text'}[e.code];
+      const t = {KeyT: 'trend', KeyH: 'hline', KeyJ: 'hray', KeyV: 'vline', KeyR: 'rect', KeyX: 'text', KeyL: 'long', KeyS: 'short'}[e.code];
       if (!t) return;
       e.preventDefault();
       const G = this.geo();
@@ -501,6 +599,14 @@ class Dessins {
     if (T === 'hline') return this.add(Object.assign(this.style('hline'), {type: 'hline', p: s.p}));
     if (T === 'vline') return this.add(Object.assign(this.style('vline'), {type: 'vline', t: s.t}));
     if (T === 'hray') return this.add(Object.assign(this.style('hray'), {type: 'hray', t: s.t, p: s.p}));
+    if (T === 'long' || T === 'short') {                       // V60 : stop à environ 7 % de la hauteur affichée, objectif à deux fois le risque
+      const G = this.geo(); if (!G) return;
+      const span = Math.abs((this.yp(0) || s.p) - (this.yp(G.cb) || s.p)), dist = Math.max(span * 0.07, Math.abs(s.p) * 0.002), up = T === 'long' ? 1 : -1;
+      const nb = Math.max(10, Math.round(G.pw * 0.16 / Math.max(0.5, G.L.barW)));
+      const it = Object.assign(this.style(T), {type: T, t1: s.t, t2: s.t + nb * this.per(), p: s.p, tp: s.p + up * 2 * dist, sl: s.p - up * dist});
+      if (!(it.risk > 0)) { let r = 0; try { r = parseFloat(localStorage.getItem('lt.histRiskUsd')) || 0; } catch (e) { r = 0; } if (r > 0) it.risk = r; }
+      return this.add(it);
+    }
     if (T === 'text') {
       const it = Object.assign(this.style('text'), {type: 'text', t: s.t, p: s.p, text: ''});
       if (!this.keep) this.setTool('cur');
@@ -613,14 +719,19 @@ class Dessins {
     const it = this.get(this.sel);
     if (!it || this.store.hide) { this.fl.hidden = true; this.pop = null; return; }
     const T = it.type, I = Dessins.ICON, line = T !== 'text', on = v => v ? ' on' : '';
-    const nm = Dessins.NAME[T] + (T === 'hline' || T === 'hray' ? ' · ' + LT.fmtP(it.p) : '');
+    const pos = Dessins.isPos(it), nm = Dessins.NAME[T] + (T === 'hline' || T === 'hray' || pos ? ' · ' + LT.fmtP(it.p) : '');
     const btn = (a, inner, title, cls = '') => `<button type="button" data-fa="${a}" class="${cls}" title="${title}">${inner}</button>`;
     this.fl.innerHTML = `<span class="dtgrip" title="Glisser pour déplacer cette barre">${I.grip}</span><span class="dtfn">${nm}</span>` +
-      btn('color', `<i class="dtsw" style="background:${it.color}"></i>`, 'Couleur') +
-      (line ? btn('w', `<i class="dtlw" style="height:${it.w || 1}px"></i>`, 'Épaisseur du trait') + btn('st', Dessins.stIcon(it.st), 'Style du trait : plein, tirets, pointillés') : '') +
+      (pos ? btn('tpColor', `<i class="dtsw" data-k="tpColor" style="background:${it.tpColor}"></i> Objectif`, 'Couleur de la zone d\'objectif (take profit)') +
+        btn('slColor', `<i class="dtsw" data-k="slColor" style="background:${it.slColor}"></i> Stop`, 'Couleur de la zone de stop') +
+        btn('fill', `▧ ${Math.round((it.fill != null ? it.fill : 0.22) * 100)} %`, 'Opacité des deux zones') +
+        btn('risk', it.risk > 0 ? 'Risque ' + Dessins.money(it.risk) : 'Risque $', 'Montant risqué (perte au stop) : donne la quantité à prendre et les gains et pertes en dollars') +
+        btn('flip', '⇅', T === 'long' ? 'Passer en position courte (objectif et stop inversés autour de l\'entrée)' : 'Passer en position longue (objectif et stop inversés autour de l\'entrée)') :
+        btn('color', `<i class="dtsw" data-k="color" style="background:${it.color}"></i>`, 'Couleur')) +
+      (line && !pos ? btn('w', `<i class="dtlw" style="height:${it.w || 1}px"></i>`, 'Épaisseur du trait') + btn('st', Dessins.stIcon(it.st), 'Style du trait : plein, tirets, pointillés') : '') +
       (T === 'rect' ? btn('fill', `▧ ${Math.round((it.fill || 0) * 100)} %`, 'Remplissage du rectangle') : '') +
       btn('txt', T === 'text' ? 'Modifier' : 'T ' + (it.label ? 'Texte ✓' : 'Texte'), T === 'text' ? 'Modifier le texte (double-clic aussi)' : 'Écrire sur ce dessin (double-clic aussi)') +
-      btn('fs', `${it.fs || (T === 'text' ? 14 : 12)} px`, 'Taille du texte') +
+      (pos ? '' : btn('fs', `${it.fs || (T === 'text' ? 14 : 12)} px`, 'Taille du texte')) +
       (T === 'text' ? btn('bg', 'Fond', 'Fond sombre derrière le texte', on(it.bg)) + btn('bold', '<b>G</b>', 'Texte en gras', on(it.bold)) : '') +
       (T === 'trend' ? btn('extL', '⇤', 'Prolonger vers la gauche', on(it.extL)) + btn('extR', '⇥', 'Prolonger vers la droite', on(it.extR)) : '') +
       (T === 'rect' ? btn('extR', '⇥', 'Prolonger le rectangle vers la droite (zone toujours visible)', on(it.extR)) : '') +
@@ -657,13 +768,21 @@ class Dessins {
     window.addEventListener('pointermove', mv, true); window.addEventListener('pointerup', up, true);
   }
   popHtml(a, it) {
-    if (a === 'color') {
-      return '<div class="dtcols">' + Dessins.COLORS.map(c => `<button type="button" data-set="color:${c}" class="${c === it.color ? 'on' : ''}" style="background:${c}" title="${c}"></button>`).join('') + '</div>' +
-        `<label class="dtcust">Autre couleur <input type="color" data-cc value="${/^#[0-9a-f]{6}$/i.test(it.color) ? it.color : '#2962ff'}"></label>` +
-        (it.type === 'rect' ? '<div class="dtrow"><span>Remplissage</span>' + [0, 0.08, 0.15, 0.25, 0.4].map(v => `<button type="button" data-set="fill:${v}" class="${Math.abs((it.fill || 0) - v) < 0.005 ? 'on' : ''}">${Math.round(v * 100)} %</button>`).join('') + '</div>' : '');
+    if (a === 'color' || a === 'tpColor' || a === 'slColor') {
+      const cur = it[a] || '#2962ff', pos = Dessins.isPos(it);
+      return (pos ? `<div class="dtpt">${a === 'tpColor' ? 'Zone d\'objectif' : 'Zone de stop'}</div>` : '') +
+        '<div class="dtcols">' + Dessins.COLORS.map(c => `<button type="button" data-set="${a}:${c}" class="${c === cur ? 'on' : ''}" style="background:${c}" title="${c}"></button>`).join('') + '</div>' +
+        `<label class="dtcust">Autre couleur <input type="color" data-cc data-k="${a}" value="${/^#[0-9a-f]{6}$/i.test(cur) ? cur : '#2962ff'}"></label>` +
+        (it.type === 'rect' || pos ? '<div class="dtrow"><span>Remplissage</span>' + [0, 0.08, 0.15, 0.25, 0.4].map(v => `<button type="button" data-set="fill:${v}" class="${Math.abs((it.fill || 0) - v) < 0.005 ? 'on' : ''}">${Math.round(v * 100)} %</button>`).join('') + '</div>' : '');
     }
     if (a === 'w') return [1, 2, 3, 4].map(v => `<button type="button" class="dtli${(it.w || 1) === v ? ' on' : ''}" data-set="w:${v}"><i style="height:${v}px"></i>${v} px</button>`).join('');
     if (a === 'st') return [[0, 'Plein'], [1, 'Tirets'], [2, 'Pointillés']].map(([v, n]) => `<button type="button" class="dtli${(it.st || 0) === v ? ' on' : ''}" data-set="st:${v}">${Dessins.stIcon(v)} ${n}</button>`).join('');
+    if (a === 'risk') {
+      return `<div class="dtpt">Montant risqué (perte au stop)</div><label class="dtcust"><input type="number" min="0" step="10" data-risk value="${it.risk > 0 ? it.risk : ''}" placeholder="montant"> $</label>` +
+        '<div class="dtrow">' + [50, 100, 250, 500, 1000].map(v => `<button type="button" data-set="risk:${v}" class="${it.risk === v ? 'on' : ''}">${v} $</button>`).join('') +
+        `<button type="button" data-set="risk:0" class="${it.risk > 0 ? '' : 'on'}">aucun</button></div>` +
+        '<div class="dtnote">Donne la quantité à prendre et les gains et pertes en dollars. Par défaut : « je risque … $ par idée » de la page Historique.</div>';
+    }
     if (a === 'fill') return [0, 0.08, 0.15, 0.25, 0.4].map(v => `<button type="button" class="dtli${Math.abs((it.fill || 0) - v) < 0.005 ? ' on' : ''}" data-set="fill:${v}">${v ? Math.round(v * 100) + ' %' : 'Aucun'}</button>`).join('');
     if (a === 'fs') { const cur = it.fs || (it.type === 'text' ? 14 : 12); return [10, 12, 14, 18, 24, 32].map(v => `<button type="button" class="dtli${cur === v ? ' on' : ''}" data-set="fs:${v}">${v} px</button>`).join(''); }
     return '';
@@ -671,7 +790,7 @@ class Dessins {
   togglePop(a, btn, it) {
     if (this.pop && this.pop.a === a) { this.closePop(); return; }
     this.closePop();
-    const el = document.createElement('div'); el.className = 'dtpop' + (a === 'color' ? ' dtpop-c' : '');
+    const el = document.createElement('div'); el.className = 'dtpop' + (['color', 'tpColor', 'slColor', 'risk'].includes(a) ? ' dtpop-c' : '');
     el.innerHTML = this.popHtml(a, it);
     this.fl.appendChild(el);
     el.style.left = Math.max(0, btn.offsetLeft - 4) + 'px';
@@ -685,11 +804,12 @@ class Dessins {
     const it = this.get(this.sel); if (!it) return;
     if (b.dataset.set) {
       const s = b.dataset.set, i = s.indexOf(':'), k = s.slice(0, i), v = s.slice(i + 1);
-      this.change(it, k, k === 'color' ? v : +v);
+      this.change(it, k, /color$/i.test(k) ? v : +v);
       return;
     }
     const a = b.dataset.fa;
-    if (['color', 'w', 'st', 'fill', 'fs'].includes(a)) return this.togglePop(a, b, it);
+    if (['color', 'tpColor', 'slColor', 'risk', 'w', 'st', 'fill', 'fs'].includes(a)) return this.togglePop(a, b, it);
+    if (a === 'flip') return this.flip(it);
     if (a === 'txt') return this.edit(it);
     if (['extL', 'extR', 'lock', 'bg', 'bold'].includes(a)) return this.change(it, a, !it[a]);
     if (a === 'axis') return this.change(it, 'axis', it.axis === false);
@@ -698,13 +818,23 @@ class Dessins {
   }
   // couleur au choix : suivie en direct pendant qu'on la choisit, gardée quand on la lâche
   flInput(e, done) {
-    if (!e.target.matches || !e.target.matches('[data-cc]')) return;
-    const it = this.get(this.sel); if (!it) return;
+    const tg = e.target, it = this.get(this.sel);
+    if (!tg.matches || !it) return;
+    if (tg.matches('[data-risk]')) { if (done) { const v = parseFloat(String(tg.value).replace(',', '.')); this.change(it, 'risk', v > 0 ? v : 0); } return; }
+    if (!tg.matches('[data-cc]')) return;
+    const k = tg.dataset.k || 'color';
     if (!this.ccUndo) { this.pushUndo(); this.ccUndo = true; }
-    it.color = e.target.value;
-    const sw = this.fl.querySelector('.dtsw'); if (sw) sw.style.background = it.color;
+    it[k] = tg.value;
+    const sw = this.fl.querySelector(`.dtsw[data-k="${k}"]`); if (sw) sw.style.background = it[k];
     this.render();
     if (done) { this.ccUndo = false; this.remember(it); this.save(); }
+  }
+  // V60 : longue ↔ courte, objectif et stop inversés autour de l'entrée
+  flip(it) {
+    this.pushUndo();
+    it.type = it.type === 'long' ? 'short' : 'long';
+    it.tp = 2 * it.p - it.tp; it.sl = 2 * it.p - it.sl;
+    Dessins.fixPos(it); this.save(); this.showFloat(); this.render();
   }
   change(it, k, v) {
     this.pushUndo();

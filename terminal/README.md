@@ -1,7 +1,8 @@
-# Liq Terminal (V59)
+# Liq Terminal (V60)
 
 Un terminal **local**, qui tourne uniquement sur ton PC. Il rassemble :
 
+- **Positions longue et courte dans les dessins** (V60) : objectif et stop avec leur couleur chacun, ratio, quantité et dollars pour le montant risqué, et le résultat sur les bougies (voir « V60 » plus bas).
 - **La vue TPO comme celle de TradingView** (V59) : un seul graphique avec le prix en ligne, un profil par séance (POC prolongé, zone de valeur, première heure, ouverture et clôture), les VWAP glissants 7 et 30 jours en escalier, et la fusion des séances (voir « V59 » plus bas).
 - **Des outils de dessin sur le graphique, comme TradingView** (V58) : ligne de tendance, demi-droite, lignes horizontales et verticales, rectangle et texte ; couleur, épaisseur, style, remplissage, texte sur chaque dessin, verrou et aimant ; gardés par symbole avec tes réglages (voir « V58 » plus bas).
 - **Un assistant qui lit tout le terminal, dans son propre onglet** (V52) : pose une question, Claude va lui-même chercher les données utiles dans le terminal (niveaux, profils, Quant, options et baleines, liquidations, idées, macro) avant de répondre (voir « V52 » plus bas).
@@ -146,6 +147,34 @@ En bas de l'onglet, le **journal des poches balayées** indique, pour chaque poc
 - **Contenu du message.** Chaque message contient les probabilités : chance d'atteinte en 24 h et rebond comparé au hasard.
 - **Démarrage.** Au démarrage, le terminal envoie un seul résumé, sans rafale. Il envoie au maximum 6 alertes par heure.
 - **Condition.** Le terminal doit tourner, donc le PC doit être allumé.
+
+## Ce qui est nouveau en V60 : positions longue et courte dans les dessins, comme sur TradingView
+
+Deux outils de plus dans la barre de dessin (à gauche du graphique principal et du graphique TPO) : **Position longue** et **Position courte**.
+
+**Poser une position :** choisis l'outil, puis clique au prix d'entrée.
+- Une position longue a l'objectif au-dessus et le stop en dessous ; une courte, l'inverse.
+- Au départ, le stop est à environ 7 % de la hauteur affichée, et l'objectif à deux fois cette distance (ratio 2).
+- Les poignées règlent l'entrée, l'objectif, le stop et la durée (le bord droit). Glisser une zone déplace toute la position.
+- L'objectif reste toujours du bon côté de l'entrée, et le stop de l'autre.
+- Raccourcis clavier : Alt+L (position longue) et Alt+S (position courte).
+
+**Ce qui est écrit sur la position :**
+- **Objectif** : son prix, l'écart en pourcentage depuis l'entrée et le gain en dollars ;
+- **Stop** : son prix, l'écart en pourcentage et la perte en dollars ;
+- au milieu, le **ratio risque / rendement**, la **quantité** à prendre et sa valeur en dollars ;
+- **ce qu'est devenue la position** sur les bougies : en attente de l'entrée, en cours, objectif atteint ou stop touché. La zone atteinte se colore plus fort. Quand l'objectif et le stop sont touchés dans la même bougie, le stop compte d'abord (lecture prudente).
+
+**Les réglages d'une position choisie :**
+- **couleur de l'objectif** et **couleur du stop**, chacune à part : 12 couleurs, ou n'importe quelle autre avec le sélecteur ;
+- opacité des deux zones ;
+- **montant risqué** (la perte au stop), qui donne la quantité et les dollars. Par défaut, c'est celui de « je risque … $ par idée » de la page Historique ;
+- **⇅** pour passer de longue à courte (objectif et stop inversés autour de l'entrée) ;
+- texte, verrou, dupliquer, supprimer, comme les autres dessins.
+
+Les couleurs et le montant choisis sont repris pour les positions suivantes, longues comme courtes.
+
+**Vérifié** dans un navigateur, en données simulées, sur le graphique principal et sur le graphique TPO. Le résultat (objectif atteint, stop touché, en attente, en cours), le ratio, la quantité et les dollars sont aussi contrôlés par des tests sur des bougies connues.
 
 ## Ce qui est nouveau en V59 : la vue TPO refaite comme le TPO de TradingView
 

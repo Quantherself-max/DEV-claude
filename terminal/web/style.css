@@ -1021,3 +1021,7 @@ body:not(.theme-nuit) .tpochart .pbody{background:#0f1218}
 .tpoinfo .tpoctx{border-bottom:1px solid var(--line)}
 .tpoinfo .tpofoot:empty,.tpoinfo .tpoctx:empty{display:none}
 @media (max-width:1000px){.tpochart{min-height:460px}}
+/* V60 : positions longue et courte (réglages : couleur de l'objectif, du stop, montant risqué) */
+.dtpop .dtpt{color:#c9ccd5;font-size:11.5px;font-weight:600;margin:0 0 6px}
+.dtpop .dtnote{color:#80869a;font-size:10.5px;line-height:1.35;margin-top:7px;white-space:normal}
+.dtcust input[type=number]{width:110px;height:24px;padding:0 6px;background:#0f1218;color:#e8eaf0;border:1px solid #2e3445;border-radius:4px;font:inherit}

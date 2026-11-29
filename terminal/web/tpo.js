@@ -118,6 +118,12 @@ const TPO = (() => {
     dReady() { return !!cur() && this.n > 0; }
     dPer() { return this.perS; }
     dBar(t) { return this.bars.get(t) || null; }
+    dScan(t0, t1, fn) {                                                  // V60 : tranches de t0 à t1, pour les positions longues et courtes
+      const T = this.times;
+      let lo = 0, hi = T.length;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (T[m] + this.perS <= t0) lo = m + 1; else hi = m; }
+      for (let i = lo; i < T.length && T[i] <= t1; i++) { const b = this.bars.get(T[i]); if (b && fn(T[i], b[0], b[1])) return; }
+    }
     plotWidth() {
       const w = this.chart.timeScale().width();
       if (w > 0) return w;

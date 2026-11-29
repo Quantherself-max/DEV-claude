@@ -179,7 +179,7 @@ class PageTest(unittest.TestCase):
         self.assertIn("localization: Panel.LOCAL", panels)
         self.assertIn(".pwin .phb{opacity:0}", css)
         self.assertIn("!PANE_EL.includes(k)", read("desk.js"))
-        self.assertRegex(read("app.js"), r"const NEED_API = 5[5-9];")
+        self.assertRegex(read("app.js"), r"const NEED_API = (5[5-9]|[6-9]\d);")
 
     def test_syntax(self):
         if not shutil.which("node"):
