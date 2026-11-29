@@ -1116,24 +1116,34 @@ class Market:
                 out.append((lab, ms))
         return out
 
-    def vwap_series(self, tf: str):
+    def vwap_series(self, tf: str, bands=()):
+        """Courbes des VWAP du graphique. V61 : bands = clés des VWAP ancrés avec bandes demandés (vwapx.BAND_KEYS), calculés seulement
+        quand le graphique les affiche."""
         cs = self.chart_candles(tf)[-chart_bars(tf):]
         if not cs:
             return {"ready": False}
         h1 = self.store.h1
         anchors = self.anchors()
-        key = (tf, len(h1), cs[-1].t, cs[-1].v, tuple(anchors), int(time.time() // 10))
+        bkeys = tuple(k for k in vwapx.BAND_KEYS if k in set(bands or ()))
+        ban = [b for b in vwapx.band_anchors(self.source.now_ms()) if b[0] in bkeys]
+        key = (tf, len(h1), cs[-1].t, cs[-1].v, tuple(anchors), bkeys, int(time.time() // 10))
         if key in self._ser_cache:
             return self._ser_cache[key]
-        t0 = min([a for _, a in anchors] + [vwapx._start_of("Y", cs[0].t)])
+        t0 = min([a for _, a in anchors] + [b[2] for b in ban] + [vwapx._start_of("Y", cs[0].t)])
         fine = self.store.fine_m5() if tf in ("5m", "15m") else []
         if fine:                                                   # V23 : bougies 1 h jusqu'aux bougies 5 min, puis 5 min (VWAP a jour toutes les 5 min)
             cut = fine[0].t
             sub = [k for k in h1 if t0 - HOUR_MS <= k.t < cut] + [k for k in fine if k.t >= t0 - HOUR_MS]
             res = vwapx.series(sub, [k.t for k in cs], INTERVAL_MS[tf], anchors, fine_from=cut, fine_ms=M5)
+            if ban:
+                res["bands"] = vwapx.bands(sub, [k.t for k in cs], INTERVAL_MS[tf], ban, fine_from=cut, fine_ms=M5)
         else:
             sub = [k for k in h1 if k.t >= t0 - HOUR_MS]
             res = vwapx.series(sub, [k.t for k in cs], INTERVAL_MS[tf], anchors)
+            if ban:
+                res["bands"] = vwapx.bands(sub, [k.t for k in cs], INTERVAL_MS[tf], ban)
+        if not ban:
+            res["bands"] = []
         res.update(ready=True, symbol=self.symbol, tf=tf, times=[k.t // 1000 for k in cs])
         if len(self._ser_cache) > 6:
             self._ser_cache.clear()
@@ -1275,7 +1285,7 @@ class Service:
             out = {k: m.extra_profile(k) for k in want}
         return {"ready": True, "symbol": symbol, "profiles": out}
 
-    def get_series(self, symbol: str, tf: str) -> dict:
+    def get_series(self, symbol: str, tf: str, bands=()) -> dict:
         m = self.markets.get(symbol)
         if m is None:
             raise KeyError(f"symbole inconnu : {symbol}")
@@ -1284,7 +1294,7 @@ class Service:
         if not m.ready:
             return {"ready": False}
         with self.lock:
-            return m.vwap_series(tf)
+            return m.vwap_series(tf, bands)
 
     KEY_LEVELS = {"PDH": "haut veille", "PDL": "bas veille", "PWH": "haut semaine dern.", "PWL": "bas semaine dern.",
                   "PMH": "haut mois dernier", "PML": "bas mois dernier"}

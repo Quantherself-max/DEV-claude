@@ -58,9 +58,9 @@ class PageTest(unittest.TestCase):
     def test_options_and_drawing(self):
         d, p = read("desk.js"), read("panels.js")
         for s in ("sel('heatContrast'", "sel('heatScale'", "heatContrast: ['fort', 'normal', 'doux'].includes(s.heatContrast) ? s.heatContrast : 'fort'",
-                  "cmap: () => heatLut(st().mainOpts.heatContrast)", "if (scale === 'col')", "Math.min(600, Math.round(w / 2))", "Math.min(400, Math.round(h / 2))",
-                  "'heatContrast', 'heatScale'].includes(t.dataset.copt)"):
+                  "cmap: () => heatLut(st().mainOpts.heatContrast)", "if (scale === 'col')", "Math.min(600, Math.round(w / 2))", "Math.min(400, Math.round(h / 2))"):
             self.assertIn(s, d, s)
+        self.assertRegex(d, r"'heatContrast', 'heatScale'(, '\w+')*\]\.includes\(t\.dataset\.copt\)")   # V61 : d'autres réglages en texte à la suite
         for s in ("drawHeatGaps(L, h, H) {", "carnet non photographié (terminal éteint)", "this.drawHeatImage(L, h, st.liqMap, both ? 0.45 : 1)", "hctx.globalAlpha = alpha;"):
             self.assertIn(s, p, s)
 

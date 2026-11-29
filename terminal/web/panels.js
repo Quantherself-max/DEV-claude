@@ -543,6 +543,9 @@ class Panel {
       for (const [k, opt, lab] of [['W', 'vwapW', 'VWAP S'], ['M', 'vwapM', 'VWAP M'], ['Y', 'vwapY', 'VWAP A']])
         if (st.mainOpts[opt] && S.vwap[k]) want.push({id: 'm' + k, name: lab, color: LT.PER[k.toLowerCase()], w: 1.5, v: S.vwap[k], mainLabel: lab});
       if (st.mainOpts.avwap) (S.avwap || []).slice(0, 4).forEach((a, i) => want.push({id: 'mA' + i, name: a.label, color: ['#E0E0E0', '#B0BEC5', '#90A4AE', '#78909C'][i], w: 1.2, st: 1, v: a.v, mainLabel: a.label}));
+      // V61 : VWAP ancrés avec bandes (la ligne ici, sa bande pâle sous les bougies : drawBands) ; nom et valeur au bout, prix sur l'échelle
+      if (st.mainOpts.vwapb) (S.bands || []).filter(b => (st.mainOpts.vbK || []).includes(b.key)).forEach(b => want.push({id: 'mB' + b.key, name: 'VWAP ' + b.label,
+        color: Panel.BAND_COL[b.key] || '#9e9e9e', w: b.key === 'W' || b.key === 'pW' ? 1.6 : 1.3, v: b.v, mainLabel: b.label, tagVal: true, axis: true}));
     } else if (ok) {
       const PER = LT.PER, bandCol = {D: '#FFB30066', W: '#4CAF5066', M: '#42A5F566', Y: '#EC407A66'};
       const NM = {D: 'VWAP J', W: 'VWAP S', M: 'VWAP M', Y: 'VWAP A'};
@@ -566,6 +569,7 @@ class Panel {
       if (!L) {
         L = this.layers[w.id] = {s: this.chart.addLineSeries({color: w.color, lineWidth: w.w, lineStyle: w.st || 0, lastValueVisible: false,
           priceLineVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null, priceFormat: this.series.options().priceFormat})};
+        if (w.axis) L.s.applyOptions({lastValueVisible: true});            // V61 : valeur des VWAP avec bandes sur l'échelle, comme TradingView
       }
       L.meta = w;
       L.s.setData(S.times.map((t, i) => w.v[i] == null ? {time: t} : {time: t, value: w.v[i]}));
@@ -1453,6 +1457,7 @@ class Panel {
   drawMain(L, w, h) {
     const ctx = this.ctx, st = LT.st, {d, plotW} = L, byId = LT.byId, fmtP = LT.fmtP, pr = LT.pr;
     this.drawBookHeat(L, h);
+    this.drawBands(L, h);                                                   // V61 : sous les bougies
     const sessW = this.drawSession(L, h);
     this.rightLimit = plotW - sessW - (st.mainOpts.dom ? Panel.DOMW + 12 : 0);
     this.drawVpExtras(L, h);
@@ -1555,17 +1560,69 @@ class Panel {
     }
     return r.cols.length ? r.used + 30 : 0;
   }
+  // V61 : couleurs des VWAP ancrés avec bandes : vert pour la semaine et la semaine passée (comme le modèle TradingView), gris un peu teintés
+  // pour les autres (pour qu'on les distingue sans que le graphique devienne un arc-en-ciel)
+  static get BAND_COL() {
+    return {W: '#66bb6a', pW: '#a5d6a7', M: '#a8b8c8', pM: '#8fa1b3', Q: '#bdbdbd', pQ: '#9a9a9a', Y: '#d2c7b6', pY: '#aa9f92', ppY: '#8a8a8a'};
+  }
+  static hexA(c, a) { const n = parseInt(String(c).slice(1, 7), 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; }
+  // V61 : bandes des VWAP ancrés (±1 ou ±2 écarts-types) : zones pâles SOUS les bougies, bords fins ; les plus longues ancres d'abord
+  drawBands(L, h) {
+    const st = LT.st, S = st.series, o = st.mainOpts;
+    if (!o.vwapb || !S || !S.ready || !S.bands || !S.bands.length || S.symbol !== st.symbol || S.tf !== st.tf) return;
+    const k = +o.vbMult || 0;
+    if (!k) return;
+    const ctx = this.hctx, ts = this.chart.timeScale(), r = ts.getVisibleLogicalRange(), n = S.times.length, bot = this.candleBottom(h);
+    if (!r || !n) return;
+    const i0 = Math.max(0, Math.floor(r.from) - 2), i1 = Math.min(n - 1, Math.ceil(r.to) + 2), xs = [];
+    for (let i = i0; i <= i1; i++) xs[i] = ts.timeToCoordinate(S.times[i]);
+    const order = ['ppY', 'pY', 'Y', 'pQ', 'Q', 'pM', 'M', 'pW', 'W'], py = v => this.series.priceToCoordinate(v);
+    const show = S.bands.filter(b => (o.vbK || []).includes(b.key)).sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
+    ctx.save(); ctx.beginPath(); ctx.rect(0, 0, L.plotW, bot); ctx.clip();
+    show.forEach(b => {
+      const col = Panel.BAND_COL[b.key] || '#9e9e9e', green = b.key === 'W' || b.key === 'pW';
+      const a = o.vbFill === 'none' ? 0 : (green ? 0.12 : 0.06) * (o.vbFill === 'mid' ? 1.8 : 1);
+      let up = [], dn = [];
+      const flush = () => {
+        if (up.length > 1) {
+          if (a > 0) {
+            ctx.fillStyle = Panel.hexA(col, a); ctx.beginPath(); ctx.moveTo(up[0][0], up[0][1]);
+            for (let j = 1; j < up.length; j++) ctx.lineTo(up[j][0], up[j][1]);
+            for (let j = dn.length - 1; j >= 0; j--) ctx.lineTo(dn[j][0], dn[j][1]);
+            ctx.closePath(); ctx.fill();
+          }
+          ctx.strokeStyle = Panel.hexA(col, green ? 0.42 : 0.3); ctx.lineWidth = 1;
+          for (const P of [up, dn]) { ctx.beginPath(); ctx.moveTo(P[0][0], P[0][1]); for (let j = 1; j < P.length; j++) ctx.lineTo(P[j][0], P[j][1]); ctx.stroke(); }
+        }
+        up = []; dn = [];
+      };
+      for (let i = i0; i <= i1; i++) {
+        const v = b.v[i], sd = b.sd[i], x = xs[i];
+        if (v == null || sd == null || x == null) { flush(); continue; }
+        const yu = py(v + k * sd), yd = py(v - k * sd);
+        if (yu == null || yd == null) { flush(); continue; }
+        up.push([x, yu]); dn.push([x, yd]);
+      }
+      flush();
+    });
+    ctx.restore();
+  }
   drawVwapTags(L, h) {
-    const ctx = this.ctx, t = this.th(), fmtP = LT.fmtP;
+    const ctx = this.ctx, t = this.th(), fmtP = LT.fmtP, tags = [];
     for (const k in this.layers) {
       const m = this.layers[k].meta; if (!m || !m.mainLabel) continue;
       let v = null; for (let i = m.v.length - 1; i >= 0; i--) if (m.v[i] != null) { v = m.v[i]; break; }
       const y = v == null ? null : this.series.priceToCoordinate(v);
       if (y == null || y < 8 || y > h - 30) continue;
-      ctx.font = `500 10px ${t.font}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillStyle = m.mainLabel === 'VWAP' ? t.vwap : t.label;
-      const text = m.mainLabel === 'VWAP' ? 'VWAP ' + fmtP(v) : m.mainLabel, tw = ctx.measureText(text).width;
-      ctx.fillText(text, Math.min(L.xr + 8, (this.rightLimit || L.plotW) - tw - 6), y);
+      const text = m.mainLabel === 'VWAP' ? 'VWAP ' + fmtP(v) : m.tagVal ? m.mainLabel + ' ' + fmtP(v) : m.mainLabel;
+      tags.push({y, text, col: m.mainLabel === 'VWAP' ? t.vwap : m.tagVal ? m.color : t.label});
     }
+    // V61 : noms écartés les uns des autres (les VWAP avec bandes finissent souvent à des prix voisins)
+    ctx.font = `500 10px ${t.font}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    LT.placeLabels(tags, 12, 10, h - 30).forEach(g => {
+      const tw = ctx.measureText(g.text).width;
+      ctx.fillStyle = g.col; ctx.fillText(g.text, Math.min(L.xr + 8, (this.rightLimit || L.plotW) - tw - 6), g.ly);
+    });
   }
   // ---- V15 : gros ordres executes ; V21.1 : regroupes par bougie, cote et prix, et filtres par taille ; V24.1 : bulles sous les bougies ----
   static bigSteps(sym) {

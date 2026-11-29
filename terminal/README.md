@@ -1,7 +1,8 @@
-# Liq Terminal (V60)
+# Liq Terminal (V61)
 
 Un terminal **local**, qui tourne uniquement sur ton PC. Il rassemble :
 
+- **VWAP ancrés avec bandes et menu des éléments rangé par module** (V61) : semaine, semaine passée, mois, trimestre, trimestre passé et années, chacun avec sa bande colorée pâle sous les bougies ; menu « ＋ Éléments » en cartes sur plusieurs colonnes (voir « V61 » plus bas).
 - **Positions longue et courte dans les dessins** (V60) : objectif et stop avec leur couleur chacun, ratio, quantité et dollars pour le montant risqué, et le résultat sur les bougies (voir « V60 » plus bas).
 - **La vue TPO comme celle de TradingView** (V59) : un seul graphique avec le prix en ligne, un profil par séance (POC prolongé, zone de valeur, première heure, ouverture et clôture), les VWAP glissants 7 et 30 jours en escalier, et la fusion des séances (voir « V59 » plus bas).
 - **Des outils de dessin sur le graphique, comme TradingView** (V58) : ligne de tendance, demi-droite, lignes horizontales et verticales, rectangle et texte ; couleur, épaisseur, style, remplissage, texte sur chaque dessin, verrou et aimant ; gardés par symbole avec tes réglages (voir « V58 » plus bas).
@@ -147,6 +148,43 @@ En bas de l'onglet, le **journal des poches balayées** indique, pour chaque poc
 - **Contenu du message.** Chaque message contient les probabilités : chance d'atteinte en 24 h et rebond comparé au hasard.
 - **Démarrage.** Au démarrage, le terminal envoie un seul résumé, sans rafale. Il envoie au maximum 6 alertes par heure.
 - **Condition.** Le terminal doit tourner, donc le PC doit être allumé.
+
+## Ce qui est nouveau en V61 : VWAP ancrés avec bandes, et un menu des éléments rangé par module
+
+### VWAP ancrés avec bandes (comme « Anchored VWAP with Bands » de TradingView)
+
+Nouvel élément dans « ＋ Éléments », famille VWAP : **VWAP ancrés avec bandes**. Chaque VWAP part de son ancre et continue jusqu'à maintenant, avec sa **bande à ±1 écart-type** (l'écart-type est pondéré par le volume, comme sur TradingView).
+
+**Les ancres :**
+- la semaine (lundi 00 h UTC) et la semaine passée, en **vert** ;
+- le mois, le trimestre et le trimestre passé ;
+- l'année en cours et les deux années d'avant (par exemple 2026, 2025, 2024).
+
+Le mois passé est proposé aussi. Les ancres cochées au départ sont celles de ton modèle TradingView. Les ancres autres que la semaine sont dans des gris légèrement teintés, pour qu'on les distingue sans arc-en-ciel.
+
+**L'affichage :**
+- les bandes sont des **zones pâles dessinées sous les bougies** : les bougies restent entièrement visibles ;
+- chaque ligne a son nom et sa valeur au bout (« Semaine 84 628 »), et sa valeur sur l'échelle des prix ;
+- les noms sont écartés les uns des autres quand les VWAP finissent à des prix voisins ;
+- les VWAP lointains (années) ne compriment pas le graphique : ils ne comptent pas dans l'échelle automatique.
+
+**Réglages** (sous l'élément, dans le menu) :
+- les ancres à afficher ;
+- la largeur de la bande : ±1 écart-type, ±2, ou la ligne seule ;
+- la couleur : pâle, moyenne, ou les bords seuls.
+
+Le terminal ne calcule ces VWAP que quand l'élément est affiché. Il s'appuie sur ses bougies d'une heure (et de 5 minutes en 5 et 15 minutes), au prix moyen exact de chaque bougie quand il est connu. Une ancre plus ancienne que l'historique chargé n'est pas affichée.
+
+### Le menu « ＋ Éléments » rangé par module
+
+Le menu était une seule longue colonne. Il est maintenant rangé en **cartes, une par module, sur plusieurs colonnes** :
+- Niveaux, VWAP, Profils de volume, TPO ;
+- **Volume et delta**, **Dérivés** (intérêt ouvert, funding, liquidations), **Carnet et gros ordres** : ce sont les trois parties de l'ancienne famille « Flux d'ordres », devenue trop longue ;
+- Options, Idées.
+
+Chaque carte indique combien de ses éléments sont affichés. Les explications tiennent sur deux lignes ; le texte entier apparaît au survol.
+
+**Vérifié** dans un navigateur, en données simulées, en 1 heure, 15 minutes et journalier. Les ancres (y compris au changement d'année) et le calcul du VWAP et de son écart-type sont aussi contrôlés par des tests.
 
 ## Ce qui est nouveau en V60 : positions longue et courte dans les dessins, comme sur TradingView
 

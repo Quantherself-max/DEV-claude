@@ -25,6 +25,7 @@ from alerts.trades import OPEN, TradeDesk
 from config import ROOT, chat_is_bot, chat_ok, clean_chat, clean_token, env_sources, load_config, test_doubles, token_ok, write_env
 from data import reports as reports_mod
 from data import heatbook as heat_mod
+from engine import vwapx
 from data.binance import BinanceSource
 from data.live import LiveFeed
 from data.orderflow import OrderFlow, SimFlow
@@ -35,8 +36,8 @@ from prefsync import PrefSync, env_shareable
 from updater import Updater, UpdateError
 
 WEB = Path(__file__).resolve().parent / "web"
-VERSION = "60"
-API_LEVEL = 60                                                   # adresses /api que les pages web de cette version attendent (la page compare)
+VERSION = "61"
+API_LEVEL = 61                                                   # adresses /api que les pages web de cette version attendent (la page compare)
 CODE_SKIP = {"data_local", "__pycache__", "tests", "serveur", ".update", ".git", "node_modules"}
 
 
@@ -761,7 +762,7 @@ class App:
             pass
         return subcharts.aggregate_funding(rows)
 
-    def series_page(self, sym: str, tf: str, have: str = "") -> dict:
+    def series_page(self, sym: str, tf: str, have: str = "", bands: str = "") -> dict:
         """V46 : courbes des VWAP pour la page. Elles ne changent vraiment qu'a chaque nouvelle bougie : tant que la page a la version
         en cours (meme derniere bougie, meme minute), la reponse tient en quelques octets au lieu de 390 Ko toutes les 20 secondes.
         Les nombres sont ecrits avec 8 chiffres significatifs (bien plus fin qu'un pixel) : la reponse pese moitie moins."""
@@ -769,16 +770,17 @@ class App:
         m = svc.markets.get(sym)
         ok = m is not None and m.ready and tf in TFS and m.store.h1
         st_ = m.store if ok else None                                # version : dernieres bougies connues (1 h, 5 min, 1 min) et minute en cours
+        bk = tuple(k for k in vwapx.BAND_KEYS if k in set((bands or "").split(",")))         # V61 : VWAP ancrés avec bandes demandés
         ver = (f"{st_.h1[-1].t}:{len(st_.h1)}:{st_.m5[-1].t if st_.m5 else 0}:{st_.m1[-1].t if tf in ('1m', '3m') and st_.m1 else 0}:"
-               f"{int(time.time() // 60)}:{getattr(self, '_epoch', 0)}") if ok else ""
+               f"{int(time.time() // 60)}:{getattr(self, '_epoch', 0)}:{','.join(bk)}") if ok else ""
         if have and ver and have == ver:
             return {"same": True, "ready": True, "v": ver}
         cache = self.__dict__.setdefault("_series_cache", {})
-        key = (id(svc), sym, tf)
+        key = (id(svc), sym, tf, bk)
         c = cache.get(key)
         if c is not None and c[0] == ver and ver:
             return c[1]
-        d = svc.get_series(sym, tf)
+        d = svc.get_series(sym, tf, bk)
         if d.get("ready") and ver:
             d = _slim(d)
             d["v"] = ver
@@ -1665,7 +1667,7 @@ def make_handler(app: App):
                     return self._json(app.service.get_mtf(sym, (q.get("tf") or ["1h"])[0]))
                 if u.path == "/api/series":
                     sym = (q.get("symbol") or [app.cfg.symbols[0]])[0].upper()
-                    return self._json(app.series_page(sym, (q.get("tf") or ["1h"])[0], (q.get("v") or [""])[0]))
+                    return self._json(app.series_page(sym, (q.get("tf") or ["1h"])[0], (q.get("v") or [""])[0], (q.get("bands") or [""])[0]))
                 if u.path == "/api/overview":
                     o = app.service.overview()
                     o["alerts"] = [{"t": a["t"], "text": a["text"].split("\n")[0], "sent": a.get("sent")} for a in app.alerts.log[-6:][::-1]]

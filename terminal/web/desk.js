@@ -42,26 +42,33 @@ const Desk = (() => {
     vwapM: ['VWAP du mois', '', 'VWAP'],
     vwapY: ['VWAP de l\'année', '', 'VWAP'],
     avwap: ['VWAP ancrés', 'début d\'année, mois précédent et tes ancres', 'VWAP'],
-    vol: ['Volume', 'barres de volume sous les bougies', 'Flux d\'ordres'],
-    oi: ['Intérêt ouvert', 'en bougies ou en variation, sous le graphique (Binance, relevé toutes les 5 minutes et à l\'instant pour la bougie en cours) ; en option, la couleur dit qui ouvre et qui ferme ses positions', 'Flux d\'ordres'],
-    fund: ['Funding', 'en barres sous le graphique : le financement payé entre acheteurs et vendeurs à levier (Binance, % par 8 heures, pondéré par la durée ; la dernière barre est l\'estimation en cours) ; au-dessus de 0, les acheteurs paient ; en option, par an ou cumulé', 'Flux d\'ordres'],
-    delta: ['Delta perpétuel', 'en barres sous le graphique : acheteurs moins vendeurs agressifs de chaque bougie sur le perpétuel Binance, en coin ou en dollars exacts ; la couleur dit la force (pâle = faible, vive = forte, verte ou rouge = très forte)', 'Flux d\'ordres'],
-    dspot: ['Delta comptant', 'la même chose sur le marché comptant (spot) Binance : l\'argent réel, sans levier', 'Flux d\'ordres'],
-    cvd: ['CVD', 'dans sa propre fenêtre : le cumul du delta du perpétuel, du comptant, ou les deux (qui mène le mouvement), remis à zéro chaque jour, semaine ou mois au choix', 'Flux d\'ordres'],
-    liq: ['Liquidations', 'en barres sous le graphique : shorts liquidés vers le haut (achats forcés), longs liquidés vers le bas (ventes forcées) ; Binance pour chaque paire, plus Bybit et OKX pour le BTC ; enregistrées par le terminal, 30 jours', 'Flux d\'ordres'],
-    heat: ['Heatmap du carnet', 'ordres en attente dans le temps (Binance, OKX, Bybit, Coinbase) ; avant tes propres photos : archives Binance, par tranches de 1 %', 'Flux d\'ordres', true],
-    dom: ['Carnet d\'ordres', 'taille en attente et nombre d\'ordres à chaque prix, à droite', 'Flux d\'ordres'],
-    big: ['Gros ordres agressifs', 'bulles : vert = acheteurs, rouge = vendeurs', 'Flux d\'ordres'],
-    absorb: ['Absorptions', 'delta fort contre la bougie ; murs en direct', 'Flux d\'ordres'],
-    sizes: ['Flux par taille d\'ordre', 'delta cumulé (achats moins ventes agressifs, en dollars) des petits ordres (particuliers), des moyens et des gros (institutions), sur le spot et le perpétuel Binance, comme « Volume By Side » d\'Aggr ; 3 groupes ou 5 tailles', 'Flux d\'ordres'],
+    vwapb: ['VWAP ancrés avec bandes', 'comme sur TradingView : semaine, semaine passée, mois, trimestre, trimestre passé et années, chacun avec sa bande à ±1 écart-type en couleur pâle (les bougies restent visibles)', 'VWAP'],
+    vol: ['Volume', 'barres de volume sous les bougies', 'Volume et delta'],
+    oi: ['Intérêt ouvert', 'en bougies ou en variation, sous le graphique (Binance, relevé toutes les 5 minutes et à l\'instant pour la bougie en cours) ; en option, la couleur dit qui ouvre et qui ferme ses positions', 'Dérivés'],
+    fund: ['Funding', 'en barres sous le graphique : le financement payé entre acheteurs et vendeurs à levier (Binance, % par 8 heures, pondéré par la durée ; la dernière barre est l\'estimation en cours) ; au-dessus de 0, les acheteurs paient ; en option, par an ou cumulé', 'Dérivés'],
+    delta: ['Delta perpétuel', 'en barres sous le graphique : acheteurs moins vendeurs agressifs de chaque bougie sur le perpétuel Binance, en coin ou en dollars exacts ; la couleur dit la force (pâle = faible, vive = forte, verte ou rouge = très forte)', 'Volume et delta'],
+    dspot: ['Delta comptant', 'la même chose sur le marché comptant (spot) Binance : l\'argent réel, sans levier', 'Volume et delta'],
+    cvd: ['CVD', 'dans sa propre fenêtre : le cumul du delta du perpétuel, du comptant, ou les deux (qui mène le mouvement), remis à zéro chaque jour, semaine ou mois au choix', 'Volume et delta'],
+    liq: ['Liquidations', 'en barres sous le graphique : shorts liquidés vers le haut (achats forcés), longs liquidés vers le bas (ventes forcées) ; Binance pour chaque paire, plus Bybit et OKX pour le BTC ; enregistrées par le terminal, 30 jours', 'Dérivés'],
+    heat: ['Heatmap du carnet', 'ordres en attente dans le temps (Binance, OKX, Bybit, Coinbase) ; avant tes propres photos : archives Binance, par tranches de 1 %', 'Carnet et gros ordres', true],
+    dom: ['Carnet d\'ordres', 'taille en attente et nombre d\'ordres à chaque prix, à droite', 'Carnet et gros ordres'],
+    big: ['Gros ordres agressifs', 'bulles : vert = acheteurs, rouge = vendeurs', 'Carnet et gros ordres'],
+    absorb: ['Absorptions', 'delta fort contre la bougie ; murs en direct', 'Carnet et gros ordres'],
+    sizes: ['Flux par taille d\'ordre', 'delta cumulé (achats moins ventes agressifs, en dollars) des petits ordres (particuliers), des moyens et des gros (institutions), sur le spot et le perpétuel Binance, comme « Volume By Side » d\'Aggr ; 3 groupes ou 5 tailles', 'Volume et delta'],
     gex: ['Gamma des options (GEX)', 'murs de calls et de puts, bascule, plus fort gamma, max pain, mouvement attendu 24 h et zones de gamma positif / négatif (Deribit, Bybit, OKX) ; échéances et bourses au choix', 'Options', true],
     plan: ['Idées envoyées', 'entrée, stop et objectifs figés à l\'envoi', 'Idées'],
   };
-  const CATS = ['Niveaux', 'Profils de volume', 'TPO', 'VWAP', 'Flux d\'ordres', 'Options', 'Idées'];
+  // V61 : le menu « ＋ Éléments » est rangé en cartes, une par module, sur plusieurs colonnes (avant : une seule longue colonne)
+  const CATS = ['Niveaux', 'VWAP', 'Profils de volume', 'TPO', 'Volume et delta', 'Dérivés', 'Carnet et gros ordres', 'Options', 'Idées'];
+  const CAT_SUB = {'Volume et delta': 'qui achète, qui vend', 'Dérivés': 'intérêt ouvert, funding, liquidations', 'Carnet et gros ordres': 'ordres en attente et exécutés'};
+  // V61 : VWAP ancrés avec bandes : ancres proposées (celles de ton modèle TradingView cochées au départ)
+  const VB = [['W', 'semaine'], ['pW', 'semaine passée'], ['M', 'mois'], ['pM', 'mois passé'], ['Q', 'trimestre'], ['pQ', 'trimestre passé'], ['Y', 'année'], ['pY', 'année passée'], ['ppY', 'il y a deux ans']];
+  const VB_DEF = ['W', 'pW', 'M', 'Q', 'pQ', 'Y', 'pY', 'ppY'];
+  const vbKeys = s => Array.isArray(s.vbK) ? VB.map(v => v[0]).filter(k => s.vbK.includes(k)) : VB_DEF.slice();
   const VIEWS = {main: 'Graphique', blank: 'Vierge', heat: 'Heatmap'};
   const PRESET = {main: {zones: true, sess: true, vwap: true, vol: true, plan: true}, blank: {}, heat: {heat: true, liqmap: false, big: true, vol: true, plan: true}};
   const VIEW_TF = {heat: '5m'};                                   // unité de temps de départ d'une vue (ensuite : la dernière choisie dans cette vue)
-  const MO_KEYS = ['sess', 'sessW', 'sessM', 'sessQ', 'sessPM', 'sessY', 'sessPY', 'sessA', 'nodes', 'dpoc', 'npoc', 'tpoM', 'tpoW', 'tpoD', 'tpo4', 'tpo1', 'vwap', 'vwapW', 'vwapM', 'vwapY', 'avwap',
+  const MO_KEYS = ['sess', 'sessW', 'sessM', 'sessQ', 'sessPM', 'sessY', 'sessPY', 'sessA', 'nodes', 'dpoc', 'npoc', 'tpoM', 'tpoW', 'tpoD', 'tpo4', 'tpo1', 'vwap', 'vwapW', 'vwapM', 'vwapY', 'avwap', 'vwapb',
     'vol', 'heat', 'liqmap', 'oi', 'fund', 'delta', 'dspot', 'cvd', 'liq', 'sizes', 'dom', 'big', 'absorb', 'gex', 'zones'];
   const freshSet = view => ({els: {...PRESET[view]}, minGrade: 9, bigMin: 2, absorbMode: 'fortes', bigLabels: 'top', heatEx: EX.map(e => e[0]), tf: VIEW_TF[view] || null});
 
@@ -124,7 +131,8 @@ const Desk = (() => {
       sizeMkt: ['spot', 'perp'].includes(s.sizeMkt) ? s.sizeMkt : 'both', sizeGroups: s.sizeGroups === '5' ? '5' : '3',
       sizeReset: ['D', 'W', 'M'].includes(s.sizeReset) ? s.sizeReset : 'all', sizeScale: s.sizeScale === 'shared' ? 'shared' : 'own',
       vpDelta: vpDeltaOf(s), deltaBars: true, deltaThr: s.deltaThr === true,
-      heatContrast: ['fort', 'normal', 'doux'].includes(s.heatContrast) ? s.heatContrast : 'fort', heatScale: s.heatScale === 'col' ? 'col' : 'img'});   // V57
+      heatContrast: ['fort', 'normal', 'doux'].includes(s.heatContrast) ? s.heatContrast : 'fort', heatScale: s.heatScale === 'col' ? 'col' : 'img',   // V57
+      vbK: vbKeys(s), vbMult: ['0', '2'].includes(s.vbMult) ? s.vbMult : '1', vbFill: ['none', 'mid'].includes(s.vbFill) ? s.vbFill : 'pale'});   // V61
     S.minGrade = s.minGrade; S.heatEx = s.heatEx;
   }
   function changed(reset) {
@@ -314,6 +322,10 @@ const Desk = (() => {
       '<a class="ddlink" href="/docs/guide_gamma.pdf" target="_blank" rel="noopener">Comprendre chaque niveau (PDF) →</a></span>';
     if (PROF_KEYS.includes(k)) return sel('vpDelta', 'Delta à chaque prix (acheteurs agressifs moins vendeurs agressifs) : dans une colonne en face du profil (à droite : les acheteurs dominent, à gauche : les vendeurs), en bout de barre du profil (comme avant), ou sans delta. Le réglage vaut pour tous les profils de ce graphique.',
       [['side', 'delta en face du profil'], ['in', 'delta en bout de barre'], ['off', 'sans delta']], vpDeltaOf(s));
+    if (k === 'vwapb') { const on = vbKeys(s); return '<span class="ddopts ddvb">' +            // V61 : quelles ancres, quelle bande, quelle couleur
+      VB.map(([key, n]) => `<label class="ddchk"><input type="checkbox" data-vbk="${key}"${on.includes(key) ? ' checked' : ''}>${esc(n)}</label>`).join('') + '<br>' +
+      sel('vbMult', 'Largeur de la bande autour de chaque VWAP : ±1 écart-type (comme ton modèle), ±2, ou la ligne seule', [['1', 'bande ±1 écart-type'], ['2', 'bande ±2 écarts-types'], ['0', 'ligne seule']], ['0', '2'].includes(s.vbMult) ? s.vbMult : '1') +
+      sel('vbFill', 'Couleur des bandes : pâle (les bougies restent bien visibles), moyenne, ou seulement les bords', [['pale', 'couleur pâle'], ['mid', 'couleur moyenne'], ['none', 'bords seuls']], ['none', 'mid'].includes(s.vbFill) ? s.vbFill : 'pale') + '</span>'; }
     if (k === 'absorb') return `<select class="mini" data-copt="absorbMode"><option value="fortes"${s.absorbMode === 'fortes' ? ' selected' : ''}>fortes</option><option value="toutes"${s.absorbMode === 'toutes' ? ' selected' : ''}>toutes</option></select>`;
     return '';
   }
@@ -328,18 +340,19 @@ const Desk = (() => {
       (hidden ? `<button class="mini" data-pall="reset">Réafficher ${hidden > 1 ? `les ${hidden} idées masquées` : 'l\'idée masquée'}</button>` : '');
   }
   function fillChooser() {
+    chooser.classList.toggle('wide', chooserMode !== 'win');
     if (chooserMode === 'win') { chooser.innerHTML = winHtml(); return; }
     const s = curSet(), view = viewOf(st().layout);
     chooser.innerHTML = `<div class="chhead"><b>Éléments · ${esc(viewName(view))} ${esc((st().symbol || '').replace('USDT', ''))}</b><span class="spacer"></span>` +
       `<button class="mini" data-preset="${view === 'heat' ? 'heat' : 'main'}" title="Le réglage conseillé, sans bruit">Conseillé</button><button class="mini" data-preset="blank" title="Tout retirer : graphique vierge">Tout retirer</button></div>` +
-      CATS.map(c => {
-        const ks = Object.keys(EL).filter(k => EL[k][2] === c);
-        return `<div class="ddh">${esc(c)}</div>` + ks.map(k => {
+      '<div class="chgrid">' + CATS.map(c => {
+        const ks = Object.keys(EL).filter(k => EL[k][2] === c), n = ks.filter(k => k in s.els).length;
+        return `<section class="chcat"><div class="ddh">${esc(c)}${CAT_SUB[c] ? `<small>${esc(CAT_SUB[c])}</small>` : ''}${n ? `<span class="chn">${n}</span>` : ''}</div>` + ks.map(k => {
           const ok = allowed(k), [name, sub] = EL[k], present = k in s.els;
-          return `<div class="ddrow"><label class="${ok ? '' : 'off'}"><input type="checkbox" data-chel="${k}"${present ? ' checked' : ''}${ok ? '' : ' disabled'}><span>${esc(name)}${!ok ? ' <em>(BTC seulement)</em>' : ''}${sub ? `<small>${esc(sub)}</small>` : ''}</span></label>${present && ok ? optsHtml(k, s) : ''}</div>` +
+          return `<div class="ddrow"><label class="${ok ? '' : 'off'}" title="${esc(name + (sub ? ' : ' + sub : ''))}"><input type="checkbox" data-chel="${k}"${present ? ' checked' : ''}${ok ? '' : ' disabled'}><span>${esc(name)}${!ok ? ' <em>(BTC seulement)</em>' : ''}${sub ? `<small>${esc(sub)}</small>` : ''}</span></label>${present && ok ? optsHtml(k, s) : ''}</div>` +
             (k === 'plan' && present ? `<div class="ddplans">${planList()}</div>` : '');
-        }).join('');
-      }).join('') +
+        }).join('') + '</section>';
+      }).join('') + '</div>' +
       (userTab(view) ? '<div class="ddnote">Ton onglet garde ses éléments et son unité de temps, les mêmes sur chaque instrument. Le « ＋ » de la barre du Desk en ajoute un autre ; ✎ le renomme, ✕ le supprime.</div>' :
         '<div class="ddnote">Chaque instrument et chaque vue (Graphique, Vierge, Heatmap) gardent leurs éléments. Le « ＋ » de la barre du Desk ajoute tes propres onglets.</div>') +
       '<div class="ddnote">Dans le graphique, l\'œil masque un élément sans le retirer, la croix le retire.</div>' +
@@ -370,8 +383,9 @@ const Desk = (() => {
     chooser.addEventListener('change', e => {
       const t = e.target, s = curSet();
       if (t.dataset.wtog) { setPane(t.dataset.wtog, t.checked); return; }
+      if (t.dataset.vbk) { const cur = vbKeys(s); s.vbK = t.checked ? [...cur, t.dataset.vbk] : cur.filter(x => x !== t.dataset.vbk); changed(); return; }   // V61
       if (t.dataset.chel) { if (t.checked) s.els[t.dataset.chel] = true; else delete s.els[t.dataset.chel]; changed([...PROF_KEYS, 'dom'].includes(t.dataset.chel)); }
-      else if (t.dataset.copt) { s[t.dataset.copt] = ['absorbMode', 'fundMode', 'oiMode', 'oiColor', 'deltaUnit', 'cvdMode', 'cvdReset', 'gexScope', 'gexSrc', 'gexLevels', 'gexZones', 'gexBars', 'sizeMkt', 'sizeGroups', 'sizeReset', 'sizeScale', 'vpDelta', 'heatContrast', 'heatScale'].includes(t.dataset.copt) ? t.value : ['deltaCvd', 'deltaBars', 'deltaThr'].includes(t.dataset.copt) ? t.value === '1' : +t.value; changed(t.dataset.copt === 'vpDelta'); }
+      else if (t.dataset.copt) { s[t.dataset.copt] = ['absorbMode', 'fundMode', 'oiMode', 'oiColor', 'deltaUnit', 'cvdMode', 'cvdReset', 'gexScope', 'gexSrc', 'gexLevels', 'gexZones', 'gexBars', 'sizeMkt', 'sizeGroups', 'sizeReset', 'sizeScale', 'vpDelta', 'heatContrast', 'heatScale', 'vbMult', 'vbFill'].includes(t.dataset.copt) ? t.value : ['deltaCvd', 'deltaBars', 'deltaThr'].includes(t.dataset.copt) ? t.value === '1' : +t.value; changed(t.dataset.copt === 'vpDelta'); }
       else if (t.dataset.ptog != null) { LT.togglePlan(t.dataset.ptog); fillChooser(); }
     });
     chooser.addEventListener('click', e => {

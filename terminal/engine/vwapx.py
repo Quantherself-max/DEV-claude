@@ -97,3 +97,54 @@ def series(h1, chart_times, tf_ms, anchors, kinds=("D", "W", "M", "Y"), fine_fro
         if any(v is not None for v in vals):
             av_out.append({"label": a["label"], "anchor": a["anchor"], "v": vals})
     return {"vwap": out_v, "sd": out_s, "avwap": av_out}
+
+
+# ---------- V61 : VWAP ancrés avec bandes (comme « Anchored VWAP with Bands » de TradingView) ----------
+BAND_KEYS = ("W", "pW", "M", "pM", "Q", "pQ", "Y", "pY", "ppY")
+
+
+def band_anchors(now_ms):
+    """Ancres des VWAP avec bandes, à l'instant now_ms (UTC) : semaine (lundi 00 h), semaine passée, mois, mois passé, trimestre,
+    trimestre passé, année, et les deux années d'avant. [(clé, nom, ms)]. Chaque VWAP part de son ancre et continue jusqu'à maintenant."""
+    d = datetime.fromtimestamp(now_ms / 1000.0, timezone.utc)
+    day0 = int(datetime(d.year, d.month, d.day, tzinfo=timezone.utc).timestamp() * 1000)
+    w = day0 - d.weekday() * DAY
+    ms = lambda y, m: int(datetime(y, m, 1, tzinfo=timezone.utc).timestamp() * 1000)
+    pm = d.year * 12 + d.month - 2
+    q0 = (d.month - 1) // 3 * 3 + 1
+    pq = d.year * 12 + q0 - 4
+    return [("W", "Semaine", w), ("pW", "Semaine passée", w - 7 * DAY), ("M", "Mois", ms(d.year, d.month)), ("pM", "Mois passé", ms(pm // 12, pm % 12 + 1)),
+            ("Q", "Trimestre", ms(d.year, q0)), ("pQ", "Trimestre passé", ms(pq // 12, pq % 12 + 1)),
+            ("Y", str(d.year), ms(d.year, 1)), ("pY", str(d.year - 1), ms(d.year - 1, 1)), ("ppY", str(d.year - 2), ms(d.year - 2, 1))]
+
+
+def bands(h1, chart_times, tf_ms, anchors, fine_from=None, fine_ms=300_000):
+    """VWAP ancrés et leur écart-type pondéré par le volume (pour des bandes à ±k écarts-types), alignés sur les bougies du graphique
+    comme series(). anchors : [(clé, nom, ms)]. Une ancre plus ancienne que la première bougie 1 h n'est pas calculée (rien d'inventé).
+    Rend [{key, label, anchor, v:[...], sd:[...]}]."""
+    if not h1:
+        return []
+    ends = [k.t + (fine_ms if fine_from is not None and k.t >= fine_from else HOUR) for k in h1]
+    acc = [{"key": key, "label": lab, "anchor": a, "pv": 0.0, "v": 0.0, "pv2": 0.0, "vals": [], "sds": []}
+           for key, lab, a in anchors if a >= h1[0].t - HOUR]
+    for k in h1:
+        tp = avg_price(k)
+        for a in acc:
+            if k.t >= a["anchor"]:
+                a["pv"] += tp * k.v; a["v"] += k.v; a["pv2"] += tp * tp * k.v
+            if a["v"] > 0:
+                vw = a["pv"] / a["v"]
+                a["vals"].append(vw); a["sds"].append(math.sqrt(max(a["pv2"] / a["v"] - vw * vw, 0.0)))
+            else:
+                a["vals"].append(None); a["sds"].append(None)
+    out = []
+    idx = [bisect_right(ends, t + tf_ms) - 1 for t in chart_times]
+    for a in acc:
+        v, sd = [None] * len(chart_times), [None] * len(chart_times)
+        for i, t in enumerate(chart_times):
+            j = idx[i]
+            if j >= 0 and t + tf_ms > a["anchor"]:
+                v[i], sd[i] = a["vals"][j], a["sds"][j]
+        if any(x is not None for x in v):
+            out.append({"key": a["key"], "label": a["label"], "anchor": a["anchor"], "v": v, "sd": sd})
+    return out
