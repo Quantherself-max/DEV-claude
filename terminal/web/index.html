@@ -301,6 +301,15 @@
         <div class="line"><button id="syncExport" type="button" title="Un fichier avec tous tes réglages (sans les secrets), à ouvrir sur l'autre ordinateur avec « Importer »">Exporter mes réglages</button>
           <button id="syncImportBtn" type="button">Importer un fichier</button><input id="syncImport" type="file" accept=".json,application/json" hidden></div>
       </section>
+      <section id="etfSec">
+        <h4><span class="step">9</span> Flux des ETF <small id="etfState"></small></h4>
+        <p class="muted small">Onglet <b>Quant → ETF institutionnels</b> : entrées et sorties des ETF bitcoin, ether et solana (24 h, 48 h, semaine, mois, détail par fonds). Le terminal lit d'abord le tableau de <b>Farside Investors</b>, sans clé. Si Farside refuse les lectures automatiques depuis ton réseau (protection du site), il passe à <b>SoSoValue</b>, qui demande une clé personnelle :</p>
+        <ol class="howto">
+          <li>Crée un compte sur <b>sosovalue.com/developer</b> et demande une clé API (vérifie l'offre et ses limites sur leur site).</li>
+          <li>Colle-la ici : <input id="etfKey" type="password" placeholder="facultatif : clé SoSoValue" autocomplete="off" spellcheck="false"></li>
+        </ol>
+        <p class="muted small">La clé reste dans ton fichier <code>.env</code> et ne part jamais dans le cloud. Sans clé, seul Farside est lu.</p>
+      </section>
     </div>
     <div class="mfoot"><span id="saveRes" class="muted"></span><button id="cancelSettings">Annuler</button><button id="saveSettings" class="primary">Enregistrer</button></div>
   </div>

@@ -36,8 +36,8 @@ from prefsync import PrefSync, env_shareable
 from updater import Updater, UpdateError
 
 WEB = Path(__file__).resolve().parent / "web"
-VERSION = "64"
-API_LEVEL = 64                                                   # adresses /api que les pages web de cette version attendent (la page compare)
+VERSION = "65"
+API_LEVEL = 65                                                   # adresses /api que les pages web de cette version attendent (la page compare)
 CODE_SKIP = {"data_local", "__pycache__", "tests", "serveur", ".update", ".git", "node_modules"}
 
 
@@ -313,6 +313,8 @@ class App:
         self.fund_lock = threading.Lock()
         self.prefs_lock = threading.Lock()
         self._env_check = 0.0
+        self.etf = None                                # V65 : flux des ETF (ingest/etf.py), créé à la première demande de la page
+        self.etf_lock = threading.Lock()
         cfg = self._pull_env_at_start(cfg)
         self._install(cfg)
 
@@ -841,6 +843,26 @@ class App:
         if out.get("ok", True) is not False:
             out = {**out, "lever": self._lever_safe(sym, out)}         # V56 : copie (la photo du moteur est gardée en mémoire)
         return out
+
+    def etf_page(self) -> dict:
+        """V65 : flux des ETF au comptant de BTC, ETH et SOL (24 h, 48 h, semaine, mois, détail par fonds). Lecture en tâche de fond :
+        la page reçoit tout de suite la dernière photo (gardée sur le disque), jamais d'attente du réseau."""
+        if not getattr(self.cfg, "etf_on", True):
+            return {"ok": False, "why": "coupé dans les réglages (TERMINAL_ETF=0)"}
+        if self.cfg.source != "binance" and self.etf is None:
+            return {"ok": False, "why": "flux des ETF : données réelles uniquement"}
+        with self.etf_lock:
+            if self.etf is None:
+                from ingest.etf import EtfFlows
+
+                def price(asset):
+                    sym = asset + "USDT"
+                    return self.service.last_price(sym) if sym in self.cfg.symbols else None
+                self.etf = EtfFlows(self.cfg.data_dir, key=lambda: getattr(self.cfg, "etf_key", ""), price=price)
+        try:
+            return self.etf.snapshot()
+        except Exception as e:                                       # la page ne doit jamais casser le terminal
+            return {"ok": False, "why": f"{type(e).__name__}: {e}"}
 
     def _lever_safe(self, sym: str, snap: dict | None) -> dict:
         try:
@@ -1411,6 +1433,8 @@ class App:
                 "macroWeekTelegram": c.macro_week_telegram, "macroMonthTelegram": c.macro_month_telegram,
                 "x": {"on": c.x_on, "configured": bool(c.x_token and c.x_accounts), "tokenHint": ("..." + c.x_token[-4:]) if c.x_token else "",
                       "accounts": list(c.x_accounts), "posts": c.x_posts},
+                "etf": {"on": getattr(c, "etf_on", True), "configured": bool(getattr(c, "etf_key", "")),
+                        "keyHint": ("..." + c.etf_key[-4:]) if getattr(c, "etf_key", "") else ""},
                 "chat": {"configured": bool(c.chat_key), "keyHint": ("..." + c.chat_key[-4:]) if c.chat_key else "", "model": c.chat_model, "web": c.chat_web,
                          "telegram": c.chat_telegram, "budget": c.chat_budget},
                 "update": {"auto": c.update_auto, "branch": c.update_branch, "repo": c.update_repo, "configured": bool(c.update_token),
@@ -1497,6 +1521,13 @@ class App:
             upd["TERMINAL_ANTHROPIC_API_KEY"] = key
         if body.get("chatClearKey"):
             upd["TERMINAL_ANTHROPIC_API_KEY"] = ""
+        if body.get("etfKey"):                                       # V65 : clé SoSoValue (seconde source des flux des ETF)
+            key = str(body["etfKey"]).strip()
+            if not re.fullmatch(r"[A-Za-z0-9_\-]{8,300}", key):
+                raise ValueError("clé SoSoValue invalide (une seule chaîne de lettres, chiffres, - et _)")
+            upd["TERMINAL_SOSOVALUE_API_KEY"] = key
+        if body.get("etfClearKey"):
+            upd["TERMINAL_SOSOVALUE_API_KEY"] = ""
         if body.get("chatModel") in CHAT_MODELS:
             upd["TERMINAL_CHAT_MODEL"] = body["chatModel"]
         if body.get("chatWeb") is not None:
@@ -1743,6 +1774,8 @@ def make_handler(app: App):
                     except ValueError:
                         wmin = None
                     return self._json(app.quant_page((q.get("symbol") or [app.cfg.symbols[0]])[0].upper(), wmin))
+                if u.path == "/api/etf":                             # V65 : flux des ETF (onglet Quant)
+                    return self._json(app.etf_page())
                 if u.path == "/api/gex":                             # V40 : onglet GEX (options BTC)
                     return self._json(app.service.gex_page((q.get("scope") or ["all"])[0], (q.get("src") or ["all"])[0]))
                 if u.path == "/api/sizeflow":                        # V39 : delta par taille d'ordre, perpétuel et spot

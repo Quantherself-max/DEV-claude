@@ -144,7 +144,7 @@ class LeverTest(unittest.TestCase):
 class PageTest(unittest.TestCase):
     def test_tabs_and_cards(self):
         js = read("qtab.js")
-        for s in ("const TABS = [['sp', 'Comptant / perpétuels'], ['lev', 'Levier et stops'], ['dex', 'DEX et teneurs'], ['wh', 'Baleines et échéances'],",
+        for s in ("const TABS = [['sp', 'Comptant / perpétuels'], ['etf', 'ETF institutionnels'], ['lev', 'Levier et stops'], ['dex', 'DEX et teneurs'], ['wh', 'Baleines et échéances'],",   # V65 : ETF
                   "function summary(d)", "function tabBody(d)", "data-qtab", "qTab56",
                   "function domCard(d)", "function venueSplit(d, k)", "function whoBuysCard(d)", "Les perpétuels échangent",
                   "function leverBanner(L)", "function leverTiles(L)", "function stopsCard(L)", "Distance de liquidation selon le levier",

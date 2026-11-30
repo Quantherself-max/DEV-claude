@@ -88,6 +88,8 @@ class Config:
     cexflow_on: bool = True              # V44 : onglet GEX : liquidations BTC (Binance, Bybit, OKX) et gros ordres de 5 bourses (flux publics)
     quant_on: bool = True                # V45 : moteur exact (onglet Quant) : CVD tick par tick, regime de marche, carnet, options, reseau Bitcoin
     whales_on: bool = True               # V51 : baleines des options BTC et photos horaires de l'intérêt ouvert (Deribit, en continu, léger)
+    etf_on: bool = True                  # V65 : flux des ETF au comptant (BTC, ETH, SOL) dans l'onglet Quant : Farside, puis SoSoValue avec une clé
+    etf_key: str = ""                    # V65 : clé de l'API SoSoValue (facultative ; reste dans .env, jamais synchronisée)
     whale_usd: float = 1_000_000.0       # V51 : notionnel minimal d'un ordre d'options pour être une baleine (dollars)
     sizeflow_days: int = 14               # V39 : jours de transactions du marche SPOT (flux par taille d'ordre) ; et jours recents du perpetuel dont l'archive est relue une fois pour ce flux ; 0 = spot desactive
     sizeflow_history_days: int = 90       # V40.1 : historique a l'heure du flux par taille (archives relues une fois, quelques Ko gardes par jour) ; 0 = coupe
@@ -203,6 +205,8 @@ def load_config(env_path: Path | None = None) -> Config:
     c.cexflow_on = g("TERMINAL_CEXFLOW", "1").lower() not in ("0", "false", "non", "no")
     c.quant_on = g("TERMINAL_QUANT", "1").lower() not in ("0", "false", "non", "no")
     c.whales_on = g("TERMINAL_OPTION_WHALES", "1").lower() not in ("0", "false", "non", "no")
+    c.etf_on = g("TERMINAL_ETF", "1").lower() not in ("0", "false", "non", "no")
+    c.etf_key = g("TERMINAL_SOSOVALUE_API_KEY", "").strip()
     try:
         c.whale_usd = max(100_000.0, min(100_000_000.0, float(g("TERMINAL_WHALE_USD", c.whale_usd))))
     except ValueError:

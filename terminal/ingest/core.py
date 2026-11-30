@@ -160,7 +160,8 @@ class HttpClient:
                     self.limiter.penalize(60.0 - self.now() % 60.0 + 0.5)        # jusqu'à la minute suivante (le compteur y repart de zéro)
 
     def get(self, path: str, params: dict | None = None, ttl: float = 0.0, weight: float = 1.0, stale_ok: bool = False,
-            timeout: float | None = None, retries: int | None = None):
+            timeout: float | None = None, retries: int | None = None, text: bool = False):
+        """`text` (V65) : la réponse est rendue telle quelle (page HTML), sans lecture JSON."""
         url = self.url(path, params)
         if ttl > 0:
             val, age = self.cache.get(url)
@@ -182,7 +183,7 @@ class HttpClient:
                 self._note_headers(headers)
                 if status == 200:
                     try:
-                        data = json.loads(body.decode("utf-8"), parse_float=Decimal)
+                        data = body.decode("utf-8") if text else json.loads(body.decode("utf-8"), parse_float=Decimal)
                     except (ValueError, UnicodeDecodeError) as e:
                         err = IngestError(f"{self.name} : réponse illisible ({str(e)[:60]})", "format", 200)
                     else:
@@ -192,10 +193,10 @@ class HttpClient:
                         self._meta[url] = {"t": self.now(), "cached": False, "stale": False}
                         return data
                 else:
-                    text = body.decode("utf-8", "replace")[:160].replace("\n", " ") if body else ""
+                    snippet = body.decode("utf-8", "replace")[:160].replace("\n", " ") if body else ""
                     ra = _retry_after(headers)
                     if status in (403, 451):
-                        err = IngestError(f"{self.name} : accès refusé (HTTP {status}), sans doute depuis ce pays ou ce réseau. {text}", "blocked", status)
+                        err = IngestError(f"{self.name} : accès refusé (HTTP {status}), sans doute depuis ce pays ou ce réseau. {snippet}", "blocked", status)
                         break
                     if status == 418:
                         self.limiter.penalize(ra or 120.0)
@@ -206,9 +207,9 @@ class HttpClient:
                         self.limiter.penalize(wait)
                         err = IngestError(f"{self.name} : trop d'appels (HTTP 429)", "rate", status, wait)
                     elif status >= 500:
-                        err = IngestError(f"{self.name} : erreur du serveur (HTTP {status}) {text}", "http", status)
+                        err = IngestError(f"{self.name} : erreur du serveur (HTTP {status}) {snippet}", "http", status)
                     else:
-                        err = IngestError(f"{self.name} : HTTP {status} {text}", "http", status)
+                        err = IngestError(f"{self.name} : HTTP {status} {snippet}", "http", status)
                         break                                                    # 400, 404... : la requête est fausse, inutile d'insister
             if attempt < tries - 1:
                 self.retried += 1

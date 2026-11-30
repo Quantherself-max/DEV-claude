@@ -21,14 +21,19 @@
 //   l'historique DEX ou GEX (relevé chaque heure par le terminal lui-même, ingest/optflow.py) avec l'infobulle de chaque point.
 // V56 : page refaite : en haut, quatre verdicts cliquables (qui domine entre comptant et perpétuels, levier, stops des perpétuels, options) ;
 //   dessous, six sous-onglets : comptant ou perpétuels, levier et stops, DEX et teneurs de marché, baleines et échéances, flux et carnet, réseau.
+// V65 : flux des ETF au comptant (bitcoin, ether, solana) : bandeau cliquable sous les verdicts (« ETF · institutions ») et sous-onglet « ETF
+//   institutionnels » : entrées et sorties sur 24 heures (dernière séance), 48 heures, la semaine et le mois, en dollars et en pièces au prix
+//   actuel ; barres par séance ; détail par fonds (BlackRock, Fidelity, Grayscale…) ; les trois actifs côte à côte. Données /api/etf
+//   (ingest/etf.py : Farside, puis SoSoValue avec une clé), relues chaque minute pendant que l'onglet est ouvert.
 var QUANTV = (() => {                                                  // V54.2 : « var » : le fichier peut être rechargé s'il n'est pas arrivé
   'use strict';
   let LT = null, root = null, on = false, timer = null, data = null, err = null, busy = false, wsort = 'big';
+  let etf = null, etfErr = null, etfT = 0, etfBusy = false;               // V65 : flux des ETF (/api/etf)
   const ls = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* rien */ } };
   let wmin = [1e6, 5e6, 1e7].includes(ls('qWhaleMin', 5e6)) ? ls('qWhaleMin', 5e6) : 5e6;
   let xwin = [7, 30, 90].includes(ls('qDexWin', 90)) ? ls('qDexWin', 90) : 90, xwhat = ls('qDexWhat', 'dex') === 'gex' ? 'gex' : 'dex', dexPts = [], dexW = 1000;
-  let tab = ['sp', 'lev', 'dex', 'wh', 'flux', 'net'].includes(ls('qTab56', 'sp')) ? ls('qTab56', 'sp') : 'sp';      // V56 : sous-onglet choisi
+  let tab = ['sp', 'etf', 'lev', 'dex', 'wh', 'flux', 'net'].includes(ls('qTab56', 'sp')) ? ls('qTab56', 'sp') : 'sp';      // V56 : sous-onglet choisi (V65 : etf)
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
   const sgn = v => v > 0 ? '+' : v < 0 ? '−' : '';
   const nf = (v, d = 0) => v == null || !isFinite(v) ? '—' : Math.abs(v).toLocaleString('fr-FR', {minimumFractionDigits: d, maximumFractionDigits: d}).replace(/ | /g, ' ');
@@ -87,6 +92,19 @@ var QUANTV = (() => {                                                  // V54.2 
       if (d.ok === false) { err = d.why || 'indisponible'; data = null; } else { data = d; err = null; }
     } catch (e) { err = String(e.message || e); }
     busy = false;
+    if (Date.now() - etfT > (etf && etf.ok !== false && !etf.loading ? 60000 : 5000)) loadEtf();
+    render();
+  }
+  // V65 : flux des ETF : une photo par minute (la lecture des sources se fait côté terminal, toutes les 30 minutes au plus)
+  async function loadEtf() {
+    if (etfBusy || !on) return;
+    etfBusy = true; etfT = Date.now();
+    try {
+      const r = await fetch('/api/etf');
+      if (!r.ok) throw new Error(r.status === 404 ? 'flux des ETF : cette page demande la version 65 du terminal (ferme la fenêtre noire et relance-le)' : 'HTTP ' + r.status);
+      etf = await r.json(); etfErr = null;
+    } catch (e) { etfErr = String(e.message || e); }
+    etfBusy = false;
     render();
   }
 
@@ -413,7 +431,7 @@ var QUANTV = (() => {                                                  // V54.2 
 
   const row = (...cards) => { const c = cards.filter(Boolean); return c.length ? `<div class="qrow${c.length === 1 ? ' q1' : ''}">${c.join('')}</div>` : ''; };
   // ---------- V56 : page refaite : quatre verdicts en haut (cliquables), puis six sous-onglets ----------
-  const TABS = [['sp', 'Comptant / perpétuels'], ['lev', 'Levier et stops'], ['dex', 'DEX et teneurs'], ['wh', 'Baleines et échéances'],
+  const TABS = [['sp', 'Comptant / perpétuels'], ['etf', 'ETF institutionnels'], ['lev', 'Levier et stops'], ['dex', 'DEX et teneurs'], ['wh', 'Baleines et échéances'],
     ['flux', 'Flux et carnet'], ['net', 'Réseau']];
   const PERP_C = '#a78bfa', SPOT_C = '#f59e0b';                         // violet : perpétuels (levier) ; ambre : comptant (argent réel)
   const banner = (txt, sub, c = '') => `<div class="qbanner ${c}">${txt}${sub ? `<small>${sub}</small>` : ''}</div>`;
@@ -623,6 +641,99 @@ var QUANTV = (() => {                                                  // V54.2 
       help(`<p class="small">Une ligne par échéance. À gauche, ce que les baleines y ont fait sur 24 heures (contrats, 1 contrat = 1 BTC) et leur delta net : positif = elles gagnent à la hausse. À droite, le max pain de l'échéance (prix où les détenteurs d'options perdraient le plus à l'expiration ; le prix s'en rapproche souvent dans les derniers jours), son écart au prix actuel, et le rapport put / call de l'intérêt ouvert (au-dessus de 1 : plus de puts que de calls ouverts).</p>`), '', 'Deribit');
   }
 
+  // ----- V65 : flux des ETF au comptant : ce que les institutions font -----
+  const EDAY = new Intl.DateTimeFormat('fr-FR', {timeZone: 'UTC', weekday: 'short', day: '2-digit', month: '2-digit'});
+  const EDM = new Intl.DateTimeFormat('fr-FR', {timeZone: 'UTC', day: '2-digit', month: '2-digit'});
+  const eday = s => s ? EDAY.format(new Date(s + 'T12:00:00Z')) : '—';
+  const edm = s => s ? EDM.format(new Date(s + 'T12:00:00Z')) : '—';
+  const etfAsset = () => ['BTC', 'ETH', 'SOL'].includes(coin()) ? coin() : 'BTC';            // PUMP : les ETF bitcoin donnent le ton
+  const ew = (a, k) => ((a && a.windows) || []).find(w => w.k === k);
+  const ecoin = (w, a) => w && w.coin != null && isFinite(w.coin) ? `≈ ${sn(w.coin, Math.abs(w.coin) >= 100 ? 0 : 1)} ${a.asset} au prix actuel` : '';
+  const flowWord = v => v > 0 ? 'Entrées' : v < 0 ? 'Sorties' : 'Aucun flux';
+  function etfSrc(a) {
+    const bits = [a.src ? `source ${esc(a.src)}` : '', a.last ? `dernière séance publiée : ${eday(a.last)}` : '', a.fetched ? `lu ${ago(etf.now - a.fetched)}` : ''];
+    if (a.pending && a.pending.length) bits.push(`séance du ${edm(a.pending[a.pending.length - 1])} pas encore publiée`);
+    if (a.lateLast && a.lateLast.length) bits.push(`en retard : ${a.lateLast.map(esc).join(', ')}`);
+    return bits.filter(Boolean).join(' · ');
+  }
+  function etfTile() {                                                 // bandeau sous les quatre verdicts : un clic ouvre le sous-onglet
+    const strip = (lab, body, b = 0) => `<button type="button" class="qetfs ${b > 0 ? 'b-up' : b < 0 ? 'b-dn' : 'b-nt'}${tab === 'etf' ? ' on' : ''}" data-qtab="etf">` +
+      `<span class="qkl">${lab}</span>${body}</button>`;
+    if (!etf) return strip('ETF · institutions', `<span class="muted">${esc(etfErr || 'chargement…')}</span>`);
+    if (etf.ok === false) return strip('ETF · institutions', `<span class="muted">${esc(etf.why || 'indisponible')}</span>`);
+    const a = etf.assets && etf.assets[etfAsset()], w = ew(a, 'w'), d1 = ew(a, 'd1'), m = ew(a, 'm');
+    if (!a || !w) return strip(`ETF ${etfAsset()} · institutions`, `<span class="muted">${esc((a && a.error) || (etf.loading ? 'première lecture en cours…' : 'pas encore de séance lue'))}</span>`);
+    const V = a.verdict || {}, s = a.streak;
+    return strip(`ETF ${a.asset} · institutions`, `<span class="qkc ${V.bias > 0 ? 'up' : V.bias < 0 ? 'dn' : 'amb'}">${V.bias > 0 ? 'Entrées' : V.bias < 0 ? 'Sorties' : 'Mitigé'}</span>` +
+      `<span>semaine <b class="${cls(w.usd)}">${susd(w.usd)}</b></span><span>${eday(d1.to)} <b class="${cls(d1.usd)}">${susd(d1.usd)}</b></span>` +
+      `<span>mois <b class="${cls(m.usd)}">${susd(m.usd)}</b>${m.complete ? '' : ` <small class="muted">depuis le ${edm(m.from)}</small>`}</span>` +
+      (s && s.n >= 3 && s.sign ? `<span class="muted">${s.n} séances de ${s.sign < 0 ? 'sorties' : 'entrées'} d'affilée</span>` : ''), V.bias || 0);
+  }
+  function etfWindows(a) {
+    return `<div class="qdash qetfw">${(a.windows || []).map(w => kpi({lab: w.lab,
+      val: susd(w.usd), cl: cls(w.usd), bias: Math.sign(w.usd), chip: flowWord(w.usd), chipCl: w.usd > 0 ? 'up' : w.usd < 0 ? 'dn' : '',
+      sub: [`<b>${w.k === 'd1' ? eday(w.to) : edm(w.from) + ' → ' + edm(w.to)}</b> · ${w.n} séance${w.n > 1 ? 's' : ''}`, ecoin(w, a), w.n > 1 ? susd(w.avg) + ' par séance' : '',
+        w.complete ? '' : `<span class="amb">historique lu depuis le ${edm(w.from)} seulement</span>`, w.partial ? '<span class="amb">un fonds n\'a pas encore publié</span>' : '']
+        .filter(Boolean).map(x => `<span>${x}</span>`).join('')})).join('')}</div>`;
+  }
+  function etfBars(a) {
+    const D = a.daily || [];
+    if (!D.length) return '';
+    const W = 1000, H = 170, mx = Math.max(...D.map(x => Math.abs(x.usd))) || 1, bw = W / D.length, mid = H / 2;
+    const bars = D.map((x, i) => { const h = Math.abs(x.usd) / mx * (mid - 4), y = x.usd >= 0 ? mid - h : mid;
+      return `<rect x="${(i * bw + bw * 0.15).toFixed(1)}" y="${y.toFixed(1)}" width="${(bw * 0.7).toFixed(1)}" height="${Math.max(1, h).toFixed(1)}" fill="${x.usd >= 0 ? '#22c55e' : '#ef4444'}"${x.late ? ' opacity="0.55"' : ''}>` +
+        `<title>${eday(x.d)} : ${susd(x.usd)}${x.late ? ' (un fonds n\'a pas encore publié)' : ''}</title></rect>`; }).join('');
+    const step = Math.max(1, Math.ceil(D.length / 8));
+    const labs = D.map((x, i) => (i % step === 0 && D.length - 1 - i >= step / 2) || i === D.length - 1 ? `<span style="left:${((i + 0.5) / D.length * 100).toFixed(2)}%">${edm(x.d)}</span>` : '').join('');
+    const s = a.streak, P = a.pace;
+    const st = s && s.n >= 2 ? `<b class="${cls(s.sign)}">${s.n} séances de ${s.sign < 0 ? 'sorties' : s.sign > 0 ? 'entrées' : 'flux nul'} d'affilée</b> (${susd(s.usd)} depuis le ${edm(s.since)})` :
+      s ? `Dernière séance : ${s.sign < 0 ? 'sorties' : s.sign > 0 ? 'entrées' : 'aucun flux'}, sens inverse de la précédente.` : '';
+    const pace = P ? ` Rythme de la semaine : ${susd(P.week)} par séance, contre ${susd(P.month)} en moyenne sur le mois${Math.sign(P.week) === Math.sign(P.month) && Math.abs(P.week) > Math.abs(P.month) * 1.3 ?
+      ` : les ${P.week < 0 ? 'sorties' : 'entrées'} accélèrent.` : Math.sign(P.week) === Math.sign(P.month) && Math.abs(P.week) < Math.abs(P.month) * 0.7 ? ` : les ${P.week < 0 ? 'sorties' : 'entrées'} ralentissent.` :
+      Math.sign(P.week) !== Math.sign(P.month) && P.week && P.month ? ' : la semaine va à contre-courant du mois.' : '.'}` : '';
+    return card(`Flux par séance · ETF ${a.asset}`, `<svg class="qetfbars" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><line x1="0" x2="${W}" y1="${mid}" y2="${mid}" stroke="#3a4050" vector-effect="non-scaling-stroke"/>${bars}</svg><div class="qetfx">${labs}</div>` +
+      `<p class="small">${st}${pace}</p>` +
+      help(`<p class="small">Une barre par séance de Wall Street (pas de flux le week-end ni les jours fériés) : vert = argent entré dans les ETF (les émetteurs achètent des ${a.asset} pour créer des parts), rouge = argent sorti (ils en vendent ou les rendent). Barre pâle : séance où un fonds n'a pas encore publié. Survole une barre pour son chiffre.</p>`), '', esc(a.src || ''));
+  }
+  function etfFunds(a) {
+    const F = (a.funds || []).filter(f => [f.d1, f.d2, f.w, f.m].some(v => v != null && v !== 0));
+    if (!F.length) return card(`Par fonds · ETF ${a.asset}`, bad(a.src === 'SoSoValue' ? 'détail par fonds pas encore lu (relu toutes les 3 heures)' : 'aucun fonds n\'a bougé sur le mois'));
+    const mx = Math.max(...F.map(f => Math.abs(f.m || 0))) || 1;
+    const cell = v => `<td class="${cls(v)}">${v == null ? '—' : susd(v)}</td>`;
+    const buy = F.filter(f => f.m > 0).sort((x, y) => y.m - x.m)[0], sell = F.filter(f => f.m < 0).sort((x, y) => x.m - y.m)[0];
+    const lede = buy || sell ? `<p class="small">${sell ? `Plus gros vendeur du mois : <b class="dn">${esc(sell.issuer || '')} ${esc(sell.ticker)}</b> (${susd(sell.m)})` : ''}${buy && sell ? ' · ' : ''}` +
+      `${buy ? `plus gros acheteur : <b class="up">${esc(buy.issuer || '')} ${esc(buy.ticker)}</b> (${susd(buy.m)})` : ''}.</p>` : '';
+    return card(`Par fonds · ETF ${a.asset}`, lede + `<table class="qtab qetff"><tr><th>Fonds</th><th>${eday(a.last)}</th><th>48 h</th><th>Semaine</th><th colspan="2">Mois</th><th>Part</th></tr>` +
+      F.map(f => `<tr><td><b>${esc(f.ticker)}</b> <span class="muted small">${esc(f.issuer || '')}</span>${f.late ? ' <span class="amb small">pas encore publié</span>' : ''}</td>` +
+        cell(f.d1) + cell(f.d2) + cell(f.w) + `<td>${dbar(f.m || 0, mx)}</td>` + cell(f.m) + `<td class="muted small">${f.share != null ? nf(f.share * 100) + ' %' : ''}</td></tr>`).join('') + '</table>' +
+      help(`<p class="small">Flux de chaque fonds en dollars : création de parts (entrées) ou rachat de parts (sorties). « Part » : poids du fonds dans les flux du mois, entrées et sorties confondues. Les fonds sans aucun mouvement sur le mois sont masqués.</p>`), '', esc(a.src || ''));
+  }
+  function etfAll() {
+    const rows = (etf.order || []).map(k => etf.assets[k]).filter(Boolean).map(a => {
+      const name = `<b>${esc(a.asset)}</b> <span class="muted small">${esc(a.name)}</span>`;
+      if (!(a.windows || []).length) return `<tr><td>${name}</td><td colspan="4" class="muted small qetfe">${esc(a.error || 'pas encore lu')}</td></tr>`;
+      const c = k => { const w = ew(a, k); return `<td class="${cls(w.usd)}">${susd(w.usd)}${k === 'm' && !w.complete ? '<br><small class="amb">depuis le ' + edm(w.from) + '</small>' : ''}</td>`; };
+      return `<tr${a.asset === etfAsset() ? ' class="on"' : ''}><td>${name}<br><span class="muted small">${eday(a.last)}${a.cum != null ? ` · cumul ${susd(a.cum)}` : ''}</span>` +
+        `${a.stale ? `<br><span class="amb small" title="${esc(a.error || '')}">ancienne photo</span>` : ''}</td>${c('d1')}${c('d2')}${c('w')}${c('m')}</tr>`; }).join('');
+    return card('Les trois ETF côte à côte', `<table class="qtab qetfa"><tr><th>Actif · dernière séance</th><th>24 h</th><th>48 h</th><th>Semaine</th><th>Mois</th></tr>${rows}</table>` +
+      help(`<p class="small">Les ETF bitcoin pèsent de loin le plus lourd : leurs flux donnent le ton à tout le marché, solana compris. « Cumul » : entrées nettes depuis le lancement des fonds. 24 h = la dernière séance publiée ; 48 h = les deux dernières ; semaine et mois = les séances des 7 et 30 derniers jours.</p>`));
+  }
+  function etfPane() {
+    if (!etf) return banner('Flux des ETF', esc(etfErr || 'chargement…'));
+    if (etf.ok === false) return banner('Flux des ETF', esc(etf.why || 'indisponible'), 'amb');
+    const a = etf.assets && etf.assets[etfAsset()];
+    const note = coin() === etfAsset() ? '' : `<p class="muted small">Pas d'ETF sur ${esc(coin())} : les ETF bitcoin donnent le ton.</p>`;
+    if (!a || !(a.windows || []).length) {
+      const why = a ? [a.error, ...(a.errors || []).filter(e => e !== a.error)].filter(Boolean) : [];
+      return note + banner(`ETF ${etfAsset()} : ${etf.loading ? 'première lecture en cours…' : 'aucune séance lue'}`, why.map(esc).join('<br>'), 'amb') +
+        (etf.keySet ? '' : `<p class="small">Si Farside refuse depuis ton réseau : ajoute une clé SoSoValue dans <b>Réglages ⚙ → Flux des ETF</b> (seconde source).</p>`) + row(etfAll());
+    }
+    const V = a.verdict || {};
+    return note + banner(esc(V.label || ''), etfSrc(a) + (a.stale ? `<br><span class="amb">dernière lecture en échec : ${esc(a.error)}</span>` : ''), V.bias > 0 ? 'up' : V.bias < 0 ? 'dn' : 'amb') +
+      etfWindows(a) + row(etfBars(a), etfAll()) + row(etfFunds(a)) +
+      help(`<p class="small">Un ETF au comptant détient vraiment les ${esc(a.asset)} : quand des investisseurs (gérants, banques privées, conseillers, fonds de pension) achètent des parts, l'émetteur crée des parts et achète des ${esc(a.asset)} ; quand ils vendent, il en rend. Des entrées fortes et durables = demande institutionnelle réelle, sans levier ; des sorties en série = les institutions allègent. Les chiffres sont publiés après la clôture de New York (dans la nuit, heure de Paris) : la séance du jour n'apparaît que le lendemain. Les chiffres en pièces sont convertis au prix actuel (ordre de grandeur).</p>`);
+  }
+
   // ----- les quatre verdicts du haut -----
   function summary(d) {
     const D = domData(d), L = d.lever || {}, R = leverRead(L), up = bigStop(L, 'shorts'), dn = bigStop(L, 'longs');
@@ -639,11 +750,12 @@ var QUANTV = (() => {                                                  // V54.2 
     const t4 = sumTile('wh', 'Options BTC', X ? `<span class="${cls(X.total)}">DEX ${short$(X.total)}</span>` : '—',
       (X ? (X.total < 0 ? 'teneurs de marché couverts en vendant' : 'teneurs de marché couverts en achetant') : '') + (F && F.orders ? ` · baleines : ${esc((F.verdict.label || '').toLowerCase())}, delta ${sn(F.verdict.delta)} BTC` : ''),
       F && F.orders ? (F.verdict.delta < 0 ? 'baleines baissières' : F.verdict.delta > 0 ? 'baleines haussières' : '') : '', F && F.orders ? (F.verdict.delta < 0 ? 'dn' : 'up') : '', F && F.orders ? Math.sign(F.verdict.delta) : 0);
-    return `<div class="qsum">${t1}${t2}${t3}${t4}</div>`;
+    return `<div class="qsum">${t1}${t2}${t3}${t4}</div>${etfTile()}`;
   }
   function tabBody(d) {
     const L = d.lever || {}, btc = d.symbol === 'BTCUSDT', ref = btc ? '' : banner('Options BTC : la référence du marché', 'les options de cette paire ne sont pas assez liquides ; le BTC donne le ton', '');
     if (tab === 'sp') return row(domCard(d), whoBuysCard(d)) + row(spotPerpCard(d)) + row(regimeCard(d));
+    if (tab === 'etf') return etfPane();
     if (tab === 'lev') return leverBanner(L) + leverTiles(L) + row(stopsCard(L));
     if (tab === 'dex') return ref + dexCard(d) + row(hedgeCard(d), volCard(d)) + row(dexExpiryCard(d)) + row(dexStrikeCard(d));
     if (tab === 'wh') return ref + whaleBanner(d) + row(flowsCard(d)) + row(expiryCard(d)) + row(whalesCard(d)) + row(oiChangeCard(d));
@@ -656,7 +768,12 @@ var QUANTV = (() => {                                                  // V54.2 
     if (!root) return;
     root.querySelector('.qttl').textContent = `Quant · ${coin()}`;
     const g = root.querySelector('.qgrid'), meta = root.querySelector('.qmeta');
-    if (!data || data.symbol !== LT.st.symbol) { meta.textContent = ''; g.innerHTML = card('Moteur exact', bad(!data && err || 'Chargement…')); return; }
+    if (!data || data.symbol !== LT.st.symbol) {                         // V65 : les flux des ETF restent lisibles sans le moteur exact
+      meta.textContent = '';
+      g.innerHTML = card('Moteur exact', bad(!data && err || 'Chargement…')) + (etf ? `${etfTile()}<nav class="qtabs"><button type="button" data-qtab="etf" class="on">ETF institutionnels</button></nav>` +
+        `<div class="qpane">${etfPane()}</div>` : '');
+      return;
+    }
     const sp = data.spotPerp && data.spotPerp.windows && data.spotPerp.windows['24h'], last = data.cvd && data.cvd.last && data.cvd.last.perp;
     meta.innerHTML = `<b class="qpx">${px(last || (sp && sp.perp && sp.perp.close))}</b>${sp && sp.perp && sp.perp.move != null ? ` <span class="${cls(sp.perp.move)}">${pct(sp.perp.move, 2)} sur 24 h</span>` : ''}` +
       ` · mis à jour ${HM.format(data.now)}${err ? ' · ' + esc(err) : ''}` +

@@ -1,7 +1,8 @@
-# Liq Terminal (V64)
+# Liq Terminal (V65)
 
 Un terminal **local**, qui tourne uniquement sur ton PC. Il rassemble :
 
+- **Flux des ETF au comptant dans l'onglet Quant** (V65) : ce que les institutions font avec les ETF bitcoin, ether et solana, entrées et sorties sur 24 heures, 48 heures, la semaine et le mois, fonds par fonds (voir « V65 » plus bas).
 - **Suivi du trade sur les positions dessinées** (V64) : comme sur TradingView, la zone du trade suit le prix dès que l'entrée est touchée, jusqu'à l'objectif ou au stop (voir « V64 » plus bas).
 - **VWAP 2023 avec sa bande** (V63) : dans « VWAP ancrés avec bandes », avec 2026, 2025 et 2024 (voir « V63 » plus bas).
 - **Positions sans chiffres sur le graphique** (V62) : seulement les zones d'objectif et de stop ; double-clic sur la position pour afficher ou cacher ses chiffres (voir « V62 » plus bas).
@@ -151,6 +152,32 @@ En bas de l'onglet, le **journal des poches balayées** indique, pour chaque poc
 - **Contenu du message.** Chaque message contient les probabilités : chance d'atteinte en 24 h et rebond comparé au hasard.
 - **Démarrage.** Au démarrage, le terminal envoie un seul résumé, sans rafale. Il envoie au maximum 6 alertes par heure.
 - **Condition.** Le terminal doit tourner, donc le PC doit être allumé.
+
+## Ce qui est nouveau en V65 : les flux des ETF dans l'onglet Quant
+
+Pour savoir ce que les institutions font avec les ETF au comptant (bitcoin, ether, solana).
+
+- **Où** : onglet **Quant**.
+  - Sous les quatre verdicts, un bandeau « ETF · institutions » donne la semaine, la dernière séance et le mois.
+  - Un clic ouvre le sous-onglet **ETF institutionnels**.
+  - Sur SOL, ce sont les ETF solana ; sur BTC, les ETF bitcoin ; sur PUMP (pas d'ETF), les ETF bitcoin, qui donnent le ton.
+- **Les quatre fenêtres**, en grand, en dollars et en pièces au prix actuel :
+  - **24 h** = la dernière séance publiée ;
+  - **48 h** = les deux dernières séances ;
+  - **semaine** = les séances des 7 derniers jours (5 en temps normal) ;
+  - **mois** = les séances des 30 derniers jours (une vingtaine).
+  Les ETF ne bougent que les jours de bourse à New York : pas de flux le week-end ni les jours fériés.
+- **Une phrase de lecture** en tête, par exemple « Les institutions vendent : sorties sur la semaine et à la dernière séance ; 4 séances de sorties d'affilée ».
+- **Les barres par séance** (vert = entrées, rouge = sorties), la série en cours et le rythme de la semaine comparé à celui du mois (les sorties accélèrent ou ralentissent).
+- **Le détail par fonds** : BlackRock IBIT, Fidelity FBTC, Grayscale GBTC, Morgan Stanley MSBT… Pour chacun : la dernière séance, 48 heures, la semaine, le mois et sa part des flux du mois. Le plus gros vendeur et le plus gros acheteur du mois sont nommés.
+- **Les trois ETF côte à côte** (BTC, ETH, SOL), avec le cumul depuis le lancement quand la source le donne.
+- **Sources** :
+  - D'abord le tableau de **Farside Investors** (la référence citée par la presse), sans clé.
+  - Farside est protégé contre les lectures automatiques. Selon ton réseau, il peut refuser (HTTP 403) : le terminal ne contourne pas cette protection, il l'affiche.
+  - Il passe alors à **SoSoValue**, si tu as enregistré une clé personnelle dans **Réglages ⚙ → 9. Flux des ETF**. La clé reste dans ton `.env` et ne part jamais dans le cloud.
+- **Fréquence** : lecture toutes les 30 minutes au plus. Les chiffres sont publiés après la clôture de New York, dans la nuit heure de Paris ; certains émetteurs publient le lendemain matin. Une séance pas encore publiée n'est pas comptée, un fonds en retard est nommé.
+- **Historique** : chaque séance lue est gardée sur ton disque (`data_local/etf_flows.json`). La dernière photo s'affiche dès le démarrage. Si l'historique ne couvre pas encore tout le mois, la case le dit (« historique lu depuis le … »).
+- `TERMINAL_ETF=0` dans `.env` coupe les flux des ETF.
 
 ## Ce qui est nouveau en V64 : le suivi du trade sur les positions dessinées
 
