@@ -280,7 +280,7 @@ function loadPrefs() {
 }
 function syncAllTools() { panels.forEach(p => p.syncTools()); }
 const needsSeries = () => needs('vp') || st.tab === 'vp' || (needs('main') && ['vwap', 'vwapW', 'vwapM', 'vwapY', 'avwap', 'vwapb'].some(k => st.mainOpts[k]));
-function refreshAll() { panels.forEach(p => { p.stamp = ''; p.rebuildLines(); }); st.version++; if (needs('liq')) { pollHeat(); pollLiqs(); } if (needsSeries()) pollVP(); pollXProf(); }
+function refreshAll() { panels.forEach(p => { p.stamp = ''; p.rebuildLines(); }); st.version++; if (needs('liq')) { pollHeat(); pollLiqs(); } if (needsSeries()) pollVP(); pollXProf(); pollSpotProf(); }
 function syncRange() {
   const first = panels.find(p => p.visible()); if (!first) return;
   const r = first.chart.timeScale().getVisibleLogicalRange(); if (!r) return;
@@ -740,7 +740,7 @@ function banner(kind, html) {
   b.className = kind; b.hidden = false;
   if (b.innerHTML !== html) b.innerHTML = html;
 }
-const NEED_API = 66;                                                   // adresses /api attendues par ces pages (V17 : /api/tpo, V18 : /api/macroweek, V19 : TPO enrichi, V20 : TPO semaine et mois, V21 : absorptions, V24 : fiche détaillée des idées /api/history/trade, V24.2 : diagnostic Telegram /api/telegram/diagnose, V25 : /api/macromonth, V25.1 et V25.2 : idées dans l'autre sens et leur réglage, V25.3 : état d'envoi de chaque configuration, V26 : gamma des options BTC, V28 : heatmap du carnet /api/heatmap, V35 : funding dans /api/indicators, V37 : positions, delta en dollars, CVD spot, funding pondéré, V38 : gamma par échéance et par bourse dans /api/state, V39 : /api/sizeflow, V40 : /api/gex, V40.1 : historique du flux par taille, V42 : prix sous 0,01 $ (PUMP), V43 : repères des sous-fenêtres, V44 : /api/cexflow, liquidations et gros ordres des bourses, V45 : /api/quant, moteur exact, V46 : états allégés (« v », « same », « tail »), V47 : carte des liquidations depuis 2021, V48 : comptant contre perpétuels dans /api/quant, V49 : démarrage qui réessaie, V50 : /api/profiles, profils longs et delta par prix, V51 : baleines des options et variations de l'intérêt ouvert dans /api/quant, V52 : assistant avec les outils du terminal, « focus » et « progress » dans /api/chat, V53 : fenêtres sous le graphique dans leurs propres graphiques, V54 : unité de temps 3 minutes, V55 : liquidations par bougie dans /api/indicators, V56 : levier, stops et baleines détaillées dans /api/quant, V57 : colonnes sans photo dans /api/heatmap, V58 : outils de dessin, même niveau pour que la page et le terminal aillent ensemble, V59 : VWAP glissants dans /api/tpo, V60 : positions longue et courte dans les dessins, même niveau pour que la page et le terminal aillent ensemble, V61 : VWAP ancrés avec bandes dans /api/series, V62 : chiffres des positions au double-clic, même niveau pour que la page et le terminal aillent ensemble, V63 : VWAP ancré de l'année d'il y a trois ans dans /api/series, V64 : suivi du trade sur les positions dessinées, même niveau pour que la page et le terminal aillent ensemble, V65 : /api/etf, flux des ETF, V66 : comptant contre perpétuels à court terme (drivers) dans /api/quant)
+const NEED_API = 67;                                                   // adresses /api attendues par ces pages (V17 : /api/tpo, V18 : /api/macroweek, V19 : TPO enrichi, V20 : TPO semaine et mois, V21 : absorptions, V24 : fiche détaillée des idées /api/history/trade, V24.2 : diagnostic Telegram /api/telegram/diagnose, V25 : /api/macromonth, V25.1 et V25.2 : idées dans l'autre sens et leur réglage, V25.3 : état d'envoi de chaque configuration, V26 : gamma des options BTC, V28 : heatmap du carnet /api/heatmap, V35 : funding dans /api/indicators, V37 : positions, delta en dollars, CVD spot, funding pondéré, V38 : gamma par échéance et par bourse dans /api/state, V39 : /api/sizeflow, V40 : /api/gex, V40.1 : historique du flux par taille, V42 : prix sous 0,01 $ (PUMP), V43 : repères des sous-fenêtres, V44 : /api/cexflow, liquidations et gros ordres des bourses, V45 : /api/quant, moteur exact, V46 : états allégés (« v », « same », « tail »), V47 : carte des liquidations depuis 2021, V48 : comptant contre perpétuels dans /api/quant, V49 : démarrage qui réessaie, V50 : /api/profiles, profils longs et delta par prix, V51 : baleines des options et variations de l'intérêt ouvert dans /api/quant, V52 : assistant avec les outils du terminal, « focus » et « progress » dans /api/chat, V53 : fenêtres sous le graphique dans leurs propres graphiques, V54 : unité de temps 3 minutes, V55 : liquidations par bougie dans /api/indicators, V56 : levier, stops et baleines détaillées dans /api/quant, V57 : colonnes sans photo dans /api/heatmap, V58 : outils de dessin, même niveau pour que la page et le terminal aillent ensemble, V59 : VWAP glissants dans /api/tpo, V60 : positions longue et courte dans les dessins, même niveau pour que la page et le terminal aillent ensemble, V61 : VWAP ancrés avec bandes dans /api/series, V62 : chiffres des positions au double-clic, même niveau pour que la page et le terminal aillent ensemble, V63 : VWAP ancré de l'année d'il y a trois ans dans /api/series, V64 : suivi du trade sur les positions dessinées, même niveau pour que la page et le terminal aillent ensemble, V65 : /api/etf, flux des ETF, V66 : comptant contre perpétuels à court terme (drivers) dans /api/quant, V67 : /api/spotprofiles, profils du comptant)
 const LAUNCHER = /Mac/.test(navigator.platform || navigator.userAgent) ? 'Lancer-Terminal-Mac.command' : 'Lancer-Terminal-Windows.bat';
 const serverOld = () => !!st.cfg && !(st.cfg.api >= NEED_API);
 function updateBanner(d) {
@@ -1001,6 +1001,22 @@ async function pollXProf() {
     if (sym !== st.symbol || !r.ready) return;
     st.xprof = {symbol: sym, profiles: r.profiles || {}}; st.version++;
   } catch (e) { /* rien : la prochaine lecture réessaie */ }
+}
+
+// V67 : profils du comptant et niveaux clés comparés à ceux des perpétuels (/api/spotprofiles), quand le graphique les montre
+let sprofTimer = null;
+async function pollSpotProf() {
+  clearTimeout(sprofTimer);
+  const o = st.mainOpts || {}, kinds = Panel.profKinds(o).filter(k => k !== 'A');
+  const ks = o.spk && !kinds.length ? ['D', 'W'] : kinds;
+  if (!needs('main') || !ks.length || !(o.spk || ['spot', 'both'].includes(o.vpMkt))) { st.sprof = null; return; }
+  const sym = st.symbol;
+  try {
+    const r = await api(`/api/spotprofiles?symbol=${sym}&kinds=${ks.join(',')}`);
+    if (sym !== st.symbol) return;
+    st.sprof = {symbol: sym, ...r}; st.version++;
+    sprofTimer = setTimeout(pollSpotProf, r.ready ? 30000 : 3000);          // première lecture du comptant en cours : on revient vite
+  } catch (e) { sprofTimer = setTimeout(pollSpotProf, 10000); }
 }
 
 // ---------- V15 : flux d'ordres (carnet aligne sur les prix, gros ordres, vitesse du ruban, latence) ----------

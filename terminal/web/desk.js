@@ -32,6 +32,7 @@ const Desk = (() => {
     sessA: ['Profil de tout l\'historique', 'toutes les bougies d\'une heure chargées (depuis 2019 pour le BTC) : les grandes zones de valeur', 'Profils de volume'],
     nodes: ['Nœuds de volume', 'acceptation (HVN, bleu) et rejet (LVN, violet) du jour', 'Profils de volume'],
     dpoc: ['POC, VAH et VAL évolutifs', 'du jour, tels qu\'ils ont évolué pendant la séance', 'Profils de volume'],
+    spk: ['Niveaux clés comptant / perpétuel', 'POC, VAH, VAL, nœuds et POC vierges pris sur un seul marché (ambre : le comptant seul, violet : les perpétuels seuls) et zones où le comptant pèse bien plus que d\'habitude ; périodes : les profils affichés, sinon jour et semaine', 'Profils de volume'],
     tpoM: ['TPO du mois', 'single prints et poor highs / lows non réparés', 'TPO'],
     tpoW: ['TPO de la semaine', 'tranches de 4 heures', 'TPO'],
     tpoD: ['TPO du jour', 'tranches de 30 minutes', 'TPO'],
@@ -70,7 +71,7 @@ const Desk = (() => {
   const VIEWS = {main: 'Graphique', blank: 'Vierge', heat: 'Heatmap'};
   const PRESET = {main: {zones: true, sess: true, vwap: true, vol: true, plan: true}, blank: {}, heat: {heat: true, liqmap: false, big: true, vol: true, plan: true}};
   const VIEW_TF = {heat: '5m'};                                   // unité de temps de départ d'une vue (ensuite : la dernière choisie dans cette vue)
-  const MO_KEYS = ['sess', 'sessW', 'sessM', 'sessQ', 'sessPM', 'sessY', 'sessPY', 'sessA', 'nodes', 'dpoc', 'npoc', 'tpoM', 'tpoW', 'tpoD', 'tpo4', 'tpo1', 'vwap', 'vwapW', 'vwapM', 'vwapY', 'avwap', 'vwapb',
+  const MO_KEYS = ['sess', 'sessW', 'sessM', 'sessQ', 'sessPM', 'sessY', 'sessPY', 'sessA', 'nodes', 'dpoc', 'spk', 'npoc', 'tpoM', 'tpoW', 'tpoD', 'tpo4', 'tpo1', 'vwap', 'vwapW', 'vwapM', 'vwapY', 'avwap', 'vwapb',
     'vol', 'heat', 'liqmap', 'oi', 'fund', 'delta', 'dspot', 'cvd', 'liq', 'sizes', 'dom', 'big', 'absorb', 'gex', 'zones'];
   const freshSet = view => ({els: {...PRESET[view]}, minGrade: 9, bigMin: 2, absorbMode: 'fortes', bigLabels: 'top', heatEx: EX.map(e => e[0]), tf: VIEW_TF[view] || null});
 
@@ -120,6 +121,7 @@ const Desk = (() => {
   const cvdOf = s => ['off', 'perp', 'spot', 'both'].includes(s.cvdMode) ? s.cvdMode : s.deltaCvd === false ? 'off' : 'perp';   // V37 (avant : deltaCvd oui / non)
   const PROF_KEYS = ['sess', 'sessW', 'sessM', 'sessQ', 'sessPM', 'sessY', 'sessPY', 'sessA'];
   const vpDeltaOf = s => ['side', 'in', 'off'].includes(s.vpDelta) ? s.vpDelta : 'side';       // V50 : colonne delta en face de chaque profil
+  const vpMktOf = s => ['perp', 'spot', 'both'].includes(s.vpMkt) ? s.vpMkt : 'perp';            // V67 : profils du perpétuel, du comptant ou des deux
   function apply() {
     const S = st(), s = curSet(), on = k => s.els[k] === true && allowed(k);
     S.pools = on('pools'); S.ppools = on('ppools'); S.planOn = on('plan'); S.mode = 'ess';
@@ -132,7 +134,7 @@ const Desk = (() => {
       gexZones: s.gexZones === 'on', gexBars: s.gexBars === 'split' ? 'split' : 'net',
       sizeMkt: ['spot', 'perp'].includes(s.sizeMkt) ? s.sizeMkt : 'both', sizeGroups: s.sizeGroups === '5' ? '5' : '3',
       sizeReset: ['D', 'W', 'M'].includes(s.sizeReset) ? s.sizeReset : 'all', sizeScale: s.sizeScale === 'shared' ? 'shared' : 'own',
-      vpDelta: vpDeltaOf(s), deltaBars: true, deltaThr: s.deltaThr === true,
+      vpDelta: vpDeltaOf(s), vpMkt: vpMktOf(s), deltaBars: true, deltaThr: s.deltaThr === true,
       heatContrast: ['fort', 'normal', 'doux'].includes(s.heatContrast) ? s.heatContrast : 'fort', heatScale: s.heatScale === 'col' ? 'col' : 'img',   // V57
       vbK: vbKeys(s), vbMult: ['0', '2'].includes(s.vbMult) ? s.vbMult : '1', vbFill: ['none', 'mid'].includes(s.vbFill) ? s.vbFill : 'pale'});   // V61
     S.minGrade = s.minGrade; S.heatEx = s.heatEx;
@@ -322,8 +324,9 @@ const Desk = (() => {
       sel('gexZones', 'Une fine bande au bord droit du graphique : verte là où le gamma total est positif (marché amorti), rouge là où il est négatif (marché amplifié)', [['off', 'sans zones'], ['on', 'zones en bande à droite']], s.gexZones === 'on' ? 'on' : 'off') +
       sel('gexBars', 'Barres de gamma au bord gauche : le net de chaque strike, ou les calls et les puts séparés', [['net', 'barres nettes'], ['split', 'calls et puts']], s.gexBars === 'split' ? 'split' : 'net') +
       '<a class="ddlink" href="/docs/guide_gamma.pdf" target="_blank" rel="noopener">Comprendre chaque niveau (PDF) →</a></span>';
-    if (PROF_KEYS.includes(k)) return sel('vpDelta', 'Delta à chaque prix (acheteurs agressifs moins vendeurs agressifs) : dans une colonne en face du profil (à droite : les acheteurs dominent, à gauche : les vendeurs), en bout de barre du profil (comme avant), ou sans delta. Le réglage vaut pour tous les profils de ce graphique.',
-      [['side', 'delta en face du profil'], ['in', 'delta en bout de barre'], ['off', 'sans delta']], vpDeltaOf(s));
+    if (PROF_KEYS.includes(k)) return '<span class="ddopts">' + sel('vpMkt', 'Marché des profils (V67) : perpétuel Binance, comptant Binance (mêmes outils : POC, VAH, VAL, nœuds, POC évolutifs et vierges, delta par prix), ou les deux (le profil du comptant en contour ambre sur celui du perpétuel). Le réglage vaut pour tous les profils de ce graphique ; « tout l\'historique » reste au perpétuel.',
+      [['perp', 'perpétuel'], ['spot', 'comptant'], ['both', 'perpétuel + comptant']], vpMktOf(s)) + sel('vpDelta', 'Delta à chaque prix (acheteurs agressifs moins vendeurs agressifs) : dans une colonne en face du profil (à droite : les acheteurs dominent, à gauche : les vendeurs), en bout de barre du profil (comme avant), ou sans delta. Le réglage vaut pour tous les profils de ce graphique.',
+      [['side', 'delta en face du profil'], ['in', 'delta en bout de barre'], ['off', 'sans delta']], vpDeltaOf(s)) + '</span>';
     if (k === 'vwapb') { const on = vbKeys(s); return '<span class="ddopts ddvb">' +            // V61 : quelles ancres, quelle bande, quelle couleur
       VB.map(([key, n]) => `<label class="ddchk"><input type="checkbox" data-vbk="${key}"${on.includes(key) ? ' checked' : ''}>${esc(n)}</label>`).join('') + '<br>' +
       sel('vbMult', 'Largeur de la bande autour de chaque VWAP : ±1 écart-type (comme ton modèle), ±2, ou la ligne seule', [['1', 'bande ±1 écart-type'], ['2', 'bande ±2 écarts-types'], ['0', 'ligne seule']], ['0', '2'].includes(s.vbMult) ? s.vbMult : '1') +
@@ -387,7 +390,7 @@ const Desk = (() => {
       if (t.dataset.wtog) { setPane(t.dataset.wtog, t.checked); return; }
       if (t.dataset.vbk) { const cur = vbKeys(s); s.vbK = t.checked ? [...cur, t.dataset.vbk] : cur.filter(x => x !== t.dataset.vbk); s.vbV = 2; changed(); return; }   // V61 ; V63 : vbV
       if (t.dataset.chel) { if (t.checked) s.els[t.dataset.chel] = true; else delete s.els[t.dataset.chel]; changed([...PROF_KEYS, 'dom'].includes(t.dataset.chel)); }
-      else if (t.dataset.copt) { s[t.dataset.copt] = ['absorbMode', 'fundMode', 'oiMode', 'oiColor', 'deltaUnit', 'cvdMode', 'cvdReset', 'gexScope', 'gexSrc', 'gexLevels', 'gexZones', 'gexBars', 'sizeMkt', 'sizeGroups', 'sizeReset', 'sizeScale', 'vpDelta', 'heatContrast', 'heatScale', 'vbMult', 'vbFill'].includes(t.dataset.copt) ? t.value : ['deltaCvd', 'deltaBars', 'deltaThr'].includes(t.dataset.copt) ? t.value === '1' : +t.value; changed(t.dataset.copt === 'vpDelta'); }
+      else if (t.dataset.copt) { s[t.dataset.copt] = ['vpMkt', 'absorbMode', 'fundMode', 'oiMode', 'oiColor', 'deltaUnit', 'cvdMode', 'cvdReset', 'gexScope', 'gexSrc', 'gexLevels', 'gexZones', 'gexBars', 'sizeMkt', 'sizeGroups', 'sizeReset', 'sizeScale', 'vpDelta', 'heatContrast', 'heatScale', 'vbMult', 'vbFill'].includes(t.dataset.copt) ? t.value : ['deltaCvd', 'deltaBars', 'deltaThr'].includes(t.dataset.copt) ? t.value === '1' : +t.value; changed(t.dataset.copt === 'vpDelta' || t.dataset.copt === 'vpMkt'); }
       else if (t.dataset.ptog != null) { LT.togglePlan(t.dataset.ptog); fillChooser(); }
     });
     chooser.addEventListener('click', e => {

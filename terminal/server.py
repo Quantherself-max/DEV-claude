@@ -36,8 +36,8 @@ from prefsync import PrefSync, env_shareable
 from updater import Updater, UpdateError
 
 WEB = Path(__file__).resolve().parent / "web"
-VERSION = "66"
-API_LEVEL = 66                                                   # adresses /api que les pages web de cette version attendent (la page compare)
+VERSION = "67"
+API_LEVEL = 67                                                   # adresses /api que les pages web de cette version attendent (la page compare)
 CODE_SKIP = {"data_local", "__pycache__", "tests", "serveur", ".update", ".git", "node_modules"}
 
 
@@ -316,6 +316,7 @@ class App:
         self._env_check = 0.0
         self.etf = None                                # V65 : flux des ETF (ingest/etf.py), créé à la première demande de la page
         self.etf_lock = threading.Lock()
+        self.spotprof: dict = {}                       # V67 : profils du comptant (data/spotprof.py), un par paire, créés à la demande
         cfg = self._pull_env_at_start(cfg)
         self._install(cfg)
 
@@ -864,6 +865,40 @@ class App:
             return self.etf.snapshot()
         except Exception as e:                                       # la page ne doit jamais casser le terminal
             return {"ok": False, "why": f"{type(e).__name__}: {e}"}
+
+    def spot_profiles_page(self, sym: str, kinds) -> dict:
+        """V67 : profils de volume du comptant (mêmes outils que ceux des perpétuels) et leurs niveaux clés comparés à ceux des perpétuels.
+        Bougies du comptant lues en tâche de fond : la page reçoit tout de suite ce qui est prêt."""
+        if sym not in self.cfg.symbols:
+            return {"ready": False, "symbol": sym, "error": f"paire non suivie : {sym}"}
+        if not hasattr(self.source, "spot_candles"):
+            return {"ready": False, "symbol": sym, "error": "bougies du comptant indisponibles avec cette source"}
+        with self.etf_lock:
+            sp = self.spotprof.get(sym)
+            if sp is None:
+                from data.spotprof import SpotProfiles
+
+                def perp(k, sym=sym):
+                    m = self.service.markets.get(sym)
+                    if m is None or not m.ready:
+                        return None
+                    with self.service.lock:
+                        return m.session_profile(k) if k in ("D", "W", "M") else m.extra_profile(k)
+
+                def perp_naked(k, sym=sym):
+                    m = self.service.markets.get(sym)
+                    if m is None or not m.ready:
+                        return []
+                    with self.service.lock:
+                        return m.naked_list(k)
+                sp = self.spotprof[sym] = SpotProfiles(
+                    sym, candles=lambda iv, a, b, sym=sym: self.source.spot_candles(sym, iv, a, b),
+                    fp=lambda sym=sym: getattr((self.service.trades or {}).get(sym + ":spot"), "fp", None),
+                    perp=perp, perp_naked=perp_naked, price=lambda sym=sym: self.service.last_price(sym), now_ms=self.source.now_ms)
+        try:
+            return _slim(sp.snapshot(kinds))
+        except Exception as e:                                       # la page ne doit jamais casser le terminal
+            return {"ready": False, "symbol": sym, "error": f"{type(e).__name__}: {e}"}
 
     def _lever_safe(self, sym: str, snap: dict | None) -> dict:
         try:
@@ -1680,6 +1715,10 @@ def make_handler(app: App):
                     sym = (q.get("symbol") or [app.cfg.symbols[0]])[0].upper()
                     kinds = [k for k in (q.get("kinds") or [""])[0].split(",") if k][:8]
                     return self._json(_slim(app.service.get_profiles(sym, kinds)))
+                if u.path == "/api/spotprofiles":                     # V67 : profils du comptant et niveaux clés comparés aux perpétuels
+                    sym = (q.get("symbol") or [app.cfg.symbols[0]])[0].upper()
+                    kinds = [k for k in (q.get("kinds") or [""])[0].split(",") if k][:8]
+                    return self._json(app.spot_profiles_page(sym, kinds))
                 if u.path == "/api/vps":
                     return self._json({**app.service.vp_state, "auto": {tf: list(v) for tf, v in __import__("engine.vpx", fromlist=["x"]).AUTO_BY_TF.items()}})
                 if u.path == "/api/macroweek":

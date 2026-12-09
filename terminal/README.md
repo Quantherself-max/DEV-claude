@@ -1,7 +1,8 @@
-# Liq Terminal (V66)
+# Liq Terminal (V67)
 
 Un terminal **local**, qui tourne uniquement sur ton PC. Il rassemble :
 
+- **Profils de volume du comptant sur le graphique, et les niveaux clés pris sur un seul marché** (V67) : mêmes outils que pour les perpétuels (POC, VAH, VAL, nœuds, POC évolutifs et vierges, delta par prix), et en un coup d'œil ce que le comptant a pris et pas les perpétuels, ou l'inverse (voir « V67 » plus bas).
 - **Comptant contre perpétuels à court terme, toutes bourses** (V66) : qui porte vraiment le prix sur 15 minutes, 1 heure et 4 heures, entrées et sorties du comptant bourse par bourse, frise des 4 dernières heures (voir « V66 » plus bas).
 - **Flux des ETF au comptant dans l'onglet Quant** (V65) : ce que les institutions font avec les ETF bitcoin, ether et solana, entrées et sorties sur 24 heures, 48 heures, la semaine et le mois, fonds par fonds (voir « V65 » plus bas).
 - **Suivi du trade sur les positions dessinées** (V64) : comme sur TradingView, la zone du trade suit le prix dès que l'entrée est touchée, jusqu'à l'objectif ou au stop (voir « V64 » plus bas).
@@ -153,6 +154,27 @@ En bas de l'onglet, le **journal des poches balayées** indique, pour chaque poc
 - **Contenu du message.** Chaque message contient les probabilités : chance d'atteinte en 24 h et rebond comparé au hasard.
 - **Démarrage.** Au démarrage, le terminal envoie un seul résumé, sans rafale. Il envoie au maximum 6 alertes par heure.
 - **Condition.** Le terminal doit tourner, donc le PC doit être allumé.
+
+## Ce qui est nouveau en V67 : profils du comptant et niveaux pris sur un seul marché
+
+Les profils de volume du graphique existent maintenant aussi sur le **comptant** (spot Binance), avec les mêmes outils que ceux des perpétuels, pour séparer les niveaux clés pris sur le comptant mais pas sur les perpétuels, et l'inverse.
+
+- **Le choix du marché** : dans « ＋ Éléments », sur n'importe quel profil de volume (jour, semaine, mois, trimestre, mois précédent, année, année précédente), le nouveau menu **marché** :
+  - **perpétuel** : comme avant ;
+  - **comptant** : les profils sont ceux du comptant, en ambre. Ce sont les mêmes calculs : POC, VAH, VAL, nœuds de volume (HVN, LVN), POC évolutifs du jour, POC vierges, delta à chaque prix et part des achats ;
+  - **perpétuel + comptant** : le profil du comptant est dessiné en contour ambre par-dessus celui des perpétuels, avec un petit triangle ambre à son POC. Les endroits où les deux formes se séparent sautent aux yeux.
+- **Le nouvel élément « Niveaux clés comptant / perpétuel »** (famille Profils de volume) :
+  - **ambre** : les niveaux pris sur le comptant seul. L'argent réel a échangé là, pas le levier ;
+  - **violet** : les niveaux pris sur les perpétuels seuls ;
+  - POC, VAH, VAL et POC vierges en traits, nœuds (HVN, LVN) en bandes pâles ;
+  - **zones du comptant**, hachurées au bord droit : les plages où le comptant pèse bien plus que d'habitude par rapport aux perpétuels (« comptant ×1,8 »).
+
+  Périodes comparées : les profils affichés, sinon le jour et la semaine. Un niveau est « pris sur les deux » quand l'autre marché a un POC, une VAH, une VAL ou un HVN à moins de 1,5 fois le pas du profil (au moins 0,05 % du prix) ; un LVN ne se compare qu'aux LVN.
+- **Précision** :
+  - le volume à chaque prix vient des transactions exactes du comptant là où le terminal les garde (14 derniers jours par défaut, réglage `TERMINAL_SIZEFLOW_DAYS`) : « au prix près » ;
+  - ailleurs, il vient des bougies du comptant, comme pour les perpétuels : « profil estimé ».
+- **Source** : bougies du comptant de Binance (5 minutes sur 5 semaines, 1 heure depuis le 1er janvier de l'année précédente), lues une fois en tâche de fond puis mises à jour chaque minute. « Tout l'historique » reste aux perpétuels.
+- Marche pour toutes les paires qui ont un marché comptant chez Binance (BTC, SOL).
 
 ## Ce qui est nouveau en V66 : comptant contre perpétuels à court terme
 

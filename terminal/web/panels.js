@@ -129,6 +129,10 @@ class Panel {
   static PROF_EL = {D: 'sess', W: 'sessW', M: 'sessM', Q: 'sessQ', PM: 'sessPM', Y: 'sessY', PY: 'sessPY', A: 'sessA'};
   static PROF_NAME = {D: 'jour', W: 'semaine', M: 'mois', Q: 'trimestre', PM: 'mois préc.', Y: 'année', PY: 'année préc.', A: 'historique'};
   static PROF_SHORT = {D: 'jour', W: 'sem.', M: 'mois', Q: 'trim.', PM: 'mois-1', Y: 'an', PY: 'an-1', A: 'tout'};
+  // V67 : profils du comptant (ambre) : en remplacement des profils du perpétuel (« comptant ») ou en contour sur eux (« les deux »)
+  static SPOT_PAL = {g: [150, 112, 52], gva: [205, 150, 62], poc: [255, 190, 80]};
+  static spotProf() { const P = LT.st.sprof; return P && P.symbol === LT.st.symbol && P.ready ? P : null; }
+  static vpMkt(o) { return o && ['spot', 'both'].includes(o.vpMkt) ? o.vpMkt : 'perp'; }
   static profKinds(o) { return ['D', 'W', 'M', 'Q', 'PM', 'Y', 'PY', 'A'].filter(k => o && o[Panel.PROF_EL[k]]); }
   static longKinds(o) { return Panel.profKinds(o).filter(k => !['D', 'W', 'M'].includes(k)); }
   static deltaMode(o) { return o && ['side', 'in', 'off'].includes(o.vpDelta) ? o.vpDelta : 'side'; }
@@ -165,7 +169,7 @@ class Panel {
   // V50 : `delta` = « side » : colonne delta EN FACE du profil (à sa gauche) : à chaque prix, acheteurs agressifs moins vendeurs
   // agressifs ; barre à droite de l'axe = les acheteurs dominent, à gauche = les vendeurs ; « in » : surplus en bout de barre (V17) ;
   // « off » : profil seul. `Wd` : largeur de la colonne delta.
-  static drawProfiles(ctx, series, profs, kinds, x1, W, h, t, small = false, delta = 'in', Wd = 0) {
+  static drawProfiles(ctx, series, profs, kinds, x1, W, h, t, small = false, delta = 'in', Wd = 0, ext = null) {
     const rgba = LT.rgba, NAME = Panel.PROF_NAME, cols = [];
     const side = delta === 'side' && Wd > 6;
     let x = x1;
@@ -173,8 +177,9 @@ class Panel {
       const s = profs && profs[k];
       if (!s || !s.rows || !s.rows.length) return;
       const X = (t.vpX || {})[k];
-      const g = k === 'D' ? t.vpGrey : k === 'W' ? t.vpW : k === 'M' ? t.vpM : X ? X[0] : t.vpM;
-      const gva = k === 'D' ? t.vpVA : k === 'W' ? t.vpWVA : k === 'M' ? t.vpMVA : X ? X[1] : t.vpMVA;
+      const SP = ext && ext.spot && ext.spot[k] ? Panel.SPOT_PAL : null;    // V67 : colonne du comptant
+      const g = SP ? SP.g : k === 'D' ? t.vpGrey : k === 'W' ? t.vpW : k === 'M' ? t.vpM : X ? X[0] : t.vpM;
+      const gva = SP ? SP.gva : k === 'D' ? t.vpVA : k === 'W' ? t.vpWVA : k === 'M' ? t.vpMVA : X ? X[1] : t.vpMVA;
       // V50 : échelle des lignes VISIBLES (un profil d'un an ou de tout l'historique reste lisible quand on zoome sur quelques lignes)
       const vis = s.rows.filter(([lo]) => { const yt = series.priceToCoordinate(lo + s.step), yb = series.priceToCoordinate(lo); return yt != null && yb != null && yb >= 0 && yt <= h; });
       const base = vis.length ? vis : s.rows, len = {};
@@ -182,7 +187,7 @@ class Panel {
       const hasB = s.rows.some(r => r[2] != null);
       const mxD = hasB ? Math.max(...base.map(r => r[2] == null ? 0 : Math.abs(2 * r[2] - r[1]))) || 1 : 1;
       ctx.font = `500 9px ${t.font}`;
-      const nm = ctx.measureText(NAME[k]).width <= W - 2 ? NAME[k] : Panel.PROF_SHORT[k];
+      const nm0 = ctx.measureText(NAME[k]).width <= W - 2 ? NAME[k] : Panel.PROF_SHORT[k], nm = SP ? nm0 + ' · cpt' : nm0;
       const sl = x - W - 4 - Wd, xc = sl + Wd / 2;                       // colonne delta : bord gauche, axe
       let yTop = null, yBot = null;
       s.rows.forEach(([lo, v, b]) => {
@@ -191,7 +196,7 @@ class Panel {
         const hh = Math.max(1, yb - yt - (yb - yt > 3 ? 1 : 0)), l = v / mx * W, mid = lo + s.step / 2;
         const poc = s.poc >= lo && s.poc < lo + s.step, inVA = mid >= s.val && mid <= s.vah;
         len[lo] = l;
-        ctx.fillStyle = rgba(poc ? t.vpPoc : inVA ? gva : g, poc ? 0.9 : inVA ? 0.8 : 0.55);
+        ctx.fillStyle = rgba(poc ? (SP ? SP.poc : t.vpPoc) : inVA ? gva : g, poc ? 0.9 : inVA ? 0.8 : 0.55);
         ctx.fillRect(x - l, yt, l, hh);
         if (b == null || v <= 0) return;
         const dv = 2 * b - v;
@@ -204,6 +209,25 @@ class Panel {
           if (dl >= 1) { ctx.fillStyle = rgba(dv >= 0 ? t.vpBuy : t.vpSell, 0.95); ctx.fillRect(x - l, yt, dl, hh); }
         }
       });
+      const O = ext && ext.outline && ext.outline[k];                     // V67 : « les deux » : profil du comptant en contour ambre
+      if (O && O.rows && O.rows.length) {
+        const visO = O.rows.filter(([lo]) => { const yt = series.priceToCoordinate(lo + O.step), yb = series.priceToCoordinate(lo); return yt != null && yb != null && yb >= 0 && yt <= h; });
+        const mxO = Math.max(...(visO.length ? visO : O.rows).map(r => r[1])) || 1;
+        ctx.strokeStyle = 'rgba(245,170,60,0.95)'; ctx.lineWidth = 1.2; ctx.beginPath();
+        let started = false;
+        O.rows.forEach(([lo, v]) => {
+          const yt = series.priceToCoordinate(lo + O.step), yb = series.priceToCoordinate(lo);
+          if (yt == null || yb == null || yb < 0 || yt > h) return;
+          const xx = x - Math.min(1, v / mxO) * W;
+          if (!started) { ctx.moveTo(xx, yb); started = true; } else ctx.lineTo(xx, yb);
+          ctx.lineTo(xx, yt);
+        });
+        ctx.stroke();
+        const yp = O.poc != null ? series.priceToCoordinate(O.poc) : null;
+        if (yp != null && yp > 8 && yp < h - 30) {
+          ctx.fillStyle = 'rgba(245,170,60,0.95)'; ctx.beginPath(); ctx.moveTo(x - W - 7, yp - 4); ctx.lineTo(x - W - 1, yp); ctx.lineTo(x - W - 7, yp + 4); ctx.fill();
+        }
+      }
       if (side && hasB && yTop != null) {                               // axe du delta et total de la période
         ctx.strokeStyle = 'rgba(150,150,150,.35)'; ctx.lineWidth = 1;
         ctx.beginPath(); ctx.moveTo(Math.round(xc) + 0.5, yTop); ctx.lineTo(Math.round(xc) + 0.5, yBot); ctx.stroke();
@@ -250,10 +274,68 @@ class Panel {
     });
     return {used: x1 - x, cols};
   }
+  // V67 : niveaux clés pris sur un seul marché. Ambre : le comptant seul (l'argent réel a échangé là, le levier non) ; violet : les
+  // perpétuels seuls. Points (POC, VAH, VAL, POC vierges) en traits ; nœuds (HVN, LVN) en bandes pâles ; zones où le comptant pèse
+  // bien plus que d'habitude en bande ambre hachurée au bord droit. Les étiquettes les plus importantes et les plus proches du prix d'abord.
+  drawSpotKeys(L, h) {
+    const st = LT.st, o = st.mainOpts;
+    if (!o.spk) return;
+    const ctx = this.ctx, t = this.th(), fmtP = LT.fmtP, xr = this.rightLimit || L.plotW, P = Panel.spotProf();
+    if (!P) {
+      const P0 = st.sprof && st.sprof.symbol === st.symbol ? st.sprof : null;
+      ctx.font = `500 10px ${t.font}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillStyle = 'rgba(245,170,60,0.9)';
+      ctx.fillText(P0 && P0.error && !P0.loading ? 'Niveaux comptant / perpétuel : ' + String(P0.error).slice(0, 80) : 'Niveaux comptant / perpétuel : lecture du comptant en cours…', 8, 30);
+      return;
+    }
+    const kinds = Panel.profKinds(o).filter(k => k !== 'A'), ks = kinds.length ? kinds : ['D', 'W'];
+    const AMB = '245,170,60', VIO = '167,139,250', SHORT = Panel.PROF_SHORT, last = (L.d.candles || []).length ? L.d.candles[L.d.candles.length - 1][4] : 0;
+    const items = [];
+    ks.forEach(k => { const c = (P.compare || {})[k]; if (!c) return;
+      [['spotOnly', AMB, 'comptant seul'], ['perpOnly', VIO, 'perpétuel seul']].forEach(([key, col, who]) => (c[key] || []).forEach(x => items.push({k, x, col, who}))); });
+    ['D', 'W'].forEach(k => { const N = (P.naked || {})[k]; if (!N) return;
+      (N.spot || []).filter(x => !x.perpToo).forEach(x => items.push({k, x: {type: 'nPOC', price: x.poc, lo: x.poc, hi: x.poc}, col: AMB, who: 'comptant seul', back: x.back}));
+      (N.perpOnly || []).forEach(y => items.push({k, x: {type: 'nPOC', price: y.poc, lo: y.poc, hi: y.poc}, col: VIO, who: 'perpétuel seul'})); });
+    ks.forEach(k => ((P.zones || {})[k] || []).forEach(z => {             // zones où le comptant pèse bien plus que d'habitude
+      const ya = this.series.priceToCoordinate(z.hi), yb = this.series.priceToCoordinate(z.lo);
+      if (ya == null || yb == null || yb < 0 || ya > h) return;
+      const y0 = Math.min(ya, yb), hh = Math.max(2, Math.abs(yb - ya));
+      ctx.fillStyle = `rgba(${AMB},0.06)`; ctx.fillRect(0, y0, xr, hh);
+      ctx.strokeStyle = `rgba(${AMB},0.35)`; ctx.lineWidth = 1;
+      ctx.save(); ctx.beginPath(); ctx.rect(xr - 70, y0, 70, hh); ctx.clip();
+      for (let xx = xr - 70 - hh; xx < xr; xx += 6) { ctx.beginPath(); ctx.moveTo(xx, y0 + hh); ctx.lineTo(xx + hh, y0); ctx.stroke(); }
+      ctx.restore();
+      items.push({k, x: {type: 'ZONE', price: (z.lo + z.hi) / 2, lo: z.lo, hi: z.hi}, col: AMB, who: `comptant ×${(z.ratio || 0).toFixed(1).replace('.', ',')}`, zone: true});
+    }));
+    const PRI = {POC: 0, VAH: 1, VAL: 1, nPOC: 2, ZONE: 2, HVN: 3, LVN: 4};
+    items.forEach(it => {
+      if (it.zone) return;
+      const x = it.x, ya = this.series.priceToCoordinate(x.hi), yb = this.series.priceToCoordinate(x.lo);
+      if (ya == null || yb == null) return;
+      if (x.type === 'HVN' || x.type === 'LVN') {                          // nœud : bande pâle sur toute la largeur
+        ctx.fillStyle = `rgba(${it.col},${x.type === 'HVN' ? 0.08 : 0.06})`; ctx.fillRect(0, Math.min(ya, yb), xr, Math.max(2, Math.abs(yb - ya)));
+        return;
+      }
+      const yy = Math.round(ya) + 0.5;
+      ctx.strokeStyle = `rgba(${it.col},${x.type === 'POC' ? 0.9 : 0.7})`; ctx.lineWidth = x.type === 'POC' ? 1.4 : 1;
+      ctx.setLineDash(x.type === 'nPOC' ? [1, 3] : x.type === 'POC' ? [] : [4, 3]);
+      ctx.beginPath(); ctx.moveTo(xr * 0.3, yy); ctx.lineTo(xr - 2, yy); ctx.stroke(); ctx.setLineDash([]);
+    });
+    const lab = items.map(it => ({...it, y: this.series.priceToCoordinate(it.x.price)})).filter(it => it.y != null && it.y > 10 && it.y < h - 30)
+      .sort((a, b) => (PRI[a.x.type] - PRI[b.x.type]) || (Math.abs(a.x.price - last) - Math.abs(b.x.price - last))).slice(0, 12);
+    ctx.font = `500 10px ${t.font}`; ctx.textBaseline = 'middle';
+    LT.placeLabels(lab, 13, 10, h - 30).forEach(it => {
+      const name = it.x.type === 'nPOC' ? `POC vierge ${it.k === 'D' ? 'J' : 'S'}${it.back ? '-' + it.back : ''}` : it.x.type === 'ZONE' ? 'zone du comptant' : `${it.x.type} ${SHORT[it.k] || it.k}`;
+      const txt = `${name} · ${it.who} ${fmtP(it.x.price)}`, tw = ctx.measureText(txt).width + 12, xx = xr - tw - 74;
+      ctx.fillStyle = 'rgba(11,14,17,.82)'; ctx.fillRect(xx, it.ly - 7, tw, 14);
+      ctx.fillStyle = `rgba(${it.col},1)`; ctx.fillRect(xx, it.ly - 7, 2, 14);
+      ctx.textAlign = 'left'; ctx.fillText(txt, xx + 6, it.ly + 0.5);
+    });
+  }
   // V19 : POC / VAH / VAL evolutifs de la seance du jour (valeur au fil de la seance), noeuds de volume en bandes, POC vierges des jours / semaines passes
   drawVpExtras(L, h) {
     const st = LT.st, o = st.mainOpts, ctx = this.ctx, t = this.th(), rgba = LT.rgba, fmtP = LT.fmtP, d = L.d;
-    const D = (d.profiles || {}).D || d.session, xr = this.rightLimit || L.plotW;
+    const SP = Panel.vpMkt(o) === 'spot' ? Panel.spotProf() : null;            // V67 : en mode comptant, ces repères sont ceux du comptant
+    const D = SP ? (SP.profiles || {}).D : (d.profiles || {}).D || d.session, xr = this.rightLimit || L.plotW;
     if (o.nodes && D && o.sess) {
       [[D.hvn, 'rgba(120,173,247,0.05)'], [D.lvn, 'rgba(190,120,255,0.06)']].forEach(([arr, col]) => (arr || []).forEach(([a, b]) => {
         const ya = this.series.priceToCoordinate(a), yb = this.series.priceToCoordinate(b);
@@ -279,11 +361,13 @@ class Panel {
       line('poc', 'rgba(236,236,236,0.7)', [], 1.2);
     }
     if (o.npoc) {
-      const np = (d.levels || []).filter(l => l.kind === 'npoc').map(l => ({l, y: this.series.priceToCoordinate(l.price)})).filter(x => x.y != null && x.y > 8 && x.y < h - 30)
+      const last = (d.candles || []).length ? d.candles[d.candles.length - 1][4] : 0;
+      const spotN = SP ? ['D', 'W'].flatMap(k => (((SP.naked || {})[k] || {}).spot || []).map(x => ({price: x.poc, name: `nPOC ${k === 'D' ? 'J' : 'S'}-${x.back}`, distAtr: Math.abs(x.poc - last)}))) : null;
+      const np = (spotN || (d.levels || []).filter(l => l.kind === 'npoc')).map(l => ({l, y: this.series.priceToCoordinate(l.price)})).filter(x => x.y != null && x.y > 8 && x.y < h - 30)
         .sort((a, b) => Math.abs(a.l.distAtr) - Math.abs(b.l.distAtr)).slice(0, 6);
       ctx.font = `500 9.5px ${t.font}`; ctx.textAlign = 'right'; ctx.textBaseline = 'bottom';
       np.forEach(({l, y}) => {
-        const yy = Math.round(y) + 0.5, m = /nPOC ([JS])-(\d+)/.exec(l.name) || [], lab = `POC vierge ${m[1] || ''}-${m[2] || '?'} ${fmtP(l.price)}`;
+        const yy = Math.round(y) + 0.5, m = /nPOC ([JS])-(\d+)/.exec(l.name) || [], lab = `POC vierge ${m[1] || ''}-${m[2] || '?'}${SP ? ' comptant' : ''} ${fmtP(l.price)}`;
         ctx.strokeStyle = m[1] === 'S' ? rgba(t.vpWVA || [112, 132, 178], 0.75) : 'rgba(236,236,236,0.5)'; ctx.lineWidth = 1; ctx.setLineDash([1, 3]);
         ctx.beginPath(); ctx.moveTo(xr * 0.35, yy); ctx.lineTo(xr - 2, yy); ctx.stroke(); ctx.setLineDash([]);
         ctx.fillStyle = 'rgba(200,200,200,0.85)'; ctx.fillText(lab, xr - 6, yy - 1);
@@ -1461,6 +1545,7 @@ class Panel {
     const sessW = this.drawSession(L, h);
     this.rightLimit = plotW - sessW - (st.mainOpts.dom ? Panel.DOMW + 12 : 0);
     this.drawVpExtras(L, h);
+    this.drawSpotKeys(L, h);                                                // V67 : niveaux clés pris sur un seul marché
     Panel.drawTpo(ctx, this.series, ms => this.timeX(ms / 1000, L), d.tpo, Panel.tpoKinds(st.mainOpts), this.rightLimit - 2, h, this.th(), false);
     const selZ = st.sel && st.sel.type === 'zone' ? st.sel.id : null;
     const zset = new Map(LT.shownZones(d).map(z => [z.id, z]));
@@ -1524,10 +1609,23 @@ class Panel {
   drawSession(L, h) {
     const st = LT.st, t = this.th(), ctx = this.ctx, rgba = LT.rgba, fmtP = LT.fmtP, kinds = Panel.profKinds(st.mainOpts);
     const X = st.xprof && st.xprof.symbol === st.symbol ? st.xprof.profiles || {} : {};           // V50 : profils longs (/api/profiles)
-    const profs = {...X, ...(L.d.profiles || {D: L.d.session})};
+    let profs = {...X, ...(L.d.profiles || {D: L.d.session})};
     if (!kinds.length) return 0;
     const ow = this.overlayW(L.plotW), W = ow.W, x1 = L.plotW - 1, dm = Panel.deltaMode(st.mainOpts);
-    const r = Panel.drawProfiles(ctx, this.series, profs, kinds, x1, W, h, t, false, dm, ow.Wd);
+    const mkt = Panel.vpMkt(st.mainOpts), SP = Panel.spotProf();             // V67 : perpétuel, comptant ou les deux
+    let ext = null;
+    if (mkt === 'spot') {
+      const sp = {}, P = SP ? SP.profiles || {} : {};
+      profs = {...profs};
+      kinds.forEach(k => { if (k !== 'A') { profs[k] = P[k] || null; sp[k] = true; } });
+      ext = {spot: sp};
+    } else if (mkt === 'both' && SP) ext = {outline: SP.profiles || {}};
+    const r = Panel.drawProfiles(ctx, this.series, profs, kinds, x1, W, h, t, false, dm, ow.Wd, ext);
+    if (mkt !== 'perp' && !SP) {
+      const P0 = st.sprof && st.sprof.symbol === st.symbol ? st.sprof : null;
+      ctx.font = `500 10px ${t.font}`; ctx.textAlign = 'right'; ctx.textBaseline = 'top'; ctx.fillStyle = 'rgba(245,170,60,0.9)';
+      ctx.fillText(P0 && P0.error && !P0.loading ? 'profils du comptant : ' + String(P0.error).slice(0, 60) : 'profils du comptant : lecture en cours…', x1 - 4, 28);
+    }
     const d = r.cols.find(c => c.k === 'D');
     if (d) {                                                    // jour : delta chiffre, POC / VAH / VAL et reperes de la seance
       const s = d.s, len = d.len;
