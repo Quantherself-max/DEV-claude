@@ -36,8 +36,8 @@ from prefsync import PrefSync, env_shareable
 from updater import Updater, UpdateError
 
 WEB = Path(__file__).resolve().parent / "web"
-VERSION = "65"
-API_LEVEL = 65                                                   # adresses /api que les pages web de cette version attendent (la page compare)
+VERSION = "66"
+API_LEVEL = 66                                                   # adresses /api que les pages web de cette version attendent (la page compare)
 CODE_SKIP = {"data_local", "__pycache__", "tests", "serveur", ".update", ".git", "node_modules"}
 
 
@@ -217,7 +217,8 @@ def default_cex(cfg, source, service, feed):
         return cexflow.SimCex(flow, prices=lambda: price_lookup(service, "BTCUSDT"), last=lambda: _sim_price(service, "BTCUSDT"))
     from data.external import http_json
     flow = cexflow.CexFlow(str(Path(cfg.data_dir) / "cexflow" / "BTC.json"))
-    cx = cexflow.CexFeeds(flow, http_json=http_json, binance_spot_ws=getattr(cfg, "binance_spot_ws", None), okx_ws=cfg.okx_ws)
+    cx = cexflow.CexFeeds(flow, http_json=http_json, binance_spot_ws=getattr(cfg, "binance_spot_ws", None), okx_ws=cfg.okx_ws,
+                          symbols=cfg.symbols)                    # V66 : le SOL aussi, pour le moteur exact de l'onglet Quant
     if feed is not None:
         cx.live = feed
         feed.cex = cx

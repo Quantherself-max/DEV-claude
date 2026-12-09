@@ -1056,3 +1056,12 @@ body.theme-nuit .chooser .chcat{border-color:#262626;background:#181818}
 .qetfa td.qetfe{white-space:normal}.qetfa td:first-child{white-space:normal;min-width:110px}
 @media (max-width:1250px){.qdash.qetfw{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:640px){.qdash.qetfw{grid-template-columns:1fr}.qetff,.qetfa{display:block;overflow-x:auto}}
+/* V66 : comptant contre perpétuels à court terme (qui porte le prix, entrées et sorties du comptant, frise de 4 heures) */
+.qdrv b{font-size:14.5px;line-height:1.3}.qdrv small{font-size:11.5px;line-height:1.4}.qdrvs{display:flex;justify-content:space-between;gap:8px;font-size:12px;font-weight:600}
+.qdrv .qsplit{margin:1px 0}.qregc.qdrv.up{border-left:3px solid #22c55e}.qregc.qdrv.dn{border-left:3px solid #ef4444}
+.qflowb{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:6px 0 6px}.qflowb>div{display:flex;flex-direction:column;gap:2px}
+.qflowb b{font-size:22px;font-variant-numeric:tabular-nums}.qflowb small{font-size:11.5px}.qflowb .up{color:#3ee09a}.qflowb .dn{color:#ff7a93}
+.qflowv td{font-variant-numeric:tabular-nums;white-space:nowrap}.qflowv td:first-child{white-space:normal}.qflowv tr.qgrp td{color:var(--mut,#8a90a0);font-size:11px;letter-spacing:.06em;text-transform:uppercase;padding-top:8px}
+.qtlw{position:relative}.qtl{display:block;width:100%;height:240px}
+.qspmore{margin-top:10px}.qspmore>summary{font-size:12.5px;padding:6px 2px}
+@media (max-width:640px){.qflowb{grid-template-columns:1fr}.qflowb b{font-size:19px}.qflowv{display:block;overflow-x:auto}}

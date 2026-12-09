@@ -13,6 +13,9 @@ officielle de Binance (volume et volume acheteur, à l'unité près), puis rempl
 minutes identiques, les minutes décalées au passage de la minute, les minutes complétées après une coupure, et le résidu cumulé.
 
 V45.1 : le moteur ne tourne que pendant que la page le demande (voir `touch`) ; il ne suit que les paires demandées.
+V66 : les transactions des autres bourses (Coinbase, Bitstamp, Bybit, OKX ; BTC et SOL) sont comptées minute par minute EN CONTINU,
+même onglet fermé (quelques additions d'entiers par transaction, déjà reçues pour l'onglet GEX) : à l'ouverture de l'onglet, les
+fenêtres d'une et quatre heures sont complètes. `drivers` (quant/drivers.py) : comptant contre perpétuels à court terme, toutes bourses.
 
 Rien n'est fabriqué : une source en panne donne `error` dans sa partie, les autres continuent."""
 from __future__ import annotations
@@ -23,6 +26,7 @@ from decimal import Decimal
 from fractions import Fraction
 
 from quant import book as qbook
+from quant import drivers as qdrivers
 from quant import flow as qflow
 from quant import options as qopt
 from quant import profile as qprofile
@@ -38,6 +42,7 @@ IDLE_S = 300.0                # arret du moteur 5 minutes apres la derniere dema
 SEED_PAUSE = 0.4              # secondes entre deux pages de bougies au demarrage (requetes etalees : jamais de rafale vers Binance)
 WINDOWS = (("5m", 5 * MIN), ("15m", 15 * MIN), ("1h", HOUR), ("4h", 4 * HOUR), ("24h", DAY))
 REGIME_WINDOWS = (("15m", 15 * MIN), ("1h", HOUR), ("4h", 4 * HOUR))
+VENUE_KEEP = 6 * 60 + 30      # V66 : minutes gardées par bourse (4 heures + l'heure d'avant + marge)
 FLOW_HOURS = 48               # V48 : comptant contre perpétuels, bougies d'une heure officielles de Binance (24 et 48 heures)
 CONV_THR = Fraction(1, 100)   # V48 : un marché « achète » quand ses achats agressifs dépassent ses ventes de plus de 1 % du volume
 BANDS = ("0.001", "0.005", "0.01")
@@ -106,7 +111,8 @@ class QuantHub:
         self.autostart = True                 # faux dans les tests : les taches sont alors lancees a la main
         self.lock = threading.RLock()
         self.cvd = {(s, m): qflow.TickCvd(MIN, keep=seed_hours * 60 + 120) for s in self.symbols for m in ("perp", "spot")}
-        self.venues = qflow.VenueFlow(MIN, keep=24 * 60)
+        self.vflows = {s: qflow.VenueFlow(MIN, keep=VENUE_KEEP) for s in self.symbols}   # V66 : une par paire (autres bourses)
+        self.venues = self.vflows.get("BTCUSDT") or qflow.VenueFlow(MIN, keep=VENUE_KEEP)
         self.walls = {s: qbook.WallTracker(band=str(BOOK_BAND), k="8", near="0.0015") for s in self.symbols}
         self.book_last: dict = {}
         self.oi = {s: deque(maxlen=4000) for s in self.symbols}
@@ -159,9 +165,11 @@ class QuantHub:
             if x["s"].upper() == "BTCUSDT":
                 self.venues.add("binance_" + market, t, px, q, side)
 
-    def on_venue_trade(self, venue: str, t_ms: int, px_text, qty_text, side: int, quote_text=None) -> None:
-        """Transaction BTC d'une autre bourse. Contrat coté en dollars : `quote_text` (notionnel exact), sans quantité."""
-        if not self.active or "BTCUSDT" not in self.wanted:
+    def on_venue_trade(self, venue: str, t_ms: int, px_text, qty_text, side: int, quote_text=None, symbol: str = "BTCUSDT") -> None:
+        """Transaction d'une autre bourse (BTC, et SOL depuis la V66). Contrat coté en dollars : `quote_text` (notionnel exact), sans
+        quantité. V66 : comptée en continu, même quand l'onglet Quant est fermé (voir l'en-tête)."""
+        vf = self.vflows.get(str(symbol).upper())
+        if vf is None:
             return
         try:
             px = units(px_text)
@@ -174,7 +182,7 @@ class QuantHub:
             self.errors[venue] = f"transaction illisible : {e}"
             return
         with self.lock:
-            self.venues.add(venue, int(t_ms), px, q, side, qu)
+            vf.add(venue, int(t_ms), px, q, side, qu)
 
     def _mark_gaps(self) -> None:
         """Coupures des flux de transactions Binance (datées par le client WebSocket) : les minutes touchées ne sont plus complètes."""
@@ -714,6 +722,10 @@ class QuantHub:
             if s == "BTCUSDT":
                 out["venues"] = self._venues(now)
             out["spotPerp"] = self._spot_perp(s)
+            try:                                                     # V66 : comptant contre perpétuels à court terme, toutes bourses
+                out["drivers"] = qdrivers.build(now, spot, perp, self.vflows.get(s))
+            except ERRS as e:
+                out["drivers"] = {"error": f"{type(e).__name__}: {e}"}
         out["profile"] = self._profiles(s, now)
         out["options"] = self.opt or {"error": self.errors.get("options Deribit") or "chaîne d'options pas encore lue"}
         if self.optflow is not None:

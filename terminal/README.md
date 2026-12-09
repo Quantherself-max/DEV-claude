@@ -1,7 +1,8 @@
-# Liq Terminal (V65)
+# Liq Terminal (V66)
 
 Un terminal **local**, qui tourne uniquement sur ton PC. Il rassemble :
 
+- **Comptant contre perpétuels à court terme, toutes bourses** (V66) : qui porte vraiment le prix sur 15 minutes, 1 heure et 4 heures, entrées et sorties du comptant bourse par bourse, frise des 4 dernières heures (voir « V66 » plus bas).
 - **Flux des ETF au comptant dans l'onglet Quant** (V65) : ce que les institutions font avec les ETF bitcoin, ether et solana, entrées et sorties sur 24 heures, 48 heures, la semaine et le mois, fonds par fonds (voir « V65 » plus bas).
 - **Suivi du trade sur les positions dessinées** (V64) : comme sur TradingView, la zone du trade suit le prix dès que l'entrée est touchée, jusqu'à l'objectif ou au stop (voir « V64 » plus bas).
 - **VWAP 2023 avec sa bande** (V63) : dans « VWAP ancrés avec bandes », avec 2026, 2025 et 2024 (voir « V63 » plus bas).
@@ -152,6 +153,33 @@ En bas de l'onglet, le **journal des poches balayées** indique, pour chaque poc
 - **Contenu du message.** Chaque message contient les probabilités : chance d'atteinte en 24 h et rebond comparé au hasard.
 - **Démarrage.** Au démarrage, le terminal envoie un seul résumé, sans rafale. Il envoie au maximum 6 alertes par heure.
 - **Condition.** Le terminal doit tourner, donc le PC doit être allumé.
+
+## Ce qui est nouveau en V66 : comptant contre perpétuels à court terme
+
+Le sous-onglet **Quant → Comptant / perpétuels** est refait pour le court terme, et le calcul est plus précis.
+
+- **Ce qui n'allait pas avant** :
+  - le verdict du haut (« Qui domine · 24 h ») comparait les volumes sur 24 heures. Les perpétuels font presque toujours 85 à 95 % du volume : ils « dominaient » toujours, et rien ne bougeait d'une heure à l'autre ;
+  - le reste reposait sur Binance seul, ou sur des bougies d'une heure sur 24 et 48 heures.
+- **Le nouveau verdict du haut : « Qui porte le prix · 1 h »**. Ce n'est plus le volume : c'est la part du mouvement du prix expliquée par chaque marché, par exemple « Comptant 64 % · perpétuels 36 % ».
+- **Toutes les bourses** :
+  - comptant : Binance, Coinbase, Bitstamp, Bybit et OKX ;
+  - perpétuels : Binance, Bybit et OKX ;
+  - pour le BTC et, nouveau, pour le SOL (Coinbase SOL-USD, Bitstamp SOL/USD, Bybit et OKX).
+
+  Ces bourses sont comptées minute par minute en continu, même onglet fermé : à l'ouverture de l'onglet, l'heure et les 4 heures sont complètes, si le terminal tourne depuis assez longtemps. Les flux SOL ne vont que dans l'onglet Quant ; les chiffres BTC de l'onglet GEX ne changent pas.
+- **Carte « Qui porte le prix »** (15 min, 1 h, 4 h) :
+  - minute par minute, la variation du prix est comparée au flux net (achats au marché − ventes au marché) du comptant et à celui des perpétuels. La part du mouvement expliquée par chacun dit lequel fait vraiment bouger le prix ;
+  - la lecture : « Hausse portée par le comptant », « Baisse portée par les perpétuels », « … par les deux marchés », ou « sans moteur net » quand les flux expliquent peu le mouvement ;
+  - deux contrôles indépendants : l'écart de prix perpétuel / comptant (il grandit dans le sens du mouvement quand le levier tire) et la prime Coinbase (demande au comptant des acheteurs américains) ;
+  - « Il y a une heure : … → maintenant : … » montre le changement.
+- **Carte « Comptant : entrées et sorties »** (5 min, 15 min, 1 h ou 4 h, au choix) :
+  - entrées (achats au marché), sorties (ventes au marché) et net du comptant en grand ;
+  - les perpétuels sur la même fenêtre, et le détail bourse par bourse ;
+  - « Comptant acheteur depuis 14:35 » : depuis quand chaque marché garde le même sens, sur 15 minutes glissantes.
+- **Frise des 4 dernières heures**, par tranches de 5 minutes : le prix, le net du comptant et le net des perpétuels, l'un sous l'autre. Survole une barre pour son chiffre.
+- Les anciennes cartes (poids dans le volume, Binance seul, heure par heure sur 48 heures) restent disponibles, repliées en bas du sous-onglet.
+- Une bourse lue depuis peu (terminal démarré récemment) est marquée « depuis … » : sa ligne ne couvre pas toute la fenêtre. Rien n'est complété au hasard.
 
 ## Ce qui est nouveau en V65 : les flux des ETF dans l'onglet Quant
 

@@ -15,7 +15,10 @@ deux ordres du même sens dans la même milliseconde comptent pour un). Montants
 Tout est rangé par tranches de 5 minutes et par taille (moins de 100 000 $, 100 000 à 500 000, 500 000 à 1 million, 1 à 5 millions,
 5 millions et plus), gardé 48 heures et sauvegardé toutes les 2 minutes (data_local/cexflow/BTC.json, moins de 1 Mo). Rien n'est
 enregistré quand le terminal est éteint : la part de chaque fenêtre réellement couverte est affichée.
-SimCex fabrique les mêmes données en mode « données simulées »."""
+SimCex fabrique les mêmes données en mode « données simulées ».
+V66 : les transactions du SOL sur Coinbase (SOL-USD), Bitstamp (SOL/USD), OKX (comptant SOL-USDT, perpétuels SOL-USDT et SOL-USD) et
+Bybit (comptant et perpétuel SOLUSDT) sont aussi lues, sur les mêmes connexions, mais vont SEULEMENT au moteur exact de l'onglet Quant
+(robinet `tap`, avec la paire en dernier argument) : les chiffres BTC de l'onglet GEX (gros ordres, liquidations) n'en reçoivent rien."""
 from __future__ import annotations
 import calendar
 import json
@@ -45,6 +48,10 @@ VENUE_IDS = tuple(v[0] for v in VENUES)
 LIQ_EX = (("binance", "Binance"), ("bybit", "Bybit"), ("okx", "OKX"))
 LIQ_IDS = tuple(e[0] for e in LIQ_EX)
 OKX_CT = {"BTC-USDT-SWAP": ("coin", 0.01), "BTC-USD-SWAP": ("usd", 100.0)}    # taille d'un contrat OKX : 0,01 BTC ; 100 dollars
+# V66 : autres paires, pour le moteur exact seulement. Tailles des contrats OKX lues sur /api/v5/public/instruments (décembre 2026) :
+# SOL-USDT-SWAP 1 SOL, SOL-USD-SWAP 10 dollars.
+EXTRA = {"SOLUSDT": {"bybit": "SOLUSDT", "okx_spot": "SOL-USDT", "okx_swap": {"SOL-USDT-SWAP": ("coin", "1"), "SOL-USD-SWAP": ("usd", "10")},
+                     "coinbase": "SOL-USD", "bitstamp": "live_trades_solusd"}}
 GAP_MS = 150_000                        # deux points de couverture séparés de plus de 2 min 30 s : trou
 HOLD_S = 1.0                            # un ordre est clos s'il ne reçoit plus de morceau pendant 1 seconde
 TRADE_SILENCE_S = 180.0                 # un flux de transactions muet depuis 3 minutes ne compte plus comme couvert
@@ -361,8 +368,14 @@ class CexFeeds:
     on_binance_liq ; le comptant Binance a sa propre connexion seulement si LiveFeed ne le lit pas déjà."""
 
     def __init__(self, flow: CexFlow, ssl_context=None, http_json=None, binance_spot_ws: str | None = None, okx_ws: str = OKX_WS,
-                 urls: dict | None = None):
+                 urls: dict | None = None, symbols=("BTCUSDT",)):
         self.flow, self.ctx, self.http_json = flow, ssl_context, http_json
+        ex = {s: EXTRA[s] for s in (x.upper() for x in symbols) if s in EXTRA}      # V66 : paires en plus du BTC (moteur exact seulement)
+        self.x_bybit = {v["bybit"]: s for s, v in ex.items()}
+        self.x_okx_spot = {v["okx_spot"]: s for s, v in ex.items()}
+        self.x_okx_swap = {i: (s, ct) for s, v in ex.items() for i, ct in v["okx_swap"].items()}
+        self.x_coinbase = {v["coinbase"]: s for s, v in ex.items()}
+        self.x_bitstamp = {v["bitstamp"]: s for s, v in ex.items()}
         self.binance_spot_ws = binance_spot_ws.rstrip("/") if binance_spot_ws else None
         self.urls = {"bybit_linear": BYBIT_LINEAR, "bybit_spot": BYBIT_SPOT, "okx": okx_ws, "coinbase": COINBASE_WS, "bitstamp": BITSTAMP_WS,
                      **(urls or {})}
@@ -393,7 +406,11 @@ class CexFeeds:
     def on_bybit(self, text: str, market: str) -> None:
         m = json.loads(text)
         topic = m.get("topic") or ""
-        if topic.startswith("publicTrade."):
+        if topic.startswith("publicTrade.") and topic[12:] in self.x_bybit:          # V66 : autre paire : moteur exact seulement
+            if self.tap is not None:
+                for d in m.get("data") or ():
+                    self.tap("bybit_" + market, int(d["T"]), d["p"], d["v"], 1 if d.get("S") == "Buy" else -1, None, self.x_bybit[topic[12:]])
+        elif topic == "publicTrade.BTCUSDT":                     # V66 : seulement le BTC (une autre paire n'est jamais comptée comme du BTC)
             for d in m.get("data") or ():
                 self.flow.fill("bybit_" + market, int(d["T"]), 1 if d.get("S") == "Buy" else -1, float(d["v"]), float(d["p"]))
                 if self.tap is not None:
@@ -415,7 +432,11 @@ class CexFeeds:
         ch = (m.get("arg") or {}).get("channel")
         if ch == "trades":
             for d in m.get("data") or ():
-                inst, px, sz = d.get("instId") or "", float(d["px"]), float(d["sz"])
+                inst = d.get("instId") or ""
+                if inst in self.x_okx_spot or inst in self.x_okx_swap:   # V66 : autre paire : moteur exact seulement
+                    self._okx_extra(inst, d)
+                    continue
+                px, sz = float(d["px"]), float(d["sz"])
                 ct = OKX_CT.get(inst)
                 if ct is not None:
                     qty, venue = (sz * ct[1] if ct[0] == "coin" else sz * ct[1] / px), "okx_perp"
@@ -437,6 +458,20 @@ class CexFeeds:
                 for t, side, usd, px in okx_liq_events(item):
                     self.flow.liquidation("okx", t, side, usd, px)
 
+    def _okx_extra(self, inst: str, d: dict) -> None:
+        if self.tap is None:
+            return
+        sd = 1 if d.get("side") == "buy" else -1
+        if inst in self.x_okx_spot:
+            self.tap("okx_spot", int(d["ts"]), d["px"], d["sz"], sd, None, self.x_okx_spot[inst])
+            return
+        sym, (kind, size) = self.x_okx_swap[inst]
+        n = format(Decimal(d["sz"]) * Decimal(size), "f")
+        if kind == "coin":
+            self.tap("okx_perp", int(d["ts"]), d["px"], n, sd, None, sym)
+        else:                                                  # contrat en dollars : notionnel exact
+            self.tap("okx_perp", int(d["ts"]), d["px"], None, sd, n, sym)
+
     def on_coinbase(self, text: str) -> None:
         """Canal « matches » : « side » est le sens de l'ordre AFFICHÉ ; un vendeur affiché touché = un acheteur au marché."""
         m = json.loads(text)
@@ -445,6 +480,11 @@ class CexFeeds:
             self.errors["coinbase"] = str(m.get("message") or m.get("reason") or "erreur")
             return
         if ty != "match":                                      # « last_match » (la dernière avant l'abonnement) : déjà passée
+            return
+        prod = m.get("product_id")
+        if prod and prod != "BTC-USD":                         # V66 : autre paire : moteur exact seulement
+            if prod in self.x_coinbase and self.tap is not None:
+                self.tap("coinbase", iso_ms(m["time"]), m["price"], m["size"], -1 if m.get("side") == "buy" else 1, None, self.x_coinbase[prod])
             return
         self.flow.fill("coinbase", iso_ms(m["time"]), -1 if m.get("side") == "buy" else 1, float(m["size"]), float(m["price"]),
                        key=("o", m.get("taker_order_id")) if m.get("taker_order_id") else None)
@@ -464,6 +504,13 @@ class CexFeeds:
             return
         d = m.get("data") or {}
         side = 1 if int(d.get("type", 0)) == 0 else -1
+        ch = m.get("channel")
+        if ch and ch != "live_trades_btcusd":                  # V66 : autre paire : moteur exact seulement
+            if ch in self.x_bitstamp and self.tap is not None:
+                t = int(d["microtimestamp"]) // 1000 if d.get("microtimestamp") else int(d["timestamp"]) * 1000
+                self.tap("bitstamp", t, d.get("price_str") or repr(float(d["price"])), d.get("amount_str") or repr(float(d["amount"])), side, None,
+                         self.x_bitstamp[ch])
+            return
         oid = d.get("buy_order_id") if side > 0 else d.get("sell_order_id")
         t = int(d["microtimestamp"]) // 1000 if d.get("microtimestamp") else int(d["timestamp"]) * 1000
         self.flow.fill("bitstamp", t, side, float(d["amount"]), float(d["price"]), key=("o", oid) if oid else None)
@@ -472,18 +519,19 @@ class CexFeeds:
 
     # --- abonnements ---
     def _open_bybit(self, c, market):
-        args = ["publicTrade.BTCUSDT"] + (["allLiquidation.BTCUSDT"] if market == "perp" else [])
+        args = ["publicTrade.BTCUSDT"] + [f"publicTrade.{x}" for x in self.x_bybit] + (["allLiquidation.BTCUSDT"] if market == "perp" else [])
         c.send_text(json.dumps({"op": "subscribe", "args": args}))
 
     def _open_okx(self, c):
-        args = [{"channel": "trades", "instId": i} for i in ("BTC-USDT-SWAP", "BTC-USD-SWAP", "BTC-USDT")]
+        args = [{"channel": "trades", "instId": i} for i in ("BTC-USDT-SWAP", "BTC-USD-SWAP", "BTC-USDT", *self.x_okx_swap, *self.x_okx_spot)]
         c.send_text(json.dumps({"op": "subscribe", "args": args + [{"channel": "liquidation-orders", "instType": "SWAP"}]}))
 
     def _open_coinbase(self, c):
-        c.send_text(json.dumps({"type": "subscribe", "product_ids": ["BTC-USD"], "channels": ["matches"]}))
+        c.send_text(json.dumps({"type": "subscribe", "product_ids": ["BTC-USD", *self.x_coinbase], "channels": ["matches"]}))
 
     def _open_bitstamp(self, c):
-        c.send_text(json.dumps({"event": "bts:subscribe", "data": {"channel": "live_trades_btcusd"}}))
+        for ch in ("live_trades_btcusd", *self.x_bitstamp):
+            c.send_text(json.dumps({"event": "bts:subscribe", "data": {"channel": ch}}))
 
     def own_spot(self) -> bool:
         lv = self.live

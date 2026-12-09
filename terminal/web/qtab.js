@@ -25,6 +25,11 @@
 //   institutionnels » : entrées et sorties sur 24 heures (dernière séance), 48 heures, la semaine et le mois, en dollars et en pièces au prix
 //   actuel ; barres par séance ; détail par fonds (BlackRock, Fidelity, Grayscale…) ; les trois actifs côte à côte. Données /api/etf
 //   (ingest/etf.py : Farside, puis SoSoValue avec une clé), relues chaque minute pendant que l'onglet est ouvert.
+// V66 : sous-onglet « Comptant / perpétuels » refait pour le court terme, toutes bourses (Binance, Coinbase, Bitstamp, Bybit, OKX ; BTC
+//   et SOL) : qui porte le prix sur 15 min, 1 h et 4 h (part du mouvement expliquée par le flux net de chaque marché, minute par minute,
+//   contrôlée par l'écart perpétuel / comptant et la prime Coinbase), entrées et sorties du comptant par bourse (5 min à 4 h), frise des
+//   4 dernières heures en tranches de 5 minutes, depuis quand chaque marché achète ou vend. Le verdict du haut devient « Qui porte le
+//   prix · 1 h » (l'ancien comparait les volumes sur 24 heures : les perpétuels y gagnaient toujours). Données : `drivers` de /api/quant.
 var QUANTV = (() => {                                                  // V54.2 : « var » : le fichier peut être rechargé s'il n'est pas arrivé
   'use strict';
   let LT = null, root = null, on = false, timer = null, data = null, err = null, busy = false, wsort = 'big';
@@ -34,6 +39,7 @@ var QUANTV = (() => {                                                  // V54.2 
   let wmin = [1e6, 5e6, 1e7].includes(ls('qWhaleMin', 5e6)) ? ls('qWhaleMin', 5e6) : 5e6;
   let xwin = [7, 30, 90].includes(ls('qDexWin', 90)) ? ls('qDexWin', 90) : 90, xwhat = ls('qDexWhat', 'dex') === 'gex' ? 'gex' : 'dex', dexPts = [], dexW = 1000;
   let tab = ['sp', 'etf', 'lev', 'dex', 'wh', 'flux', 'net'].includes(ls('qTab56', 'sp')) ? ls('qTab56', 'sp') : 'sp';      // V56 : sous-onglet choisi (V65 : etf)
+  let spw = ['5m', '15m', '1h', '4h'].includes(ls('qSpWin', '1h')) ? ls('qSpWin', '1h') : '1h';    // V66 : fenêtre des entrées et sorties du comptant
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
   const sgn = v => v > 0 ? '+' : v < 0 ? '−' : '';
   const nf = (v, d = 0) => v == null || !isFinite(v) ? '—' : Math.abs(v).toLocaleString('fr-FR', {minimumFractionDigits: d, maximumFractionDigits: d}).replace(/ | /g, ' ');
@@ -65,6 +71,7 @@ var QUANTV = (() => {                                                  // V54.2 
       const wm = e.target.closest('[data-qwm]'); if (wm) { wmin = +wm.dataset.qwm; lsSet('qWhaleMin', wmin); load(); return; }
       const xw = e.target.closest('[data-qxw]'); if (xw) { xwin = +xw.dataset.qxw; lsSet('qDexWin', xwin); render(); return; }
       const xk = e.target.closest('[data-qxk]'); if (xk) { xwhat = xk.dataset.qxk; lsSet('qDexWhat', xwhat); render(); return; }
+      const sw = e.target.closest('[data-qspw]'); if (sw) { spw = sw.dataset.qspw; lsSet('qSpWin', spw); render(); return; }
       const tb = e.target.closest('[data-qtab]'); if (tb) { tab = tb.dataset.qtab; lsSet('qTab56', tab); render(); }
     });
   }
@@ -444,6 +451,78 @@ var QUANTV = (() => {                                                  // V54.2 
     return `<span class="qdb"><i style="width:${w.toFixed(1)}%;left:${(v >= 0 ? 50 : 50 - w).toFixed(1)}%;background:${v >= 0 ? cu : cd}"></i></span>`; };
   const when = t => `${EXP.format(t)} <span class="muted">· ${inDays(t, data.now)}</span>`;
 
+  // ----- V66 : comptant contre perpétuels à court terme, toutes bourses : qui porte le prix, entrées et sorties du comptant -----
+  const DRV = {spot: 'Comptant', perp: 'Perpétuels', both: 'Les deux', none: 'Aucun'};
+  const DLAB = {'5m': '5 min', '15m': '15 min', '1h': '1 heure', '4h': '4 heures'};
+  const SRCN = {binance_perp: 'Binance perpétuel', bybit_perp: 'Bybit perpétuel', okx_perp: 'OKX perpétuel', binance_spot: 'Binance comptant', coinbase: 'Coinbase'};
+  const bps = v => v == null || !isFinite(v) ? '—' : sgn(v) + nf(v, 1) + ' pb';
+  const hm = t => t ? HM.format(t) : '';
+  const drv = d => d.drivers && !d.drivers.error && d.drivers.windows ? d.drivers : null;
+  const drvSrc = D => ['toutes bourses', D.priceSrc ? 'prix ' + (SRCN[D.priceSrc] || D.priceSrc) : ''].filter(Boolean).join(' · ');
+  function driversCard(d) {
+    const D = drv(d), title = 'Qui porte le prix : comptant ou perpétuels';
+    if (!D) return card(title, bad((d.drivers && d.drivers.error) || 'pas encore calculé'));
+    const col = k => { const w = D.windows[k]; if (!w) return '';
+      const R = w.read || {}, L = w.lead, c = R.driver === 'none' ? '' : R.dir > 0 ? 'up' : R.dir < 0 ? 'dn' : '';
+      return `<div class="qregc qdrv ${R.driver === 'none' ? '' : bcls(R.bias)}"><span class="qkh"><span class="qkl">${DLAB[k]}</span><span class="qkc ${c}">${DRV[R.driver] || '—'}</span></span>` +
+        `<b class="${c}">${esc(R.label || '')}</b>` +
+        (L && L.spot != null ? `<span class="qdrvs"><span style="color:${SPOT_C}">Comptant ${nf(L.spot * 100)} %</span><span style="color:${PERP_C}">Perpétuels ${nf(L.perp * 100)} %</span></span>` +
+          `${split(L.spot, L.perp, SPOT_C, PERP_C)}<small class="muted">part du mouvement expliquée · R² ${nf(L.r2 * 100)} % · ${L.n} minutes</small>` : `<small class="muted">${esc(R.why || '')}</small>`) +
+        `<small>Prix <b class="${cls(w.move)}">${pct(w.move, 2)}</b> · comptant <b class="${cls(w.spot.netUsd)}">${susd(w.spot.netUsd)}</b> · perpétuels <b class="${cls(w.perp.netUsd)}">${susd(w.perp.netUsd)}</b></small>` +
+        `<small class="muted">${w.basis ? `écart perpétuel / comptant ${bps(w.basis.chg)}` : ''}${w.basis && w.cbPremium ? ' · ' : ''}${w.cbPremium ? `prime Coinbase ${bps(w.cbPremium.chg)}` : ''}</small>` +
+        (R.check ? `<small class="muted">${esc(R.check)}</small>` : '') + `</div>`; };
+    const P = D.prev1h && D.prev1h.read, N = D.windows['1h'] && D.windows['1h'].read;
+    const change = P && N && P.label && D.prev1h.spot.volUsd + D.prev1h.perp.volUsd > 0 ? `<p class="small">Il y a une heure : <b>${esc(P.label.toLowerCase())}</b>${P.driver !== N.driver || P.dir !== N.dir ? ` → maintenant : <b>${esc(N.label.toLowerCase())}</b>` : ' : pas de changement'}.</p>` : '';
+    return card(title, `<div class="qreg">${['15m', '1h', '4h'].map(col).join('')}</div>${N && N.tone ? `<p class="small">${esc(N.tone)}</p>` : ''}${change}` +
+      help(`<p class="small"><b>Qui porte le prix</b> : minute par minute, on compare la variation du prix au flux net (achats au marché − ventes au marché, en dollars, toutes bourses) du comptant et à celui des perpétuels. La part du mouvement expliquée par chacun (régression sur les deux flux à la fois) dit lequel fait vraiment bouger le prix. Ce n'est pas le volume : les perpétuels échangent presque toujours 5 à 15 fois plus que le comptant, sans pour autant mener le prix. R² : part du mouvement que les flux expliquent ; sous 8 %, aucun marché ne mène nettement (le prix bouge plutôt sur le carnet, des stops ou des liquidations).</p>` +
+        `<p class="small"><b>Contrôles</b> : l'écart de prix perpétuel / comptant (sur une même bourse) grandit dans le sens du mouvement quand le levier tire, et se réduit quand le comptant mène. La prime Coinbase (Coinbase contre le comptant Binance) monte quand les acheteurs américains au comptant achètent plus que les autres. pb = point de base (0,01 %).</p>` +
+        `<p class="small">Hausse portée par le comptant : de l'argent réel achète, le mouvement tient mieux. Hausse portée par les perpétuels : levier, plus fragile. 15 minutes : peu de points, lecture indicative.</p>`), '', drvSrc(D));
+  }
+  function spotFlowCard(d) {
+    const D = drv(d), title = 'Comptant : entrées et sorties';
+    if (!D) return card(title, bad((d.drivers && d.drivers.error) || 'pas encore calculé'));
+    const w = D.windows[spw] || D.windows['1h'], S = w.spot, P = w.perp;
+    const seg = `<div class="qseg">${['5m', '15m', '1h', '4h'].map(k => `<button type="button" data-qspw="${k}" class="${k === spw ? 'on' : ''}">${WLAB[k]}</button>`).join('')}</div>`;
+    const big = `<div class="qflowb"><div><span class="qkl">Entrées · achats au marché</span><b class="up">${usd(S.buyUsd)}</b></div>` +
+      `<div><span class="qkl">Sorties · ventes au marché</span><b class="dn">${usd(S.sellUsd)}</b></div>` +
+      `<div><span class="qkl">Net du comptant</span><b class="${cls(S.netUsd)}">${susd(S.netUsd)}</b><small class="${cls(S.imb)}">${pct(S.imb)} du volume</small></div></div>` +
+      split(S.buyUsd, S.sellUsd, '#22c55e', '#ef4444');
+    const F = D.flips || {}, fl = (x, lab) => !x ? '' : x.sign ? `<b class="${x.sign > 0 ? 'up' : 'dn'}">${lab} ${x.sign > 0 ? 'acheteur' : 'vendeur'}</b> ${x.since ? 'depuis ' + hm(x.since) + (x.dataStart ? ' (début de la lecture)' : '') : 'depuis plus de 4 heures'} <span class="muted">(${susd(x.net15)} sur 15 min)</span>` :
+      `${lab} à l'équilibre sur 15 min`;
+    const flips = `<p class="small">${fl(F.spot, 'Comptant')}<br>${fl(F.perp, 'Perpétuels')}</p>`;
+    const perp = `<p class="small muted">Perpétuels sur ${DLAB[spw] || spw} : achats ${usd(P.buyUsd)}, ventes ${usd(P.sellUsd)}, net <b class="${cls(P.netUsd)}">${susd(P.netUsd)}</b> (${pct(P.imb)}) · le comptant fait ${nf((w.spotShareVol || 0) * 100)} % du volume au marché.</p>`;
+    const V = w.venues || [], mx = Math.max(1, ...V.map(v => Math.abs(v.netUsd)));
+    const vrow = v => `<tr><td><span style="color:${v.market === 'spot' ? SPOT_C : PERP_C}">■</span> ${esc(v.name)}` +
+      `${v.partial ? ` <span class="amb small" title="cette bourse n'est pas lue sur toute la fenêtre">${v.since ? 'depuis ' + hm(v.since) : v.cover === 0 ? 'pas lu' : 'incomplet'}</span>` : ''}</td>` +
+      `<td>${usd(v.buyUsd)}</td><td>${usd(v.sellUsd)}</td><td>${dbar(v.netUsd, mx)}</td><td class="${cls(v.netUsd)}">${susd(v.netUsd)}</td></tr>`;
+    const grp = (m, lab) => { const r = V.filter(v => v.market === m); return r.length ? `<tr class="qgrp"><td colspan="5">${lab}</td></tr>` + r.map(vrow).join('') : ''; };
+    const table = `<table class="qtab qflowv"><tr><th>Bourse</th><th>Entrées</th><th>Sorties</th><th colspan="2">Net</th></tr>${grp('spot', 'Comptant')}${grp('perp', 'Perpétuels')}</table>`;
+    return card(title, seg + big + flips + perp + table + help(`<p class="small">Entrées = achats au marché (l'acheteur paie le prix des vendeurs affichés) ; sorties = ventes au marché. Comptant : Binance, Coinbase, Bitstamp, Bybit et OKX additionnés, en dollars exacts. « Depuis » : depuis quand le flux net glissant sur 15 minutes garde son sens. Une bourse marquée « depuis … » n'est lue que depuis cette heure (terminal démarré plus tard) : sa ligne est incomplète sur cette fenêtre.</p>`),
+      '', `${DLAB[spw] || spw} · ${hm(w.from)} → maintenant`);
+  }
+  function timelineCard(d) {
+    const D = drv(d), T = (D && D.timeline) || [], title = 'Les 4 dernières heures · tranches de 5 minutes';
+    if (T.length < 3) return card(title, bad('pas encore assez de minutes'));
+    const W = 1000, lane = 64, ph = 80, g = 10, H = ph + 2 * (lane + g), n = T.length, bw = W / n;
+    const prices = T.map(x => x[3]).filter(v => v != null), lo = Math.min(...prices), hi = Math.max(...prices), sp = hi - lo || 1;
+    const pts = T.map((x, i) => x[3] == null ? null : `${((i + 0.5) * bw).toFixed(1)},${(ph - 4 - (x[3] - lo) / sp * (ph - 8)).toFixed(1)}`).filter(Boolean).join(' ');
+    const lanebars = (idx, y0, lab) => { const mx = Math.max(...T.map(x => Math.abs(x[idx] || 0))) || 1, mid = y0 + lane / 2;
+      return `<line x1="0" x2="${W}" y1="${mid}" y2="${mid}" stroke="#3a4050" vector-effect="non-scaling-stroke"/>` + T.map((x, i) => { const v = x[idx] || 0, h = Math.abs(v) / mx * (lane / 2 - 2);
+        return `<rect x="${(i * bw + bw * 0.12).toFixed(1)}" y="${(v >= 0 ? mid - h : mid).toFixed(1)}" width="${(bw * 0.76).toFixed(1)}" height="${Math.max(0.8, h).toFixed(1)}" fill="${v >= 0 ? '#22c55e' : '#ef4444'}">` +
+          `<title>${hm(x[0])} · ${lab} ${susd(v)} (volume ${usd(idx === 1 ? x[4] : x[5])})</title></rect>`; }).join(''); };
+    const labs = T.map((x, i) => (i % 12 === 0 || i === n - 1) && (i === n - 1 || n - 1 - i >= 6) ? `<span style="left:${((i + 0.5) / n * 100).toFixed(2)}%">${hm(x[0])}</span>` : '').join('');
+    const pc = v => (v / H * 100).toFixed(1) + '%';
+    return card(title, `<div class="qhw qtlw"><svg class="qtl" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">` +
+      `<polyline fill="none" stroke="#e5e7eb" stroke-width="1.6" vector-effect="non-scaling-stroke" points="${pts}"/>` +
+      `${lanebars(1, ph + g, 'comptant')}${lanebars(2, ph + 2 * g + lane, 'perpétuels')}</svg>` +
+      `<span class="qhl" style="top:0">Prix</span><span class="qhl" style="top:${pc(ph + g)};color:${SPOT_C}">Comptant · net</span><span class="qhl" style="top:${pc(ph + 2 * g + lane)};color:${PERP_C}">Perpétuels · net</span></div>` +
+      `<div class="qetfx">${labs}</div><div class="qlegend small muted">Barres : achats − ventes au marché de chaque tranche de 5 minutes, toutes bourses (survole une barre pour son chiffre) · chaque rangée à sa propre échelle · la dernière tranche est en cours</div>`, '', drvSrc(D));
+  }
+  function spMore(d) {                                                  // V66 : anciennes cartes (Binance, 24 et 48 heures), repliées
+    return `<details class="qmore qspmore"><summary>Plus long terme et Binance seul : poids dans le volume, qui achète par fenêtre, heure par heure sur 48 heures</summary>` +
+      row(domCard(d), whoBuysCard(d)) + row(spotPerpCard(d)) + `</details>`;
+  }
+
   // ----- comptant ou perpétuels : qui pèse le plus dans le volume, et qui achète -----
   function domData(d) {
     const w = (d.spotPerp && d.spotPerp.windows) || {}, a = w['24h'], b = w['48h'];
@@ -737,7 +816,12 @@ var QUANTV = (() => {                                                  // V54.2 
   // ----- les quatre verdicts du haut -----
   function summary(d) {
     const D = domData(d), L = d.lever || {}, R = leverRead(L), up = bigStop(L, 'shorts'), dn = bigStop(L, 'longs');
-    const t1 = D ? sumTile('sp', 'Qui domine · 24 h', `<span class="qsvt"><span style="color:${PERP_C}">Perpétuels ${nf((1 - D.share) * 100)} %</span> · <span style="color:${SPOT_C}">comptant ${nf(D.share * 100)} %</span></span>${split(D.pv, D.sv, PERP_C, SPOT_C)}`,
+    const D1 = drv(d) && drv(d).windows['1h'], R1 = D1 && D1.read, L1 = D1 && D1.lead;     // V66 : qui porte le prix sur 1 heure
+    const t0 = R1 ? sumTile('sp', 'Qui porte le prix · 1 h', L1 && L1.spot != null ?
+      `<span class="qsvt"><span style="color:${SPOT_C}">Comptant ${nf(L1.spot * 100)} %</span> · <span style="color:${PERP_C}">perpétuels ${nf(L1.perp * 100)} %</span></span>${split(L1.spot, L1.perp, SPOT_C, PERP_C)}` :
+      `<span class="qsvt">${esc(R1.label)}</span>`, `${L1 && L1.spot != null ? esc(R1.label) + ' · ' : ''}comptant ${susd(D1.spot.netUsd)}, perpétuels ${susd(D1.perp.netUsd)}`,
+      DRV[R1.driver], R1.driver === 'none' ? '' : R1.dir > 0 ? 'up' : R1.dir < 0 ? 'dn' : '', R1.bias) : null;
+    const t1 = t0 ? t0 : D ? sumTile('sp', 'Qui domine · 24 h', `<span class="qsvt"><span style="color:${PERP_C}">Perpétuels ${nf((1 - D.share) * 100)} %</span> · <span style="color:${SPOT_C}">comptant ${nf(D.share * 100)} %</span></span>${split(D.pv, D.sv, PERP_C, SPOT_C)}`,
       `les perpétuels échangent ${nf(D.ratio, 1)} × plus${D.read ? ` · ${esc(CONV[D.read.code] || D.read.label)}` : ''}`, D.read ? VERD(D.read.bias)[0] : '', D.read ? VERD(D.read.bias)[1] : '', D.read ? D.read.bias : 0) :
       sumTile('sp', 'Qui domine · 24 h', '—', 'bougies d\'une heure pas encore lues');
     const f = L.funding && L.funding.binance, o = L.oi;
@@ -754,7 +838,8 @@ var QUANTV = (() => {                                                  // V54.2 
   }
   function tabBody(d) {
     const L = d.lever || {}, btc = d.symbol === 'BTCUSDT', ref = btc ? '' : banner('Options BTC : la référence du marché', 'les options de cette paire ne sont pas assez liquides ; le BTC donne le ton', '');
-    if (tab === 'sp') return row(domCard(d), whoBuysCard(d)) + row(spotPerpCard(d)) + row(regimeCard(d));
+    if (tab === 'sp') return drv(d) ? row(driversCard(d)) + row(spotFlowCard(d), timelineCard(d)) + row(regimeCard(d)) + spMore(d) :   // V66
+      row(domCard(d), whoBuysCard(d)) + row(spotPerpCard(d)) + row(regimeCard(d));
     if (tab === 'etf') return etfPane();
     if (tab === 'lev') return leverBanner(L) + leverTiles(L) + row(stopsCard(L));
     if (tab === 'dex') return ref + dexCard(d) + row(hedgeCard(d), volCard(d)) + row(dexExpiryCard(d)) + row(dexStrikeCard(d));

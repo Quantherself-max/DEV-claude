@@ -394,7 +394,8 @@ class HubTest(unittest.TestCase):
         hub.on_binance_agg(self.agg(self.T0, "100", "1"), "perp")
         hub.on_venue_trade("coinbase", self.T0, "100", "1", 1)
         hub.step(force=True)
-        self.assertEqual((hub.cvd[("BTCUSDT", "perp")].ticks, hub.venues.venues, net.calls, hub.book_last), (0, {}, [], {}))
+        self.assertEqual((hub.cvd[("BTCUSDT", "perp")].ticks, net.calls, hub.book_last), (0, [], {}))
+        self.assertEqual(list(hub.venues.venues), ["coinbase"])            # V66 : les autres bourses sont comptées en continu (sans réseau en plus)
         self.assertTrue(hub.snapshot("SOLUSDT")["warming"])                      # la page demande le SOL : seul le SOL est suivi
         self.assertEqual((hub.active, list(hub.wanted)), (True, ["SOLUSDT"]))
         hub.on_binance_agg(self.agg(self.T0, "100", "1"), "perp")                # BTC : toujours ignoré
