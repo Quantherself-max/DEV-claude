@@ -77,6 +77,8 @@ class LeadTest(unittest.TestCase):
         self.assertEqual(qd.read(0.004, {"spot": 0.5, "perp": 0.5, "r2": 0.03}, None, 0, 0)["driver"], "none")       # R² trop faible
         self.assertEqual(qd.read(0.0001, L, None, 0, 0)["label"], "Prix plat : le comptant domine les flux")
         self.assertEqual(qd.read(0.004, None, None, 0, 0)["label"], "Hausse · qui mène : mesure en cours")       # rien de mesuré : on le dit
+        self.assertEqual(qd.read(0.0008, L, None, 0, 0, qd.MOVE_BY[60])["label"], "Prix plat : le comptant domine les flux")   # 0,08 % en 1 h : plat
+        self.assertEqual(qd.read(0.0008, L, None, 0, 0)["label"], "Hausse portée par le comptant")                            # 0,08 % en 5 min : une hausse
 
 
 class BuildTest(unittest.TestCase):

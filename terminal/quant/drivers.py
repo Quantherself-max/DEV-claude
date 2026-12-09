@@ -34,7 +34,8 @@ BUCKET = 5                                # minutes par barre de la frise
 MIN_POINTS = 10                           # régression : au moins 10 minutes avec un prix avant et après
 R2_MIN = 0.08                             # en dessous, les flux n'expliquent presque rien du prix : pas de « moteur »
 LEAD_CUT = 0.6                            # au moins 60 % du mouvement expliqué : ce marché porte le prix (sinon : les deux)
-MOVE_MIN = 0.0005                         # 0,05 % : en dessous, le prix n'a pas bougé
+MOVE_MIN = 0.0005                         # 0,05 % : en dessous, le prix n'a pas bougé (5 minutes)
+MOVE_BY = {5: 0.0005, 15: 0.0008, 60: 0.0015, 240: 0.003}   # seuil du « prix plat » selon la longueur de la fenêtre (minutes)
 BASIS_MIN = 0.5                           # 0,5 point de base : en dessous, l'écart perpétuel / comptant n'a pas bougé
 PRICE_SOURCES = ("binance_perp", "bybit_perp", "okx_perp", "binance_spot", "coinbase")
 BASIS_PAIRS = (("binance_perp", "binance_spot"), ("bybit_perp", "bybit_spot"), ("okx_perp", "okx_spot"))
@@ -81,9 +82,10 @@ def _sign(v, eps=0.0) -> int:
     return 1 if v > eps else -1 if v < -eps else 0
 
 
-def read(move, ld, basis, spot_net: float, perp_net: float) -> dict:
-    """Lecture d'une fenêtre : moteur du prix (comptant, perpétuels, les deux, aucun), sens, contrôle par l'écart perpétuel / comptant."""
-    up = _sign(move or 0.0, MOVE_MIN)
+def read(move, ld, basis, spot_net: float, perp_net: float, move_min: float = MOVE_MIN) -> dict:
+    """Lecture d'une fenêtre : moteur du prix (comptant, perpétuels, les deux, aucun), sens, contrôle par l'écart perpétuel / comptant.
+    `move_min` : variation en dessous de laquelle le prix est dit plat (plus large sur une heure ou quatre que sur 15 minutes)."""
+    up = _sign(move or 0.0, move_min)
     if ld is None or ld.get("spot") is None:
         driver, why = "none", "pas encore assez de minutes pour mesurer qui mène"
     elif ld["r2"] < R2_MIN:
@@ -168,7 +170,7 @@ def build(now_ms: int, spot, perp, vflow=None) -> dict:
         s0, s1 = sum(v for _, v in g[:k]) / k, sum(v for _, v in g[-k:]) / k
         return {"start": s0, "end": s1, "chg": s1 - s0, "n": len(g)}
 
-    def window(sel_all: list, closed_only: bool) -> dict:
+    def window(sel_all: list, closed_only: bool, minutes: int) -> dict:
         sel = [t for t in sel_all if t < cur] if closed_only else sel_all
         sb = sum(rows[t][0] for t in sel)
         sv = sum(rows[t][1] for t in sel)
@@ -208,16 +210,16 @@ def build(now_ms: int, spot, perp, vflow=None) -> dict:
                 "perp": {"buyUsd": pb / QUNIT, "sellUsd": pv / QUNIT, "netUsd": pn, "volUsd": tot_p, "imb": (pn / tot_p) if tot_p else None},
                 "spotShareVol": tot_s / (tot_s + tot_p) if tot_s + tot_p else None, "move": move,
                 "price": closes[-1] / UNIT if closes else None, "lead": ld, "basis": basis, "cbPremium": cbp,
-                "read": read(move, ld, basis, sn, pn), "venues": venues}
+                "read": read(move, ld, basis, sn, pn, MOVE_BY.get(minutes, MOVE_MIN)), "venues": venues}
 
     out = {"now": now_ms, "priceSrc": psrc, "basisSrc": pair[0].split("_")[0] if pair else None, "cbRef": cb_ref, "windows": {}}
     for name, m in WINDOWS:
-        out["windows"][name] = window(mins[-m:], False)
+        out["windows"][name] = window(mins[-m:], False, m)
         if name not in LEAD_WINDOWS:
             out["windows"][name]["lead"] = None
             out["windows"][name]["read"] = read(out["windows"][name]["move"], None, None, out["windows"][name]["spot"]["netUsd"],
-                                                out["windows"][name]["perp"]["netUsd"])
-    out["prev1h"] = window(mins[-120:-60], True)       # l'heure d'avant : pour voir le changement
+                                                out["windows"][name]["perp"]["netUsd"], MOVE_BY.get(m, MOVE_MIN))
+    out["prev1h"] = window(mins[-120:-60], True, 60)   # l'heure d'avant : pour voir le changement
     # frise : barres de 5 minutes calées sur l'horloge, sur 4 heures (la dernière, en cours, se complète)
     groups: dict = {}
     for t in mins[-240:]:
