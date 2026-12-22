@@ -596,7 +596,7 @@ class ServerTests(unittest.TestCase):
         h = json.loads(body)
         self.assertTrue({"trades", "stats", "week", "readings", "direction", "since", "bias", "opposite"} <= set(h))
         self.assertEqual(h["opposite"], "hedge")                                       # V25.2 : idee dans l'autre sens envoyee en couverture
-        self.assertEqual(set(r["desk"]), {"week", "waiting", "stats", "trades", "bias"})
+        self.assertEqual(set(r["desk"]), {"week", "waiting", "stats", "trades", "bias", "outbox"})      # V68 : messages Telegram en attente
         self.assertEqual(r["desk"]["week"]["cap"], 5)
         sg = r["symbols"]["BTCUSDT"]
         states = {"sent", "alert", "alertmode", "filtered", "warming", "blocked", "next", "unknown"}

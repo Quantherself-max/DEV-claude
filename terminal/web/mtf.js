@@ -99,7 +99,7 @@ const MTF = (() => {
         lineWidth: 1, lineStyle: 3, axisLabelVisible: false, title: ''})));
       if (this.sym) ideasOf(this.sym).forEach(t => {                                    // V28 : idées envoyées de cet instrument (niveaux figés)
         const col = t.side === 'long' ? '#3ddc97' : '#ff6b6b', nm = t.side === 'long' ? 'achat' : 'vente';
-        [[t.entry, `${nm} : entrée`, 0, 2], [t.stop, 'stop', 2, 1], [t.tp1, 'objectif 1', 2, 1]].concat(t.tp2 != null ? [[t.tp2, 'objectif 2', 2, 1]] : []).forEach(([px, title, style, w]) => {
+        [[t.entry, `${nm} : entrée`, 0, 2], [t.stop, 'stop', 2, 1], [t.tp1, t.solo ? 'objectif' : 'objectif 1', 2, 1]].concat(t.tp2 != null ? [[t.tp2, 'objectif 2', 2, 1]] : []).forEach(([px, title, style, w]) => {
           if (px != null) this.lines.push(this.series.createPriceLine({price: px, color: title === 'stop' ? 'rgba(255,107,107,.85)' : title.startsWith('objectif') ? 'rgba(61,220,151,.85)' : col, lineWidth: w, lineStyle: style, axisLabelVisible: true, title}));
         });
       });

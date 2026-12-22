@@ -9,6 +9,8 @@ from pathlib import Path
 
 from engine import signals as sigeng
 
+SWEEP_LATE_MS = 30 * 60_000          # V68 : un balayage de poche plus vieux que 30 minutes n'est plus une alerte
+
 
 def fmt_price(p: float) -> str:
     """Meme format que les idees de trade : 84 760 · 184,78 · 0,0123 (virgule decimale, 4 decimales sous 1)."""
@@ -175,8 +177,8 @@ class AlertEngine:
             if key in seen or e["frac"] < self.cfg.alert_sweep_frac:
                 continue
             seen.add(key)
-            if first:
-                continue
+            if first or (st.get("now") and st["now"] - e["t"] > SWEEP_LATE_MS):
+                continue                                              # V68 : balayage retrouve apres une panne de l'interet ouvert : trop vieux pour alerter
             s = sw.get("stats") or {}
             hist = f"rebond {fmt_pct(s.get('p'))} [n={s.get('n')}]" if s.get("n") else "pas encore d'historique"
             arrow, who = ("▼", "longs") if e["side"] == "long" else ("▲", "shorts")

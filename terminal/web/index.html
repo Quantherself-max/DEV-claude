@@ -273,7 +273,7 @@
           <li><button id="updCheck">Vérifier maintenant</button> <button id="updApply">Installer maintenant</button> <span id="updRes" class="muted"></span></li>
         </ol>
         <label class="field">Branche suivie <input id="updBranch" placeholder="auto" autocomplete="off" spellcheck="false"></label>
-        <p class="muted small">« auto » = la branche du dépôt la plus récemment mise à jour qui contient le terminal (chaque nouvelle session de travail publie sur sa propre branche). Avant d'installer, le terminal vérifie que la nouvelle version est complète et démarre, et sauvegarde l'actuelle ; si elle plante au démarrage, l'ancienne revient toute seule. Tes données (<code>data_local</code>) et tes réglages (<code>.env</code>) ne sont jamais touchés. Vérification toutes les 30 minutes. Le jeton reste dans ton fichier <code>.env</code>.</p>
+        <p class="muted small">« auto » = la branche du dépôt qui porte la version la plus haute du terminal (chaque nouvelle session de travail publie sur sa propre branche). Une version plus ancienne que la tienne n'est jamais installée. Avant d'installer, le terminal vérifie que la nouvelle version est complète et démarre, et sauvegarde l'actuelle ; si elle plante au démarrage, l'ancienne revient toute seule et la version fautive n'est plus réinstallée. Tes données (<code>data_local</code>) et tes réglages (<code>.env</code>) ne sont jamais touchés. Vérification toutes les 30 minutes. Le jeton reste dans ton fichier <code>.env</code>.</p>
       </section>
       <section>
         <h4><span class="step">7</span> Discussion avec Claude <small id="chatState"></small></h4>

@@ -1,7 +1,8 @@
-# Liq Terminal (V67)
+# Liq Terminal (V68)
 
 Un terminal **local**, qui tourne uniquement sur ton PC. Il rassemble :
 
+- **Six défauts corrigés** (V68) : le journal des idées suit la règle mesurée, une idée en retard part au prix du moment (ou pas du tout), aucun message Telegram ne se perd, les poches de liquidation se créent en continu, une panne de l'intérêt ouvert ne fige plus les bougies, la mise à jour n'installe jamais une version plus ancienne (voir « V68 » plus bas).
 - **Profils de volume du comptant sur le graphique, et les niveaux clés pris sur un seul marché** (V67) : mêmes outils que pour les perpétuels (POC, VAH, VAL, nœuds, POC évolutifs et vierges, delta par prix), et en un coup d'œil ce que le comptant a pris et pas les perpétuels, ou l'inverse (voir « V67 » plus bas).
 - **Comptant contre perpétuels à court terme, toutes bourses** (V66) : qui porte vraiment le prix sur 15 minutes, 1 heure et 4 heures, entrées et sorties du comptant bourse par bourse, frise des 4 dernières heures (voir « V66 » plus bas).
 - **Flux des ETF au comptant dans l'onglet Quant** (V65) : ce que les institutions font avec les ETF bitcoin, ether et solana, entrées et sorties sur 24 heures, 48 heures, la semaine et le mois, fonds par fonds (voir « V65 » plus bas).
@@ -154,6 +155,41 @@ En bas de l'onglet, le **journal des poches balayées** indique, pour chaque poc
 - **Contenu du message.** Chaque message contient les probabilités : chance d'atteinte en 24 h et rebond comparé au hasard.
 - **Démarrage.** Au démarrage, le terminal envoie un seul résumé, sans rafale. Il envoie au maximum 6 alertes par heure.
 - **Condition.** Le terminal doit tourner, donc le PC doit être allumé.
+
+## Ce qui est nouveau en V68 : six défauts corrigés
+
+Aucune nouvelle fonction : la V68 répare six défauts trouvés en relisant tout le code. La stratégie et ses règles ne changent pas.
+
+### 1. Le journal des idées suit exactement la règle mesurée
+- **Avant** : le journal suivait les divergences avec la règle des anciennes idées (moitié encaissée à l'objectif, stop remonté à l'entrée, suivi arrêté au bout de 7 jours). Une idée qui atteignait son objectif (3 fois le risque) était notée 1,5 au mieux, et n'était pas comptée du tout si le prix n'était pas revenu à l'entrée en 7 jours. Rejoué sur les 157 trades journaliers de la mesure, l'ancien journal ne comptait que des stops : 71 pertes, aucun des 23 gagnants.
+- **Maintenant** : toute la position sort à l'objectif ou au stop ; sinon elle sort au prix du marché 10 jours après la clôture du signal. Telegram prévient à chaque fin, celle des 10 jours comprise.
+- **Vérifié** : les 157 trades journaliers de la mesure (SOL, BTC, ETH, vrais prix de Binance), rejoués bougie par bougie dans le journal, donnent tous le même résultat que la mesure.
+- **Tes idées déjà envoyées** sont recalculées une seule fois avec cette règle, tant que leurs bougies de 5 minutes existent encore (70 jours). L'ancien résultat reste écrit dans la fiche de chaque idée, et l'ancien journal est gardé tel quel dans `data_local/trades.avant-v68.json`.
+- La page **Historique** compare maintenant tes idées à la mesure des divergences. Avant, elle les comparait au backtest de l'ancienne stratégie.
+
+### 2. Une idée en retard part au prix du moment, ou pas du tout
+- **Avant** : une idée envoyée plusieurs heures après la clôture (ordinateur éteint la nuit, par exemple) était envoyée et notée au prix de la clôture, même si le prix avait déjà touché le stop ou l'objectif.
+- **Maintenant** : le message donne le prix du moment, avec le même stop et le même objectif, et recalcule ce que tu peux gagner et perdre. L'idée n'est pas envoyée si le stop ou l'objectif a déjà été touché, s'il reste moins à gagner qu'à perdre, ou si les derniers prix reçus ont plus de 15 minutes. La raison est écrite sur la carte de l'idée.
+
+### 3. Aucun message Telegram ne se perd
+- **Avant** : si Telegram ne répondait pas au moment d'une idée, elle n'était jamais renvoyée, mais elle comptait dans la semaine et dans le journal.
+- **Maintenant** : une idée ne compte qu'une fois reçue. Le terminal réessaie, de 15 secondes à 10 minutes d'intervalle, au prix du moment de chaque essai. Les messages de suivi attendent leur tour, même après un redémarrage, et arrivent dans l'ordre avec la mention « Message en retard ».
+
+### 4. Les poches de liquidation se créent en continu
+- **Avant** : Binance publie l'intérêt ouvert de chaque bougie quelques minutes après sa clôture. Le terminal le lisait trop tôt et ne revenait jamais dessus : plus aucune poche n'était créée jusqu'au redémarrage, et la carte des liquidations ne faisait que se vider.
+- **Maintenant** : une bougie éteint tout de suite les niveaux qu'elle a touchés, et crée les siens dès que son intérêt ouvert arrive. Les poches sont les mêmes que celles d'un terminal qu'on vient de lancer.
+
+### 5. Une panne de l'intérêt ouvert ne fige plus les bougies
+- **Avant** : quand cette seule adresse de Binance ne répondait plus, les bougies, les niveaux, les alertes et le suivi des idées s'arrêtaient aussi.
+- **Maintenant** : tout le reste continue. Le panneau de contexte écrit « Indisponible pour l'instant : intérêt ouvert », et le trou se comble tout seul au retour.
+
+### 6. La mise à jour ne recule jamais
+- **Avant** : en mode « auto », un simple commit sur une vieille branche suffisait à réinstaller une version des dizaines de numéros en arrière. Et une version qui plantait au démarrage était réinstallée en boucle.
+- **Maintenant** : c'est le numéro de version qui décide. Une version plus basse que la tienne n'est jamais installée, et une version qui a planté est mise de côté jusqu'à la suivante (« Installer maintenant » permet de la réessayer). Le Réglage 6 affiche les numéros de version et la raison d'un refus.
+
+### Limites
+- Vérifié sur l'historique officiel de Binance, sur des pannes simulées et contre un faux GitHub, pas en direct sur les bourses ni sur Telegram.
+- Dans le journal, un trade qui sort au stop est compté au prix du stop, sans les frais. Les chiffres de la page Backtest, eux, comptent les frais.
 
 ## Ce qui est nouveau en V67 : profils du comptant et niveaux pris sur un seul marché
 
@@ -1489,7 +1525,7 @@ La page **Historique** est refaite pour répondre à trois questions : **que s'e
 ### La fiche d'une idée (clique sur la ligne)
 - **Graphique du trajet du prix** autour de l'idée (bougies de 5 minutes à 4 heures selon la durée, heure de Paris) : zone de l'idée, entrée, stop, objectifs, période en position, et les **moments clés** (envoi, exécution, objectif 1, fin, meilleur et pire moment) à survoler.
 - **Ce qui s'est passé**, heure par heure : envoi, exécution (combien de temps après), objectif 1 (après combien de temps en position), fin.
-- **Résultat expliqué** : par exemple « +1,30 fois le risque = moitié à l'objectif 1 (½ × 1,50) + moitié à l'objectif 2 (½ × 1,10) », en % du prix et en % de la marge avec ton levier.
+- **Résultat expliqué** : par exemple « +1,30 fois le risque = moitié à l'objectif 1 (½ × 1,50) + moitié à l'objectif 2 (½ × 1,10) », en % du prix et en % de la marge avec ton levier. Depuis la V68, une divergence n'a qu'un objectif : toute la position y sort.
 - **Meilleur et pire moment** pendant la position ; pour un ordre jamais exécuté, le point le plus proche de l'entrée.
 - **À retenir** : des constats sur cette idée seulement (« le prix est allé jusqu'à +1,2 fois le risque, tout près de l'objectif 1, puis s'est retourné jusqu'au stop », « la zone n'a pas tenu »…), jamais une conclusion sur la règle à partir d'une seule idée.
 - **Et ensuite ?** ce que le prix a fait dans les 48 heures après la fin (après un stop, l'objectif 1 a-t-il été atteint ? après une sortie à l'équilibre, l'objectif 2 ? un ordre manqué, le prix est-il revenu ?).
@@ -1501,7 +1537,7 @@ La page **Historique** est refaite pour répondre à trois questions : **que s'e
 
 ### Le journal enregistre davantage
 - À l'envoi : prix du moment, détail du score, tendance de fond, qualité de la zone, prudences, levier, chances annoncées.
-- Pendant le suivi : l'**heure de la bougie** de chaque étape (avant : l'heure où le terminal le constatait, parfois bien plus tard après un arrêt), le meilleur et le pire prix pendant la position (dans la bougie qui ferme la position, ce qui va au-delà du prix de sortie n'est pas compté : c'est arrivé après), le point le plus proche de l'entrée tant que l'ordre attend, et le prix au moment où le suivi s'arrête après 7 jours.
+- Pendant le suivi : l'**heure de la bougie** de chaque étape (avant : l'heure où le terminal le constatait, parfois bien plus tard après un arrêt), le meilleur et le pire prix pendant la position (dans la bougie qui ferme la position, ce qui va au-delà du prix de sortie n'est pas compté : c'est arrivé après), le point le plus proche de l'entrée tant que l'ordre attend, et le prix au moment où le suivi s'arrête après 7 jours (divergences, depuis la V68 : 10 jours après la clôture du signal, et le résultat compte).
 - Les idées **d'avant V24** sont complétées automatiquement : le terminal rejoue exactement les mêmes règles sur les bougies de 5 minutes encore gardées (70 jours), sans rien envoyer, et ne garde les moments clés que si le rejeu retrouve le même déroulé ; le résultat enregistré ne change jamais. Au-delà de 70 jours, la fiche le dit et montre le trajet en bougies d'1 heure.
 
 ### Limites
@@ -1861,9 +1897,9 @@ BTC au comptant 2014 → octobre 2026, bougies 1 heure, uniquement avec ce qui �
 - Jeton GitHub **facultatif**, seulement si le dépôt redevient privé un jour : GitHub → **Settings** → **Developer settings** → **Fine-grained tokens** → **Generate new token**, dépôt `DEV-claude`, **Contents : Read-only** ; à coller dans le Réglage 6. Sans jeton, GitHub accepte 60 requêtes par heure : le terminal en utilise une à deux par vérification (les versions déjà vues sont gardées en mémoire).
 
 ### Ensuite, plus rien à faire
-- Toutes les 30 minutes, le terminal regarde la dernière version publiée (« auto » = la branche du dépôt la plus récemment mise à jour qui contient le terminal : chaque session de travail publie sur sa propre branche).
+- Toutes les 30 minutes, le terminal regarde la dernière version publiée (« auto » = la branche du dépôt qui porte la version la plus haute du terminal, depuis la V68 : chaque session de travail publie sur sa propre branche). Une version plus ancienne que la tienne n'est jamais installée.
 - S'il y en a une nouvelle : il la télécharge, **vérifie** qu'elle est complète, que tout le code se compile et que les modules principaux se chargent, **sauvegarde** la version actuelle (`.update/backup`), remplace les fichiers, puis **redémarre tout seul dans la même fenêtre**. La page du navigateur se recharge et un message indique la version installée.
-- Si la nouvelle version s'arrête en erreur au démarrage, **l'ancienne revient automatiquement** et le terminal repart avec elle.
+- Si la nouvelle version s'arrête en erreur au démarrage, **l'ancienne revient automatiquement**, le terminal repart avec elle et attend la version suivante (V68).
 - **Jamais touchés** : `data_local/` (données, journaux, tes rapports) et `.env` (réglages, jetons). Pas de message Telegram à chaque relance (Telegram reste réservé aux idées de trade).
 - Le lanceur (`.bat` / `.command`) en cours d'utilisation n'est pas remplacé pendant que le terminal tourne : s'il change, la nouvelle copie attend dans `.update/lanceurs/` (le Réglage 6 le signale).
 - Tu préfères garder la main : décoche « Installer automatiquement » ; le terminal te dit alors qu'une version est disponible et tu cliques **Installer maintenant**.
@@ -2051,7 +2087,7 @@ Une **idée de trade** est un achat ou une vente préparé à l'avance : où ent
 - **Validation historique (rejeu).** Le terminal rejoue la **structure des niveaux** (VWAP jour à année et bandes, ouvertures, plus hauts / bas précédents, profils de volume, POC nus) sur tout l'historique, avec les mêmes règles qu'en direct, et compare à des **entrées au hasard de même forme** (même distance, même stop, même objectif). Il écrit le verdict : « mieux que le hasard », « pas mieux que le hasard » ou « trop peu de cas ». Sur des prix sans mémoire, il ne trouve aucun avantage : c'est le contrôle de sa propre honnêteté. Sur de vrais marchés liquides, « pas mieux que le hasard » est un résultat fréquent : l'idée reste un **scénario**, pas un avantage prouvé.
 - **Non rejoué** : les poches de liquidation (29 jours d'historique d'Open Interest seulement), les annonces et le flux d'ordres. Ils pèsent dans le score en direct et filtrent les idées (liquidité, macro), mais leur effet n'est pas mesuré sur 7 ans.
 - **Probabilités affichées** : fréquence historique d'exécution de l'ordre limite selon la distance, fréquence d'atteindre l'objectif 1 avant le stop dans les 72 h pour cette forme de trade (n'importe quand), et rebond historique sur les zones de ce type face au hasard.
-- **Le journal** garde ce qui s'est réellement passé après chaque idée envoyée (`data_local/trades.json`). C'est le test le plus honnête, il se remplit avec le temps. Résultat cumulé en « fois le risque », en supposant que la moitié est prise à l'objectif 1.
+- **Le journal** garde ce qui s'est réellement passé après chaque idée envoyée (`data_local/trades.json`). C'est le test le plus honnête, il se remplit avec le temps. Résultat cumulé en « fois le risque », en supposant que la moitié est prise à l'objectif 1 (divergences, depuis la V68 : toute la position sort à l'objectif, comme dans la mesure).
 - **Fréquence réelle** : le rejeu donne environ 2 idées par semaine (structure seule). En direct, le score (poches, flux, annonces, tendance) ne laisse passer qu'une partie d'entre elles ; la fréquence réelle ne se connaît qu'à l'usage. Peu d'idées ? Baisse la qualité minimale dans ⚙ (55 par exemple). Trop ? Monte-la.
 
 ### Avis d'influenceurs sur X (facultatif, indicatif, hors score)

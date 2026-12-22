@@ -110,6 +110,7 @@ class Market:
         self.absorb_study: dict = {}  # V21 : mesure des absorptions par unite de temps (rapport de l'outil, sinon calcul du terminal)
         self._fed_h1 = -1
         self._fed_m5 = -1
+        self._liq_due: list = []     # V68 : bougies 5 min fermees dont l'interet ouvert n'est pas encore publie : (bougie, niveaux eteints)
         self.ready = False
         self.feed = None             # flux temps reel (prix exact, vraies liquidations), optionnel
         self.trades = None           # V23 : transactions exactes (data/trades.py), empreinte au prix pres ; None sans Binance
@@ -243,11 +244,34 @@ class Market:
                         nk.on_rollover(p["vp"]["poc"] if p["vp"] else None, k.t)
                     nk.feed(k)
                 self._fed_h1 = k.t
-        for k in self.store.m5:
-            if k.t > self._fed_m5 and k.t + M5 <= now:
-                self.liq.step(self.store.oi.get(k.t), k.h, k.l, k.c, k.v, k.tb if k.tb > 0 else None, k.t + M5)
-                self._fed_m5 = k.t
+        self._feed_liq(now)
         self.ready = bool(self.store.h1)
+
+    def _feed_liq(self, now: int) -> None:
+        """Poches de liquidation : chaque bougie 5 min fermee, dans l'ordre.
+        V68 : Binance publie l'interet ouvert d'une bougie quelques minutes APRES sa cloture. La bougie eteint tout de suite les niveaux qu'elle a
+        touches (les alertes de balayage n'attendent pas) ; ses nouveaux niveaux sont crees quand son interet ouvert arrive. Avant, elle etait
+        classee « sans interet ouvert » pour toujours : plus aucune poche ne se creait jusqu'au redemarrage.
+        S'il arrive apres la cloture de la bougie suivante (retard, panne), tout est rejoue dans l'ordre, comme au demarrage (0,1 seconde)."""
+        s, due = self.store, self._liq_due
+        known = s.oi_t[-1] if s.oi_t else -1                      # derniere bougie dont l'interet ouvert est publie : avant elle, un manque est un vrai trou
+        if due and due[0][0].t <= known:
+            if len(due) == 1:
+                self._liq_grow(*due.pop())
+            else:
+                self.liq, self._fed_m5 = LiqEngine(), -1
+                due.clear()
+        for k in s.m5:
+            if k.t > self._fed_m5 and k.t + M5 <= now:
+                hits = self.liq.touch(k.h, k.l, k.t + M5)
+                self._fed_m5 = k.t
+                if k.t <= known:
+                    self._liq_grow(k, hits)
+                else:
+                    due.append((k, hits))
+
+    def _liq_grow(self, k, hits: int) -> None:
+        self.liq.grow(self.store.oi.get(k.t), k.h, k.l, k.c, k.v, k.tb if k.tb > 0 else None, hits)
 
     # ---------- donnees pour un timeframe ----------
     def chart_candles(self, tf: str):
@@ -409,7 +433,7 @@ class Market:
             k = (int(hb.t[i]) - t0) // H1
             c[k], v[k], d[k] = hb.c[i], hb.v[i], hb.d[i]
         oi = None
-        if s.oi_t:
+        if s.oi_t and not s.oi_stale():                                       # V68 : interet ouvert en panne : la configuration se lit sans lui
             oi = [None] * n
             for t, x in zip(s.oi_t, s.oi_v):
                 k = (t - t0) // H1
@@ -440,8 +464,11 @@ class Market:
         oi_now = s.oi_v[-1] if s.oi_v else None
         t_last = s.oi_t[-1] if s.oi_t else now
         ctx = {"oi": {"now": oi_now}, "price": {}, "errors": dict(s.ctx["errors"])}
+        old = s.oi_stale()                                       # V68 : releves en panne : ni variation ni regime sur un interet ouvert d'il y a des heures
+        if s.oi_error or old:
+            ctx["errors"]["intérêt ouvert"] = s.oi_error or "derniers relevés trop anciens"
         for lab, dt in (("1h", H1), ("4h", 4 * H1), ("24h", DAY)):
-            ctx["oi"]["d" + lab] = pct(oi_now, self._oi_at(t_last - dt)) if oi_now else None
+            ctx["oi"]["d" + lab] = pct(oi_now, self._oi_at(t_last - dt)) if oi_now and not old else None
             ctx["price"]["d" + lab] = pct(price, self._price_at(now - dt))
         dp, doi = ctx["price"]["d4h"], ctx["oi"]["d4h"]
         if dp is not None and doi is not None:
@@ -1386,6 +1413,10 @@ class Service:
             try:
                 m.update(self.lock)                        # V46 : le reseau hors du verrou (voir Market.update)
                 self.errors.pop(sym, None)
+                if m.store.oi_error:                       # V68 : une panne de l'interet ouvert ne bloque plus les bougies, mais elle se voit
+                    self.errors[f"intérêt ouvert {sym}"] = f"{m.store.oi_error} (les prix sont à jour ; poches et divergences attendent son retour)"
+                else:
+                    self.errors.pop(f"intérêt ouvert {sym}", None)
             except Exception as e:                     # une panne reseau ne doit pas arreter le terminal
                 self.errors[sym] = f"{type(e).__name__}: {e}"
         self.last_update = time.time()
@@ -1881,13 +1912,17 @@ class Service:
             return [(k.t, k.h, k.l, k.c) for k in m.store.fine_m5()]
 
     def recent_m5(self, symbol: str, since_ms: int) -> list:
-        """Bougies 5 min [(t, haut, bas, cloture)] depuis since_ms (suivi des idees ouvertes)."""
+        """Bougies 5 min [(t, haut, bas, cloture)] depuis since_ms (suivi des idees ouvertes). V68 : au-dela des 29 jours de bougies recentes
+        (terminal reste eteint longtemps), les bougies plus anciennes gardees (70 jours) completent."""
         m = self.markets.get(symbol)
         if m is None or not m.ready:
             return []
         out = []
         with self.lock:
-            for k in reversed(m.store.m5):
+            src = m.store.m5
+            if src and src[0].t > since_ms - 300_000:
+                src = m.store.fine_m5()
+            for k in reversed(src):
                 if k.t < since_ms - 300_000:
                     break
                 out.append((k.t, k.h, k.l, k.c))
@@ -2040,6 +2075,7 @@ class Service:
         return {"n": sum(1 for i in sg["ideas"] if i["eligible"]), "key": best["key"], "atr": best.get("atr"), "warm": sg.get("warm"),
                 "side": best["side"], "score": best["score"], "entry": best["entry"],
                 "stop": best["stop"], "tp1": best["tp1"], "eligible": best["eligible"], "hold": best["hold"][:1], "gates": [str(g) for g in (best.get("gates") or [])][:2],
+                "kind": best.get("kind"), "tf": best.get("tf"), "signalT": best.get("signalT"), "price": sg.get("price"),      # V68 : « trop tard » se juge pareil partout
                 "align": best.get("align"), "minScore": sg["minScore"], "direction": getattr(self.cfg, "signal_direction", "both")}
 
     def _absorb_brief(self, symbol: str):

@@ -23,6 +23,8 @@ H1 = 3_600_000
 DAY = 86_400_000
 SPAN = 0.30                                   # tranches gardées à ±30 % du prix de l'heure
 GAP = 3 * H1                                  # trou dans l'intérêt ouvert au-delà duquel on repart de zéro (pas de bloc artificiel)
+OI_LAG = 20 * 60_000                          # V68 : une heure fermée attend son intérêt ouvert (publié quelques minutes après) 20 minutes au plus
+LIVE_DAYS = 29                                # V68 : jours que l'adresse Binance donne : une heure restée sans intérêt ouvert peut encore l'obtenir
 FINE_DAYS = 365                               # V47 : une photo par heure sur la dernière année...
 COARSE = 4 * H1                               # ... et une toutes les 4 heures avant (graphiques 4 h et journalier : mémoire divisée par 4)
 
@@ -50,6 +52,7 @@ class LiqMap:
         self.fed = None                       # ouverture de la dernière bougie rangée
         self.oi_t = None                      # fin de la dernière heure dont l'intérêt ouvert est connu
         self.oi_first = None                  # première heure avec un intérêt ouvert
+        self.missing: set = set()             # V68 : fins des heures récentes rangées sans leur intérêt ouvert (panne, vrai trou)
         self.lock = threading.Lock()
 
     def _bands(self, price):
@@ -84,6 +87,8 @@ class LiqMap:
                     self.oi_t = k.t + H1
                     if self.oi_first is None:
                         self.oi_first = k.t
+                elif now_ms is not None and k.t + H1 > now_ms - LIVE_DAYS * DAY:
+                    self.missing.add(k.t + H1)
                 self.eng.step(oi, k.h, k.l, k.c, k.v, k.tb if k.tb > 0 else None, None)
                 self.fed = k.t
                 n += 1
@@ -214,10 +219,29 @@ class LiqMapKeeper:
         t0 = now - self.days * DAY
         return [k for k in list(m.store.h1) if k.t >= t0 and k.t + H1 <= now and (after is None or k.t > after)]
 
+    def _wait_oi(self, bars):
+        """V68 : Binance publie l'intérêt ouvert quelques minutes après la clôture. La dernière heure fermée l'attend (OI_LAG au plus) : rangée
+        tout de suite, elle resterait sans nouvelles positions, et la carte ne bougeait plus que par ses niveaux éteints."""
+        if not bars:
+            return bars
+        end, oi = bars[-1].t + H1, self.market().store.oi
+        if oi and int(self.now() * 1000) - end < OI_LAG and not any(t in oi for t in range(end - 300_000, end + OI_LAG, 300_000)):
+            return bars[:-1]                                  # (un relevé plus récent est déjà là : vrai trou, inutile d'attendre)
+        return bars
+
+    def _found_oi(self) -> bool:
+        """V68 : l'intérêt ouvert d'une heure rangée sans lui est arrivé depuis (fin d'une panne) : il faut rejouer la carte."""
+        mp, m = self.map, self.market()
+        if mp is None or not mp.missing or m is None:
+            return False
+        old = int(self.now() * 1000) - LIVE_DAYS * DAY
+        mp.missing = {t for t in mp.missing if t > old}
+        return any(t - 300_000 in m.store.oi for t in mp.missing)
+
     def step(self) -> bool:
         """Un passage : construit, reconstruit ou complète la carte. Rend True si elle a changé."""
-        if self._rebuild or self.map is None:
-            bars = self._bars()
+        if self._rebuild or self.map is None or self._found_oi():
+            bars = self._wait_oi(self._bars())
             if not bars:
                 return False
             mp = LiqMap(self.days)
@@ -226,6 +250,8 @@ class LiqMapKeeper:
             self.state.update(state="à jour", builtAt=int(self.now() * 1000))
             return True
         bars = self._bars(self.map.fed)
+        if bars:
+            bars = self._wait_oi(bars)
         if bars:
             self.map.feed(bars, self._oi_at(), int(self.now() * 1000))
             return True

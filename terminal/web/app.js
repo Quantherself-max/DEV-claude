@@ -740,7 +740,7 @@ function banner(kind, html) {
   b.className = kind; b.hidden = false;
   if (b.innerHTML !== html) b.innerHTML = html;
 }
-const NEED_API = 67;                                                   // adresses /api attendues par ces pages (V17 : /api/tpo, V18 : /api/macroweek, V19 : TPO enrichi, V20 : TPO semaine et mois, V21 : absorptions, V24 : fiche détaillée des idées /api/history/trade, V24.2 : diagnostic Telegram /api/telegram/diagnose, V25 : /api/macromonth, V25.1 et V25.2 : idées dans l'autre sens et leur réglage, V25.3 : état d'envoi de chaque configuration, V26 : gamma des options BTC, V28 : heatmap du carnet /api/heatmap, V35 : funding dans /api/indicators, V37 : positions, delta en dollars, CVD spot, funding pondéré, V38 : gamma par échéance et par bourse dans /api/state, V39 : /api/sizeflow, V40 : /api/gex, V40.1 : historique du flux par taille, V42 : prix sous 0,01 $ (PUMP), V43 : repères des sous-fenêtres, V44 : /api/cexflow, liquidations et gros ordres des bourses, V45 : /api/quant, moteur exact, V46 : états allégés (« v », « same », « tail »), V47 : carte des liquidations depuis 2021, V48 : comptant contre perpétuels dans /api/quant, V49 : démarrage qui réessaie, V50 : /api/profiles, profils longs et delta par prix, V51 : baleines des options et variations de l'intérêt ouvert dans /api/quant, V52 : assistant avec les outils du terminal, « focus » et « progress » dans /api/chat, V53 : fenêtres sous le graphique dans leurs propres graphiques, V54 : unité de temps 3 minutes, V55 : liquidations par bougie dans /api/indicators, V56 : levier, stops et baleines détaillées dans /api/quant, V57 : colonnes sans photo dans /api/heatmap, V58 : outils de dessin, même niveau pour que la page et le terminal aillent ensemble, V59 : VWAP glissants dans /api/tpo, V60 : positions longue et courte dans les dessins, même niveau pour que la page et le terminal aillent ensemble, V61 : VWAP ancrés avec bandes dans /api/series, V62 : chiffres des positions au double-clic, même niveau pour que la page et le terminal aillent ensemble, V63 : VWAP ancré de l'année d'il y a trois ans dans /api/series, V64 : suivi du trade sur les positions dessinées, même niveau pour que la page et le terminal aillent ensemble, V65 : /api/etf, flux des ETF, V66 : comptant contre perpétuels à court terme (drivers) dans /api/quant, V67 : /api/spotprofiles, profils du comptant)
+const NEED_API = 68;                                                   // adresses /api attendues par ces pages (V17 : /api/tpo, V18 : /api/macroweek, V19 : TPO enrichi, V20 : TPO semaine et mois, V21 : absorptions, V24 : fiche détaillée des idées /api/history/trade, V24.2 : diagnostic Telegram /api/telegram/diagnose, V25 : /api/macromonth, V25.1 et V25.2 : idées dans l'autre sens et leur réglage, V25.3 : état d'envoi de chaque configuration, V26 : gamma des options BTC, V28 : heatmap du carnet /api/heatmap, V35 : funding dans /api/indicators, V37 : positions, delta en dollars, CVD spot, funding pondéré, V38 : gamma par échéance et par bourse dans /api/state, V39 : /api/sizeflow, V40 : /api/gex, V40.1 : historique du flux par taille, V42 : prix sous 0,01 $ (PUMP), V43 : repères des sous-fenêtres, V44 : /api/cexflow, liquidations et gros ordres des bourses, V45 : /api/quant, moteur exact, V46 : états allégés (« v », « same », « tail »), V47 : carte des liquidations depuis 2021, V48 : comptant contre perpétuels dans /api/quant, V49 : démarrage qui réessaie, V50 : /api/profiles, profils longs et delta par prix, V51 : baleines des options et variations de l'intérêt ouvert dans /api/quant, V52 : assistant avec les outils du terminal, « focus » et « progress » dans /api/chat, V53 : fenêtres sous le graphique dans leurs propres graphiques, V54 : unité de temps 3 minutes, V55 : liquidations par bougie dans /api/indicators, V56 : levier, stops et baleines détaillées dans /api/quant, V57 : colonnes sans photo dans /api/heatmap, V58 : outils de dessin, même niveau pour que la page et le terminal aillent ensemble, V59 : VWAP glissants dans /api/tpo, V60 : positions longue et courte dans les dessins, même niveau pour que la page et le terminal aillent ensemble, V61 : VWAP ancrés avec bandes dans /api/series, V62 : chiffres des positions au double-clic, même niveau pour que la page et le terminal aillent ensemble, V63 : VWAP ancré de l'année d'il y a trois ans dans /api/series, V64 : suivi du trade sur les positions dessinées, même niveau pour que la page et le terminal aillent ensemble, V65 : /api/etf, flux des ETF, V66 : comptant contre perpétuels à court terme (drivers) dans /api/quant, V67 : /api/spotprofiles, profils du comptant, V68 : règle mesurée dans le journal des idées (« solo », « until ») et version publiée dans /api/update)
 const LAUNCHER = /Mac/.test(navigator.platform || navigator.userAgent) ? 'Lancer-Terminal-Mac.command' : 'Lancer-Terminal-Windows.bat';
 const serverOld = () => !!st.cfg && !(st.cfg.api >= NEED_API);
 function updateBanner(d) {
@@ -1174,11 +1174,11 @@ function activePlans() {
   const now = Date.now();
   const plans = (sig.desk.trades || []).filter(t => t.symbol === st.symbol && t.mode !== 'alerte' && planVisible(t, now))
     .slice(0, 8).map(t => ({kind: 'sent', key: t.id, symbol: t.symbol, side: t.side, entry: t.entry, stop: t.stop, tp1: t.tp1, tp2: t.tp2, score: t.score,
-      created: t.created, n: t.n, status: t.status, result: t.result, end: t.status === 'closed' ? (t.endAt || t.closedAt) : null, sentOk: t.sent !== false}));
+      solo: !!t.solo, until: t.until, created: t.created, n: t.n, status: t.status, result: t.result, end: t.status === 'closed' ? (t.endAt || t.closedAt) : null, sentOk: t.sent !== false}));
   if (st.planKey && sg && sg.ready) {
     const i = sg.ideas.find(x => x.key === st.planKey);
     if (i && !(i.send && i.send.state === 'sent' && plans.some(p => p.key === i.send.id)))
-      plans.push({kind: 'live', key: i.key, symbol: st.symbol, side: i.side, entry: i.entry, stop: i.stop, tp1: i.tp1, tp2: i.tp2, score: i.score,
+      plans.push({kind: 'live', key: i.key, symbol: st.symbol, side: i.side, entry: i.entry, stop: i.stop, tp1: i.tp1, tp2: i.tp2, score: i.score, solo: i.kind === 'divergence',
         why: i.send && i.send.text, state: i.send && i.send.state});
   }
   return plans;
@@ -1368,8 +1368,10 @@ function renderUpdate(u) {
   const when = t => t ? new Date(typeof t === 'number' ? t * 1000 : t).toLocaleString('fr-FR', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'}) : '';
   $('#updState').textContent = u.error ? 'erreur' : u.state || '';
   $('#updState').className = u.error ? 'dn' : u.newer ? 'amb' : u.lastCheck ? 'up' : 'muted';
-  const lines = [`Version installée : <b>${i.sha ? sha7(i.sha) : 'inconnue (installée à la main)'}</b>${i.message ? ' · ' + esc(i.message) : ''}${i.installedAt ? ' · le ' + when(i.installedAt) : ''}`];
-  if (l) lines.push(`Dernière version publiée : <b>${sha7(l.sha)}</b> (${esc(l.branch || '')}) · ${esc(l.message || '')} · ${when(l.date)}`);
+  const ver = x => x.version ? `V${esc(x.version)}` : '';                                       // V68 : le numéro de version décide, il est affiché en premier
+  const lines = [`Version installée : <b>${[ver(i), i.sha ? sha7(i.sha) : i.version ? 'installée à la main' : 'inconnue (installée à la main)'].filter(Boolean).join(' · ')}</b>${i.message ? ' · ' + esc(i.message) : ''}${i.installedAt ? ' · le ' + when(i.installedAt) : ''}`];
+  if (l) lines.push(`Dernière version publiée : <b>${[ver(l), sha7(l.sha)].filter(Boolean).join(' · ')}</b> (${esc(l.branch || '')}) · ${esc(l.message || '')} · ${when(l.date)}`);
+  if (u.note) lines.push(`<span class="amb">${esc(u.note)}</span>`);
   if (u.lastCheck) lines.push(`Dernière vérification : ${when(u.lastCheck)} · état : ${esc(u.state || '')}`);
   if (u.error) lines.push(`<span class="dn">${esc(u.error)}</span>`);
   if (u.git) lines.push('Dossier géré par git : mets-le à jour avec « git pull » (la mise à jour automatique ne le touche pas).');
@@ -1381,13 +1383,13 @@ function renderUpdate(u) {
 $('#updCheck').onclick = () => busy($('#updCheck'), $('#updRes'), async () => {
   const u = await api('/api/update/check', {}); renderUpdate(u);
   $('#updRes').className = u.error ? 'dn' : 'up';
-  $('#updRes').textContent = u.error ? '✗ ' + u.error : u.newer ? 'Nouvelle version disponible.' : '✓ Le terminal est à jour.';
+  $('#updRes').textContent = u.error ? '✗ ' + u.error : u.newer ? 'Nouvelle version disponible.' : u.note ? 'Rien à installer (explication ci-dessus).' : '✓ Le terminal est à jour.';
 });
 $('#updApply').onclick = () => busy($('#updApply'), $('#updRes'), async () => {
   const u = await api('/api/update/apply', {}); renderUpdate(u);
   const res = u.result || {};
   $('#updRes').className = u.error ? 'dn' : 'up';
-  $('#updRes').textContent = u.error ? '✗ ' + u.error : res.restart ? `✓ Installée (${(res.changed || []).length} fichiers) : redémarrage, la page va se recharger…` : '✓ Rien à installer : le terminal est à jour.';
+  $('#updRes').textContent = u.error ? '✗ ' + u.error : res.restart ? `✓ Installée (${(res.changed || []).length} fichiers) : redémarrage, la page va se recharger…` : u.note ? 'Rien à installer (explication ci-dessus).' : '✓ Rien à installer : le terminal est à jour.';
 });
 async function updateNotice() {                                     // apres une mise a jour : un message, une seule fois par version
   try {

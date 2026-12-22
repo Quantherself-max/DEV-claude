@@ -80,6 +80,22 @@ def evidence(dirs, symbol: str):
         return None
 
 
+def div_expect(dirs, symbol: str, tf: str = "1d"):
+    """V68 : ce que la mesure des divergences (la strategie envoyee depuis la V32) attend de l'unite de temps envoyee : part de trades gagnants et
+    resultat moyen par trade apres frais, sur tout l'historique et sur la periode de test. Une paire absente de la mesure (PUMP) est comparee aux trois
+    paires mesurees ensemble (indique comme tel)."""
+    try:
+        t = load(dirs, "ALL", "div")["tfs"][tf]["strategy"]
+        base = base_of(symbol).upper()
+        own = t["byAsset"].get(base)
+        a = own or t
+        return {"label": f"divergences en journalier, {base if own else 'SOL, BTC et ETH ensemble'}, depuis 2022", "proxy": own is None, "kind": "div", "n": a["all"]["n"],
+                "winRate": a["all"]["win"], "expR": a["all"]["expR"],
+                "recent": {"label": "période de test", "n": a["oos"]["n"], "winRate": a["oos"]["win"], "expR": a["oos"]["expR"]}}
+    except (KeyError, TypeError):
+        return None
+
+
 def terminal_expect(dirs, symbol: str):
     """Ce que le backtest attendait des idees du terminal (regle actuelle) pour ce symbole : part d'idees gagnantes et resultat moyen
     par idee apres frais, sur tout l'historique et sur la periode la plus recente. Rapport du BTC a defaut (indique comme tel)."""

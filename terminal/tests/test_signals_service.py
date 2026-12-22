@@ -30,10 +30,13 @@ _live = service_mod.flowstrat.live_signals
 
 def live_with_a_signal(data, oi, days=None):
     """A l'instant fixe des tests, aucune divergence ne tombe pile sur la derniere cloture : la plus recente de chaque unite de temps est
-    traitee comme si elle venait de se former (memes regles pour tout le reste)."""
+    traitee comme si elle venait de se former (memes regles pour tout le reste) ; V68 : au prix de maintenant aussi, sinon le terminal la
+    refuserait a juste titre (stop ou objectif deja depasse depuis la cloture du signal)."""
     out = _live(data, oi, days)
+    px = data.b1h.c[-1]
     for v in out.get("tfs", {}).values():
-        v["latest"] = [e for e in v["events"][-1:] if service_mod.flowstrat.reaction(e["st"])]
+        v["latest"] = [{**e, "t": v["t"], "price": px, **{k: e[k] + px - e["price"] for k in ("h", "l", "o")}}
+                       for e in v["events"][-1:] if service_mod.flowstrat.reaction(e["st"])]
     return out
 
 

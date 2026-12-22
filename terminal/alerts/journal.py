@@ -2,14 +2,17 @@
 qu'on peut en retenir), les statistiques par categorie (paire, sens, type, qualite, tendance, entree, mois) et le trajet du prix
 autour de l'idee pour le graphique de la page Historique.
 
-Unite des resultats : le risque pris (distance entre l'entree et le stop). Un stop touche coute 1 fois le risque ; a l'objectif 1, la
-moitie de la position est encaissee, le reste sort a l'objectif 2 ou a l'entree si le prix revient. Les frais ne sont pas comptes.
+Unite des resultats : le risque pris (distance entre l'entree et le stop). Un stop touche coute 1 fois le risque. Idees a un seul objectif
+(V68, toutes celles envoyees depuis la V31) : toute la position sort a l'objectif, au stop, ou au prix du marche a la fin de la duree mesuree.
+Anciennes idees a deux objectifs : a l'objectif 1, la moitie de la position est encaissee, le reste sort a l'objectif 2 ou a l'entree si le
+prix revient. Les frais ne sont pas comptes.
 Tout ce qui est ecrit ici decrit ce qui s'est passe ; rien n'est deduit au-dela (une idee seule ne prouve rien sur la regle)."""
 from __future__ import annotations
 import math
 import time
 
-from alerts.trades import OPEN, MAX_HOLD_H, RESULT_WORD, is_alert, r_of, alert_verdict
+from alerts.trades import DECIDED, OPEN, MAX_HOLD_H, RESULT_WORD, UNCOUNTED, alert_verdict, goal, is_alert, plan_end, r_of, signal_t, solo, tf_of
+from engine import flowstrat
 from engine import signals as sg
 from engine.explain import paris
 
@@ -18,7 +21,6 @@ SIDE_WORD = {"long": "Achat", "short": "Vente"}
 CONF_WORD = {True: "d'achat", False: "de vente"}
 KIND_WORD = {"rebond": "rebond sur une zone", "reprise": "reprise d'une zone après une mèche ou un balayage"}
 MONTHS = ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre")
-DECIDED = ("stop", "tp1_be", "tp2", "switch")    # switch (V25.1) : fermee au prix du moment, sur conseil, pour une idee plus forte dans l'autre sens
 UNFILLED = ("missed", "expired", "switch_cancel")
 BARS = (300_000, 900_000, 1_800_000, 3_600_000, 7_200_000, 14_400_000, 86_400_000)
 BAR_WORD = {300_000: "5 minutes", 900_000: "15 minutes", 1_800_000: "30 minutes", 3_600_000: "1 heure", 7_200_000: "2 heures",
@@ -105,7 +107,7 @@ def latent_r(t, price_now):
     rp = r_at(t, price_now)
     if rp is None:
         return None
-    if t["status"] == "tp1" or t.get("tp1At") or t.get("result") in ("tp1_be", "tp2"):
+    if not solo(t) and (t["status"] == "tp1" or t.get("tp1At") or t.get("result") in ("tp1_be", "tp2")):
         return 0.5 * t["rr1"] + 0.5 * rp
     return rp
 
@@ -115,18 +117,33 @@ def outcome(t):
     res = t.get("result")
     if t["status"] in OPEN:
         return "open"
-    if res in ("tp1_be", "tp2"):
+    if res in ("tp", "tp1_be", "tp2"):
         return "win"
     if res == "stop":
         return "loss"
-    if res == "switch":
-        return "win" if r_of(t) > 0 else "loss"
+    if res in ("switch", "timeout"):
+        return "win" if (r_of(t) or 0.0) > 0 else "loss"
     if res in UNFILLED:
         return "unfilled"
     return "uncounted"
 
 
 # ---------------------------------------------------------------- recit d'une idee
+def _sent_late(t):
+    """V68 : idee partie bien apres la cloture du signal (terminal eteint, Telegram injoignable) : a quel prix l'entree est comptee."""
+    if not solo(t):
+        return ""
+    late, sig, px0 = t["created"] - signal_t(t), t.get("sigPx"), t.get("px0")
+    if late < 900_000 or sig is None:
+        return ""
+    if sig != t["entry"]:
+        return f" L'idée est partie {dur(late)} après la clôture du signal ({fp(sig)}) : l'entrée comptée est le prix à l'envoi."
+    if px0 and abs(px0 - sig) > 1e-9:
+        return (f" L'idée est partie {dur(late)} après la clôture du signal, quand le prix était à {fp(px0)} ; le message et le journal comptent l'entrée "
+                f"à la clôture ({fp(sig)}).")
+    return ""
+
+
 def story(t, lev=None, price_now=None):
     """Recit en clair d'une idee (ou d'une alerte) : dict de listes de phrases."""
     alert = is_alert(t)
@@ -138,7 +155,7 @@ def story(t, lev=None, price_now=None):
 
     # --- pourquoi
     z = t.get("zone") or {}
-    kind = KIND_WORD.get(t.get("kind"), t.get("kind") or "configuration")
+    kind = KIND_WORD.get(t.get("kind"), t.get("kind") or "configuration") + (f" {flowstrat.TF_IN[tf_of(t)]}" if solo(t) else "")
     if alert:
         out["why"].append(f"Configuration {CONF_WORD[long_]} de qualité {t['score']:.0f}/100 sur {sym}, dans l'autre sens que tes trades : "
                           "envoyée comme alerte de prudence, hors quota, et suivie pour savoir si elle avait raison.")
@@ -156,7 +173,7 @@ def story(t, lev=None, price_now=None):
     for w in t.get("warn") or []:                                           # (le detail du score est dans t["comps"], affiche en barres)
         out["why"].append(f"Prudence signalée à l'envoi : {w}")
     if t.get("tp1Kind") == "pool":
-        out["why"].append("L'objectif 1 était placé juste avant une poche de liquidations en face (le prix y est attiré).")
+        out["why"].append(f"L'{goal(t)} était placé juste avant une poche de liquidations en face (le prix y est attiré).")
     if t.get("flipFrom"):
         f = t["flipFrom"]
         out["why"].append(f"Changement de sens : cette idée remplaçait {'l’achat' if f['side'] == 'long' else 'la vente'} {f['symbol'].replace('USDT', '')} {when(f['created'])}.")
@@ -175,7 +192,7 @@ def story(t, lev=None, price_now=None):
         out["plan"].append(f"Elle était fausse si le prix {'repassait sous' if long_ else 'repassait au-dessus de'} {fp(s)} ; sinon le marché pouvait aller chercher {fp(t1)}"
                            + (f", puis {fp(t2)}." if t2 else "."))
     elif t["entryType"] == "marché":
-        out["plan"].append(f"Entrée : tout de suite, au prix du marché, vers {fp(e)}.")
+        out["plan"].append(f"Entrée : tout de suite, au prix du marché, vers {fp(e)}.{_sent_late(t)}")
     else:
         px0 = t.get("px0")
         gap = f" (le prix était à {fp(px0)}, l'entrée {fnum(abs((e / px0 - 1) * 100), 2)} % plus {'bas' if long_ else 'haut'})" if px0 else ""
@@ -196,6 +213,11 @@ def story(t, lev=None, price_now=None):
 def _plan(plan, t, rk_pct):
     s, t1, t2 = t["stop"], t["tp1"], t.get("tp2")
     plan.append(f"Stop : {fp(s)} ({fpc(-rk_pct)} contre l'idée). C'est le risque pris : un stop touché coûte 1 fois le risque.")
+    if solo(t):                                                          # V68 : un seul objectif, regle mesuree
+        plan.append(f"Objectif : {fp(t1)} ({fpc(pct_at(t, t1))}), soit {fnum(t['rr1'], 2)} fois le risque : toute la position sort là.")
+        plan.append(f"Fin au plus tard {when(plan_end(t))}, {dur(plan_end(t) - signal_t(t))} après la clôture du signal : si ni le stop ni l'objectif ne sont touchés "
+                    "d'ici là, sortie au prix du marché (la règle mesurée).")
+        return
     plan.append(f"Objectif 1 : {fp(t1)} ({fpc(pct_at(t, t1))}), soit {fnum(t['rr1'], 2)} fois le risque : la moitié de la position y est encaissée et le stop remonte à l'entrée.")
     if t2:
         plan.append(f"Objectif 2 : {fp(t2)} ({fpc(pct_at(t, t2))}), soit {fnum(t.get('rr2') or t['rr1'], 2)} fois le risque : l'autre moitié y est encaissée.")
@@ -222,10 +244,18 @@ def _alert_events(ev, t):
                "tp2": f"Le prix a aussi atteint le second objectif ({fp(t2 or t1)}).",
                "missed": f"Le prix a atteint l'objectif ({fp(t1)}) sans repasser par l'entrée : l'alerte avait raison.",
                "expired": "Fin de la surveillance : le prix n'est pas arrivé sur la configuration.",
+               "tp": f"Le prix a atteint l'objectif de la configuration ({fp(t1)}) : l'alerte avait raison.",
+               "timeout": f"Fin de la durée prévue : le prix (vers {fp(t.get('exitPx'))}) n'a touché ni l'objectif ni le niveau d'invalidation.",
+               "late": f"Au moment de l'envoi, le prix avait déjà touché {_late_hit(t)} : l'alerte n'est pas comptée.",
+               "nodata": "Fin du suivi : le terminal est resté éteint trop longtemps, les bougies de cette période ne sont plus disponibles.",
                "expired_active": f"Fin du suivi après {MAX_HOLD_H // 24} jours."}.get(res, RESULT_WORD.get(res, res))
         ev.append({"t": end_of(t), "kind": "end", "text": txt})
     else:
         ev.append({"t": None, "kind": "now", "text": "Alerte encore surveillée."})
+
+
+def _late_hit(t):
+    return "le stop" if t.get("lateHit") == "stop" else "l'objectif"
 
 
 def _events(ev, t, price_now):
@@ -251,6 +281,10 @@ def _events(ev, t, price_now):
                "tp2": f"Objectif 2 atteint ({fp(t2 or t1)})" + (f" après {dur(held)} en position" if held is not None else "") + ".",
                "missed": f"Objectif 1 ({fp(t1)}) atteint sans que l'ordre à {fp(e)} soit exécuté : idée manquée, ni gain ni perte.",
                "expired": f"Fin de validité : l'ordre à {fp(e)} n'a pas été exécuté ; idée expirée, ni gain ni perte.",
+               "tp": f"Objectif atteint ({fp(t1)})" + (f" après {dur(held)} en position" if held is not None else "") + f" : toute la position sort, {fr(t['rr1'])} fois le risque.",
+               "timeout": "Fin de la durée prévue" + (f", après {dur(held)} en position" if held is not None else "") + f" : sortie au prix du marché, vers {fp(t.get('exitPx'))}.",
+               "late": f"Quand l'idée est partie, le prix avait déjà touché {_late_hit(t)} depuis la clôture du signal : elle ne pouvait plus être prise.",
+               "nodata": "Fin du suivi : le terminal est resté éteint trop longtemps, les bougies de la fin de ce trade ne sont plus disponibles.",
                "expired_active": f"Suivi arrêté après {MAX_HOLD_H // 24} jours en position" + (f" (prix {fp(t['exitPx'])} à ce moment)" if t.get("exitPx") else "") + ".",
                "switch": f"Fermée au prix du marché, vers {fp(t.get('exitPx'))}" + (f", après {dur(held)} en position" if held is not None else "")
                          + f", sur mon conseil : une idée bien plus forte est arrivée dans l'autre sens ({fr(r_of(t))} fois le risque au total).",
@@ -291,6 +325,14 @@ def _finish(out, t, alert, res, fa, held, lev, price_now, rk_pct):
                                  f"(½ × {fr(r_at(t, x))}), pour une idée plus forte dans l'autre sens.")
         else:
             out["result"].append(f"Résultat : {fr(r)} fois le risque : position fermée au prix du marché vers {fp(x)}, sur mon conseil, pour une idée plus forte dans l'autre sens.")
+    elif res == "tp":
+        out["result"].append(f"Résultat : {fr(r)} fois le risque (toute la position sort à l'objectif).")
+    elif res == "timeout":
+        out["result"].append(f"Résultat : {fr(r)} fois le risque : position fermée au prix du marché, vers {fp(t.get('exitPx'))}, à la fin de la durée prévue (la règle mesurée).")
+    elif res == "late":
+        out["result"].append(f"Résultat non compté : l'idée est partie alors que le prix avait déjà touché {_late_hit(t)}.")
+    elif res == "nodata":
+        out["result"].append("Résultat non compté : la fin de ce trade est inconnue (bougies de 5 minutes plus disponibles).")
     elif res == "expired_active":
         lr = latent_r(t, t.get("exitPx"))
         out["result"].append("Résultat non compté : le terminal ne suit une position que 7 jours." +
@@ -322,6 +364,12 @@ def _finish(out, t, alert, res, fa, held, lev, price_now, rk_pct):
     elif t.get("replay") == "absent" and t["status"] == "closed":
         out["facts"].append("Meilleur et pire moment non disponibles : idée antérieure au journal détaillé et bougies de 5 minutes plus conservées (70 jours).")
 
+    if t.get("was"):                                                        # V68 : fiche refaite avec la regle mesuree : l'ancien resultat reste lisible
+        o = t["was"]
+        word = RESULT_WORD.get(o.get("result")) if o.get("status") == "closed" else {"tp1": "objectif 1 atteint, reste en cours"}.get(o.get("status"), "en position")
+        out["facts"].append(f"Avant la version 68, le journal la notait « {word} »" + (f" ({fr(o['r'])} fois le risque)" if o.get("r") is not None else "")
+                            + " : il appliquait la gestion des anciennes idées à deux objectifs. Son suivi a été refait avec la règle mesurée.")
+
     # --- a retenir (constats factuels sur CETTE idee)
     les = out["lesson"]
     br = r_at(t, b["p"]) if b else None
@@ -331,11 +379,11 @@ def _finish(out, t, alert, res, fa, held, lev, price_now, rk_pct):
     elif res == "stop":
         if br is not None:
             if br >= 0.75 * rr1:
-                les.append(f"Le prix est allé jusqu'à {fr(br)} fois le risque, tout près de l'objectif 1 ({fnum(rr1, 2)}), puis s'est retourné jusqu'au stop.")
+                les.append(f"Le prix est allé jusqu'à {fr(br)} fois le risque, tout près de l'{goal(t)} ({fnum(rr1, 2)}), puis s'est retourné jusqu'au stop.")
             elif br >= 0.3:
-                les.append(f"Le prix est d'abord allé dans ton sens (jusqu'à {fr(br)} fois le risque) sans atteindre l'objectif 1, puis a touché le stop.")
+                les.append(f"Le prix est d'abord allé dans ton sens (jusqu'à {fr(br)} fois le risque) sans atteindre l'{goal(t)}, puis a touché le stop.")
             else:
-                les.append(f"Le prix n'est presque pas allé dans ton sens (au mieux {fr(br)} fois le risque) : la zone n'a pas tenu.")
+                les.append(f"Le prix n'est presque pas allé dans ton sens (au mieux {fr(br)} fois le risque) : " + ("le signal n'a pas été suivi." if solo(t) else "la zone n'a pas tenu."))
         if held is not None and held < H:
             les.append("Stop touché moins d'une heure après l'entrée : l'entrée est arrivée en plein mouvement contraire.")
     elif res == "tp1_be":
@@ -346,6 +394,18 @@ def _finish(out, t, alert, res, fa, held, lev, price_now, rk_pct):
         les.append("Idée allée au bout : les deux objectifs ont été atteints.")
         if wr is not None:
             les.append(f"Au pire moment, la position était à {fr(wr)} fois le risque avant de repartir.")
+    elif res == "tp":
+        les.append("Idée allée au bout : l'objectif a été atteint et toute la position est sortie là.")
+        if wr is not None:
+            les.append(f"Au pire moment, la position était à {fr(wr)} fois le risque avant de repartir.")
+    elif res == "timeout":
+        les.append(f"Ni le stop ni l'objectif en {dur(plan_end(t) - signal_t(t))} : la règle mesurée ferme la position au prix du marché, en gain comme en perte.")
+        if br is not None:
+            les.append(f"Au mieux, le prix est allé à {fr(br)} fois le risque ; l'objectif était à {fnum(rr1, 2)}.")
+    elif res == "late":
+        les.append("Depuis la version 68, une idée dont le stop ou l'objectif a déjà été touché ne part plus.")
+    elif res == "nodata":
+        les.append("Les bougies de 5 minutes sont gardées 70 jours : au-delà, un terminal éteint ne peut plus retrouver la fin d'un trade.")
     elif res == "missed":
         les.append("Le terminal ne court jamais après le prix : une idée manquée ne compte ni en gain ni en perte.")
     elif res == "expired":
@@ -431,7 +491,7 @@ def summary(trades, expect=None):
            "best": {"id": best["id"], "r": r_of(best)} if best else None, "worst": {"id": worst["id"], "r": r_of(worst)} if worst else None,
            "avgFill": sum(fills) / len(fills) if fills else None, "avgHold": sum(holds) / len(holds) if holds else None,
            "missed": sum(1 for t in ideas if t.get("result") == "missed"), "expired": sum(1 for t in ideas if t.get("result") == "expired"),
-           "uncounted": sum(1 for t in ideas if t.get("result") == "expired_active"),
+           "uncounted": sum(1 for t in ideas if t.get("result") in UNCOUNTED),
            "switched": sum(1 for t in ideas if t.get("result") == "switch"), "cancelled": sum(1 for t in ideas if t.get("result") == "switch_cancel")}
     # moyenne et intervalle a 90 % (approximation normale) : honnete sur la taille de l'echantillon
     if len(rs) >= 2:
@@ -487,7 +547,7 @@ def calibration(ideas):
     tp = [t for t in ideas if t.get("pTp") is not None and t.get("filledAt") and (t.get("result") in DECIDED or t["status"] == "tp1")
           and (t.get("result") != "switch" or t.get("tp1At"))]
     if tp:
-        hit = sum(1 for t in tp if t.get("result") in ("tp1_be", "tp2") or t["status"] == "tp1" or t.get("tp1At"))
+        hit = sum(1 for t in tp if t.get("result") in ("tp", "tp1_be", "tp2") or t["status"] == "tp1" or t.get("tp1At"))
         out["tp1"] = {"n": len(tp), "announced": sum(t["pTp"] for t in tp) / len(tp), "real": hit / len(tp)}
     fl = [t for t in ideas if t.get("pFill") is not None and t["entryType"] != "marché"
           and (t.get("result") != "switch_cancel" or (end_of(t) or 0) >= t["created"] + 24 * H)
@@ -552,8 +612,9 @@ def path(t, rows, finest, now_ms):
         evs.append({"t": t["tp1At"], "p": t1, "kind": "tp1", "label": "objectif 1"})
     res = t.get("result")
     if t["status"] == "closed" and end_of(t):
-        p_end = {"stop": s, "tp1_be": e, "tp2": t2 or t1, "missed": t1, "expired_active": t.get("exitPx"), "switch": t.get("exitPx")}.get(res)
-        evs.append({"t": end_of(t), "p": p_end, "kind": "end", "label": {"stop": "stop", "tp1_be": "sortie à l'entrée", "tp2": "objectif 2", "missed": "objectif 1 sans exécution",
+        p_end = {"stop": s, "tp": t1, "timeout": t.get("exitPx"), "tp1_be": e, "tp2": t2 or t1, "missed": t1, "expired_active": t.get("exitPx"), "switch": t.get("exitPx")}.get(res)
+        evs.append({"t": end_of(t), "p": p_end, "kind": "end", "label": {"stop": "stop", "tp": "objectif", "timeout": "fin de la durée prévue", "late": "envoyée trop tard",
+                                                                       "nodata": "fin non suivie", "tp1_be": "sortie à l'entrée", "tp2": "objectif 2", "missed": "objectif 1 sans exécution",
                                                                        "expired": "fin de validité", "expired_active": "fin du suivi",
                                                                        "switch": "fermée (changement de sens)", "switch_cancel": "annulée (changement de sens)"}.get(res, "fin")})
     for k, lab in (("best", "meilleur moment"), ("worst", "pire moment")):
@@ -568,7 +629,7 @@ def path(t, rows, finest, now_ms):
 
 def after(t, rows, now_ms):
     """Ce que le prix a fait dans les 48 heures apres la fin de l'idee (constat, pas un reproche) ; liste de phrases."""
-    if t["status"] != "closed" or is_alert(t):
+    if t["status"] != "closed" or is_alert(t) or t.get("result") in ("late", "nodata"):
         return []
     end = end_of(t)
     if not end:
@@ -587,18 +648,27 @@ def after(t, rows, now_ms):
     out = []
     if res == "stop":
         hit = first(fav(t1))
-        out.append(f"Après le stop, le prix a atteint l'objectif 1 ({fp(t1)}) {when(hit[0])}, {dur(hit[0] - end)} plus tard." if hit else
-                   f"Après le stop, le prix n'a pas atteint l'objectif 1 {span}.")
+        out.append(f"Après le stop, le prix a atteint l'{goal(t)} ({fp(t1)}) {when(hit[0])}, {dur(hit[0] - end)} plus tard." if hit else
+                   f"Après le stop, le prix n'a pas atteint l'{goal(t)} {span}.")
+    elif res == "timeout":
+        hl, hw = first(adv(t["stop"])), first(fav(t1))
+        if hw and (not hl or hw[0] < hl[0]):
+            out.append(f"Après la fin de la durée prévue, le prix a atteint l'objectif ({fp(t1)}) {when(hw[0])}, {dur(hw[0] - end)} plus tard.")
+        elif hl:
+            out.append(f"Après la fin de la durée prévue, le prix a touché le stop ({fp(t['stop'])}) {when(hl[0])}, {dur(hl[0] - end)} plus tard.")
+        else:
+            out.append(f"Après la fin de la durée prévue, le prix n'a touché ni le stop ni l'objectif {span}.")
     elif res == "tp1_be":
         if t2:
             hit = first(fav(t2))
             out.append(f"Après la sortie à l'entrée, le prix a atteint l'objectif 2 ({fp(t2)}) {when(hit[0])}, {dur(hit[0] - end)} plus tard : garder le reste aurait payé cette fois." if hit else
                        f"Après la sortie à l'entrée, le prix n'a pas atteint l'objectif 2 {span} : la sortie à l'équilibre n'a rien coûté.")
-    elif res == "tp2":
+    elif res in ("tp", "tp2"):
         ext = max(r[2] for r in nxt) if long_ else min(r[3] for r in nxt)
-        rr = r_at(t, ext)
-        out.append(f"Après l'objectif 2, le prix est encore allé jusqu'à {fr(rr)} fois le risque ({fp(ext)}) {span}." if rr is not None and rr > (t.get("rr2") or t["rr1"]) + 0.05 else
-                   f"Le prix s'est arrêté près de l'objectif 2 {span} : sortie bien placée.")
+        rr, name = r_at(t, ext), "l'objectif" if res == "tp" else "l'objectif 2"
+        far = t["rr1"] if res == "tp" else t.get("rr2") or t["rr1"]
+        out.append(f"Après {name}, le prix est encore allé jusqu'à {fr(rr)} fois le risque ({fp(ext)}) {span}." if rr is not None and rr > far + 0.05 else
+                   f"Le prix s'est arrêté près de {name} {span} : sortie bien placée.")
     elif res == "switch":
         tp1_state = t.get("switchState") == "tp1" or bool(t.get("tp1At"))
         lose, win = (e, t2) if tp1_state else (t["stop"], t1)

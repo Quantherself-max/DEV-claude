@@ -8,10 +8,11 @@ const Signals = (() => {
   const px = v => v == null ? '-' : LT.fmtP(v);
   const chg = (v, e) => LT.sPct((v / e - 1) * 100);
   const timeFr = ms => new Date(ms).toLocaleString('fr-FR', {timeZone: 'Europe/Paris', weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'});
-  const KIND = {rebond: 'Rebond sur une zone (ordre à cours limité)', reprise: 'Retournement après balayage (entrée immédiate)', divergence: 'Divergence prix, intérêt ouvert, CVD (entrée à la clôture)'};
+  const KIND = {rebond: 'Rebond sur une zone (ordre à cours limité)', reprise: 'Retournement après balayage (entrée immédiate)', divergence: 'Divergence prix, intérêt ouvert, CVD (entrée au marché)'};
   const TFN = {'1d': 'Journalier', '4h': '4 heures', '1h': '1 heure'};
   const STATUS = {pending: ['Ordre en attente', 'warn'], active: ['Position ouverte', 'ok'], tp1: ['Objectif 1 atteint', 'ok']};
-  const RESULT = {stop: ['Stop touché', 'dn'], tp1_be: ['Objectif 1 puis retour à l\'entrée', 'muted'], tp2: ['Objectif 2 atteint', 'up'],
+  const RESULT = {stop: ['Stop touché', 'dn'], tp: ['Objectif atteint', 'up'], timeout: ['Fin de la durée prévue', 'muted'],      // V68 : un seul objectif, règle mesurée
+    late: ['Partie trop tard, non comptée', 'muted'], nodata: ['Fin non suivie, non comptée', 'muted'], tp1_be: ['Objectif 1 puis retour à l\'entrée', 'muted'], tp2: ['Objectif 2 atteint', 'up'],
     missed: ['Objectif atteint sans exécution', 'muted'], expired: ['Expirée sans exécution', 'muted'], expired_active: ['Suivi terminé', 'muted'],
     switch: ['Fermée pour changer de sens', 'muted'], switch_cancel: ['Ordre annulé pour changer de sens', 'muted']};
   const pc = x => x == null ? '-' : Math.round(x * 100) + ' %';
@@ -81,14 +82,16 @@ const Signals = (() => {
   // V25.3 : ce qu'il advient de chaque configuration du moment (même logique que l'envoi, calculée par le terminal)
   const BLOCK_SHORT = {quota: 'quota de la semaine atteint', pair: 'maximum par paire cette semaine', last: 'dernière place : qualité insuffisante',
     cooldown: 'une idée par paire toutes les 12 heures', zone: 'même zone qu\'une idée en cours', same: 'déjà envoyée il y a moins de 48 heures',
-    full: '2 idées déjà en cours sur la paire', never: 'contredirait l\'idée en cours'};
+    full: '2 idées déjà en cours sur la paire', never: 'contredirait l\'idée en cours', late: 'trop tard', stale: 'prix pas à jour', telegram: 'Telegram ne répond pas'};
   const isSent = i => !!(i.send && (i.send.state === 'sent' || i.send.state === 'alert'));
   function sendLine(i) {
     const s = i.send;
     if (!s) return '';
     if (isSent(i)) {
       const st = s.status === 'closed' ? (RESULT[s.result] || [s.result])[0] : (STATUS[s.status] || [s.status])[0];
-      const moved = s.moved ? ` Ses niveaux sont <b>figés</b> à l'envoi (entrée ${px(s.entry)}, stop ${px(s.stop)}, objectif 1 ${px(s.tp1)}) ; ceux du tableau ci-dessous sont recalculés en continu.` : ' Ses niveaux sont figés à l\'envoi.';
+      const moved = (s.moved ? ` Ses niveaux sont <b>figés</b> à l'envoi (entrée ${px(s.entry)}, stop ${px(s.stop)}, ${s.solo ? 'objectif' : 'objectif 1'} ${px(s.tp1)}) ; ceux du tableau ci-dessous sont recalculés en continu.`
+        : s.solo && s.sigPx != null && s.sigPx !== s.entry ? ` Entrée comptée au prix de l'envoi : <b>${px(s.entry)}</b> (le tableau ci-dessous part de la clôture du signal).` : ' Ses niveaux sont figés à l\'envoi.')
+        + (s.until && s.status !== 'closed' ? ` Fin au plus tard le <b>${LT.parisAt(s.until)}</b>.` : '');
       return `<div class="sendline ok">✅ ${s.state === 'alert' ? 'Alerte envoyée' : 'Envoyée sur Telegram'} le <b>${LT.parisAt(s.created)}</b>${s.n ? ` (idée ${s.n} de la semaine)` : ''} · ${esc(st)}${s.sent === false ? ' · <span class="dn">envoi Telegram non confirmé</span>' : ''}.${moved}</div>`;
     }
     if (s.state === 'next') return `<div class="sendline ok">⏳ ${esc(s.text)}.</div>`;
@@ -124,9 +127,9 @@ const Signals = (() => {
       <div class="irow">${state}${tpill}<span class="muted small">${i.kind === 'divergence' ? `<b>${esc(TFN[i.tf])}</b> · <b>${esc(i.state)}</b> ${esc(i.stateName)} · mesure : ${esc(i.status)}` : `${esc(i.grade)} · niveaux : qualité ${String(i.st.S.toFixed(1)).replace('.', ',')}`}</span></div>
       ${sendLine(i)}
       <table class="plan">
-        <tr><td>Entrée</td><td><b>${px(i.entry)}</b></td><td class="muted">${i.entryType === 'marché' ? 'près du prix actuel' : `ordre limite, à ${LT.num(i.distAtr * i.atrPct)} % du prix`}</td></tr>
+        <tr><td>Entrée</td><td><b>${px(i.entry)}</b></td><td class="muted">${i.kind === 'divergence' ? 'clôture du signal ; une idée part au prix du moment' : i.entryType === 'marché' ? 'près du prix actuel' : `ordre limite, à ${LT.num(i.distAtr * i.atrPct)} % du prix`}</td></tr>
         <tr><td>Stop</td><td><b class="dn">${px(i.stop)}</b></td><td class="muted">${chg(i.stop, i.entry)} (sortie si l'idée est fausse)</td></tr>
-        <tr><td>Objectif 1</td><td><b class="up">${px(i.tp1)}</b></td><td class="muted">${chg(i.tp1, i.entry)}${rr(i.rr1)}</td></tr>
+        <tr><td>${i.kind === 'divergence' ? 'Objectif' : 'Objectif 1'}</td><td><b class="up">${px(i.tp1)}</b></td><td class="muted">${chg(i.tp1, i.entry)}${rr(i.rr1)}</td></tr>
         ${i.tp2 != null ? `<tr><td>Objectif 2</td><td><b class="up">${px(i.tp2)}</b></td><td class="muted">${chg(i.tp2, i.entry)}${rr(i.rr2)}</td></tr>` : ''}
       </table>
       <div class="ibtns">${sentNow ? (st0 ? `<button data-ptog="${esc(st0.id)}">${shown ? 'Masquer l\'idée envoyée du graphique' : 'Afficher l\'idée envoyée sur le graphique'}</button>` : '')
@@ -180,7 +183,8 @@ const Signals = (() => {
 
   function journal(desk) {
     const s = desk.stats;
-    const head = `<div class="muted small">Depuis le premier lancement : <b>${s.ideas}</b> idées envoyées, <b>${s.executed}</b> exécutées · stop <b>${s.stop}</b> · objectif 1 puis retour <b>${s.tp1_be}</b> · objectif 2 <b>${s.tp2}</b> · en cours <b>${s.open}</b>${s.executed ? ` · résultat cumulé ≈ <b class="${s.r >= 0 ? 'up' : 'dn'}">${LT.num(s.r, 1)}</b> fois le risque (si la moitié est prise à l'objectif 1)` : ''}. <a href="#/history">Historique complet →</a></div>`;
+    const old = (s.tp1_be || 0) + (s.tp2 || 0);                          // anciennes idées à deux objectifs
+    const head = `<div class="muted small">Depuis le premier lancement : <b>${s.ideas}</b> idées envoyées, <b>${s.executed}</b> exécutées · objectif <b>${s.tp || 0}</b> · stop <b>${s.stop}</b> · fin de durée <b>${s.timeout || 0}</b>${old ? ` · anciennes idées : objectif 1 puis retour <b>${s.tp1_be}</b>, objectif 2 <b>${s.tp2}</b>` : ''} · en cours <b>${s.open}</b>${s.executed ? ` · résultat cumulé ≈ <b class="${s.r >= 0 ? 'up' : 'dn'}">${LT.num(s.r, 1)}</b> fois le risque, hors frais` : ''}. <a href="#/history">Historique complet →</a></div>`;
     if (!desk.trades.length) return head + '<div class="muted small">Aucune idée envoyée pour l\'instant. Le journal est le test le plus honnête : il garde ce qui s\'est réellement passé après chaque idée.</div>';
     return head + `<ul class="jr">${desk.trades.slice(0, 12).map(t => {
       const st = t.status === 'closed' ? RESULT[t.result] || [t.result, 'muted'] : STATUS[t.status] || [t.status, 'muted'];
@@ -189,7 +193,7 @@ const Signals = (() => {
       const vis = !alert && LT.st.planOn && LT.planVisible(t);
       const tgl = alert ? '' : ` <button class="mini" data-ptog="${esc(t.id)}" title="${t.symbol === LT.st.symbol ? '' : 'Visible sur le graphique ' + esc(t.symbol.replace('USDT', '')) + ' · '}niveaux figés à l'envoi">${vis ? 'Masquer du graphique' : 'Afficher sur le graphique'}</button>`;
       return `<li>${tag} ${esc(t.symbol)} · ${px(t.entry)} → ${px(t.tp1)} / stop ${px(t.stop)}
-        <span class="pill ${st[1]}">${esc(st[0])}</span>${tgl}<div class="muted small">envoyée ${timeFr(t.created)} · qualité ${Math.round(t.score)}/100 · ${alert ? 'hors quota' : 'idée ' + t.n + ' de la semaine'}${t.hedgeOf ? ' · couverture' : t.flipFrom || t.switchFrom ? ' · changement de sens' : ''}${t.sent ? '' : ' · envoi Telegram non confirmé'}</div></li>`;
+        <span class="pill ${st[1]}">${esc(st[0])}</span>${t.result === 'timeout' && t.r != null ? ` <b class="${t.r >= 0 ? 'up' : 'dn'}">${t.r >= 0 ? '+' : ''}${LT.num(t.r, 2)}</b>` : ''}${tgl}<div class="muted small">envoyée ${timeFr(t.created)} · qualité ${Math.round(t.score)}/100 · ${alert ? 'hors quota' : 'idée ' + t.n + ' de la semaine'}${t.hedgeOf ? ' · couverture' : t.flipFrom || t.switchFrom ? ' · changement de sens' : ''}${t.sent ? '' : ' · envoi Telegram non confirmé'}</div></li>`;
     }).join('')}</ul>`;
   }
 
@@ -223,6 +227,7 @@ const Signals = (() => {
       <div class="biasline">${LT.biasHtml(desk.bias)}</div>
       ${onChart(desk)}
       ${desk.waiting && desk.waiting.why ? `<div class="muted small">${esc(desk.waiting.why)}</div>` : ''}
+      ${desk.outbox ? `<div class="amb small">⏳ ${desk.outbox > 1 ? desk.outbox + ' messages attendent' : 'Un message attend'} : Telegram ne répond pas. Rien n'est perdu, ${desk.outbox > 1 ? 'ils partiront' : 'il partira'} dès son retour.</div>` : ''}
       <div class="muted small">Stratégie V32 : seulement les <b>divergences</b> prix / intérêt ouvert / CVD, en <b>journalier</b>, <b>4 heures</b> et <b>1 heure</b>, et une <b>réaction</b> par combinaison. Seules les unités de temps que la mesure ne rejette pas envoient des idées sur Telegram.</div></section>`;
     html += `<section class="card"><h2>Divergences du moment <small>${esc(sym)} · journalier, 4 heures, 1 heure</small></h2>${divBox(sg)}
       <div class="muted small">Ce que le terminal voit <b>maintenant</b> : ces niveaux bougent avec le marché. Seules les configurations marquées « Envoyée » sont parties sur Telegram, avec des niveaux <b>figés</b> à l'envoi, dessinés sur le graphique à partir de l'heure d'envoi. Pour les autres, la raison est écrite sur la carte.</div>${ideas.length

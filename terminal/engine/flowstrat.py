@@ -831,6 +831,59 @@ def live_signals(data: LiveData, oi: list, days: dict | None = None) -> dict:
     return out
 
 
+def _ago(ms: float) -> str:
+    m = int(ms // 60_000)
+    if m < 1:
+        return "à l'instant"
+    h, mm = divmod(m, 60)
+    return "il y a " + (f"{m} minute{'s' if m > 1 else ''}" if h < 1 else f"{h} heure{'s' if h > 1 else ''}" + (f" et {mm} minute{'s' if mm > 1 else ''}" if mm else ""))
+
+
+def _actions(tf: str, d: int, sig: float, stop: float, tp: float, kind: str, T: int, price: float | None = None, now_ms: int | None = None) -> list[str]:
+    """« Quoi faire » : à la clôture du signal (prix `sig`), ou, si `price` est donné, au moment de l'envoi et au prix de ce moment (V68)."""
+    from . import signals as sg
+    from .explain import paris
+    p, entry, hold = sg.fmt_price, sig if price is None else price, HOLD[tf]
+    pct = lambda a: sg.fmt_pct((a / entry - 1.0) * 100.0, 2, True)
+    day = lambda ms: paris(int(ms)).replace(" ", " à ")
+    dur = f"{hold // 24} jours" if hold >= 48 else f"{hold} heures"
+    stop_txt = f"Stop : {p(stop)} ({pct(stop)}), au-delà de la bougie du signal."
+    if price is None:
+        return [f"Entrée : au marché, vers {p(entry)} (clôture de la {TF_BAR[tf]} du signal). Une idée envoyée plus tard part au prix du moment.", stop_txt,
+                f"Objectif : {p(tp)} ({pct(tp)}), " + ("la prochaine poche de liquidité." if kind == "pool" else
+                                                       f"{kind[0]} fois le risque pris (la meilleure sortie sur l'historique pour cette unité de temps)."),
+                f"Durée : {dur} au plus. Si ni le stop ni l'objectif ne sont touchés, sortie au marché (c'est la règle mesurée)."]
+    limit = (stop + tp) / 2.0                                          # au-delà, le reste à gagner est plus petit que le risque
+    return [f"Entrée : au marché, vers {p(entry)} (prix au moment de l'envoi ; la {TF_BAR[tf]} du signal a fermé à {p(sig)} {_ago(now_ms - T)}).", stop_txt,
+            f"Objectif : {p(tp)} ({pct(tp)}), " + ("la prochaine poche de liquidité, " if kind == "pool" else "") +
+            f"soit {sg.fmt_num(abs(tp - entry) / abs(entry - stop))} fois le risque pris. Toute la position sort là.",
+            f"Si tu lis ce message plus tard : l'idée reste valable jusqu'au {day(T + TF_H[tf] * HOUR)}, au prix du moment, tant que ni le stop ni l'objectif n'ont été touchés et que "
+            f"le prix {'n’a pas dépassé' if d > 0 else 'n’est pas descendu sous'} {p(limit)} (plus loin, il reste moins à gagner que ce que tu risques).",
+            f"Durée : jusqu'au {day(T + hold * HOUR)} au plus, heure de Paris ({dur} après la clôture du signal). Si ni le stop ni l'objectif ne sont touchés d'ici là, "
+            "sortie au marché à cette heure-là (c'est la règle mesurée)."]
+
+
+def _risks(side: str, entry: float, stop: float, lev: float):
+    from . import signals as sg
+    levl, levinfo = sg.leverage_lines({"side": side, "entry": entry, "stop": stop}, lev)
+    return ["Mesure honnête : en journalier, la règle gagne sur SOL, BTC et ETH sur la période de test, mais avec peu de trades (pas encore mieux que le hasard de façon nette) ; "
+            "en 4 heures, elle est à peu près nulle après frais ; en 1 heure, elle perd. Petite taille de position : le journal des idées dira la vérité."] + levl + \
+        ["Ce sont des statistiques passées, pas une garantie ni un conseil financier. Ne risque que ce que tu acceptes de perdre."], levinfo
+
+
+def at_price(i: dict, price: float, now_ms: int, lev: float = 10.0) -> dict:
+    """V68 : l'idée telle qu'elle est prise MAINTENANT : entrée au prix du moment, même stop, même objectif, même fin. La mesure entre à l'ouverture
+    qui suit la clôture du signal ; quand l'idée part plus tard (intérêt ouvert publié en retard, terminal éteint, Telegram injoignable), le message
+    et le journal comptent le vrai prix d'entrée, pas celui de la clôture. Mesuré sur les 157 idées journalières depuis 2022 : entrer jusqu'à 23 heures
+    après, au prix du moment, donne à peu près le même résultat moyen, à condition que ni le stop ni l'objectif n'aient été touchés entre-temps."""
+    d, stop, tp, sig = (1 if i["side"] == "long" else -1), i["stop"], i["tp1"], i["entry"]
+    if (price - stop) * d <= 0 or (tp - price) * d <= 0:
+        return i
+    risks, levinfo = _risks(i["side"], price, stop, lev)
+    desc = {**i["desc"], "action": _actions(i["tf"], d, sig, stop, tp, i.get("tp1Kind") or "", i["signalT"], price, now_ms), "risks": risks, "leverage": levinfo}
+    return {**i, "entry": price, "price": price, "sigPx": sig, "rr1": round(abs(tp - price) / abs(price - stop), 2), "atrPct": i["atr"] / price * 100.0, "desc": desc}
+
+
 def idea(e: dict, symbol: str, price: float, status: dict, lev: float = 10.0) -> dict | None:
     """Idée du terminal (même format que l'ancien moteur : journal, quota, Telegram, graphique) pour une divergence de la dernière clôture."""
     import hashlib
@@ -851,19 +904,13 @@ def idea(e: dict, symbol: str, price: float, status: dict, lev: float = 10.0) ->
     score = sum(c["pts"] for c in comps)
     gates = [] if status["send"] else [f"divergence {TF_IN[tf]} : {status['level']}e sur l'historique (SOL, BTC, ETH) : affichée pour information, jamais envoyée"]
     lvl = sg.fmt_price(e["lvl"])
-    pct = lambda a: (a / entry - 1.0) * 100.0
     age = e.get("ageH") or 0
     fr1 = lambda x: f"{x:.1f}".replace(".", ",")
     where = (f"Divergence {TF_IN[tf]} : la {TF_BAR[tf]} a {'dépassé le dernier sommet' if st[0] > 0 else 'enfoncé le dernier creux'} ({lvl}, formé il y a "
              + (f"{age / 24:.0f} jours" if age >= 48 else f"{age:.0f} heures") + f"). Depuis ce {'sommet' if st[0] > 0 else 'creux'}, l'intérêt ouvert a "
              f"{'monté' if st[1] > 0 else 'baissé'} de {fr1(abs(e['oiChg']) * 100)} % et le cumul des achats agressifs moins les ventes agressives est "
              f"{'plus haut' if st[2] > 0 else 'plus bas'} ({'+' if e['cvdImb'] > 0 else '−'}{fr1(abs(e['cvdImb']) * 100)} % du volume échangé).")
-    hold = HOLD[tf]
-    action = [f"Entrée : au marché, vers {sg.fmt_price(entry)} (clôture de la {TF_BAR[tf]} du signal). Si le prix est déjà loin quand tu lis ce message, ne cours pas après.",
-              f"Stop : {sg.fmt_price(stop)} ({sg.fmt_pct(pct(stop), 2, True)}), au-delà de la bougie du signal.",
-              f"Objectif : {sg.fmt_price(tp)} ({sg.fmt_pct(pct(tp), 2, True)}), " + ("la prochaine poche de liquidité." if kind == "pool" else f"{kind[0]} fois le risque pris (la meilleure sortie sur l'historique pour cette unité de temps)."),
-              f"Durée : {hold // 24} jours au plus" if hold >= 48 else f"Durée : {hold} heures au plus"]
-    action[-1] += ". Si ni le stop ni l'objectif ne sont touchés, sortie au marché (c'est la règle mesurée)."
+    action = _actions(tf, d, entry, stop, tp, kind, e["t"])
     why = [where, f"Combinaison : {words(st)} — {STATES[st][0]}. {STATES[st][1]}", f"Réaction : {ACTION[st]}",
            f"Mesure de cette unité de temps : {status['text']}"]
     ups, dns = e["up"][:3], e["dn"][:3]
@@ -871,10 +918,7 @@ def idea(e: dict, symbol: str, price: float, status: dict, lev: float = 10.0) ->
     liq = [x for x in liq if x]
     if liq:
         why += [f"Liquidités {TF_IN[tf]} (sommets et creux intacts, où les ordres d'arrêt s'accumulent) :"] + liq
-    levl, levinfo = sg.leverage_lines({"side": side, "entry": entry, "stop": stop}, lev)
-    risks = [f"Mesure honnête : en journalier, la règle gagne sur SOL, BTC et ETH sur la période de test, mais avec peu de trades (pas encore mieux que le hasard de façon nette) ; "
-             "en 4 heures, elle est à peu près nulle après frais ; en 1 heure, elle perd. Petite taille de position : le journal des idées dira la vérité."] + levl
-    risks.append("Ce sont des statistiques passées, pas une garantie ni un conseil financier. Ne risque que ce que tu acceptes de perdre.")
+    risks, levinfo = _risks(side, entry, stop, lev)
     desc = {"headline": f"{symbol} : {'ACHAT (position longue)' if buy else 'VENTE (position courte)'} · divergence {TF_IN[tf]}", "action": action, "why": why, "trend": [],
             "macro": [], "context": [], "news": [], "probs": [status["text"]], "risks": risks, "leverage": levinfo}
     key = hashlib.md5(f"{symbol}{side}{tf}{skey(st)}{e['t']}".encode()).hexdigest()[:10]

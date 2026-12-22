@@ -1,4 +1,5 @@
 from __future__ import annotations
+import base64
 import sys
 import io
 import json
@@ -43,6 +44,7 @@ class FakeGitHub:
         self.api_calls = 0
         self.private = True
         self.limited = False
+        self.broken = False         # V68 : panne passagere de GitHub au moment de lire un fichier
         fake = self
 
         class H(BaseHTTPRequestHandler):
@@ -80,12 +82,16 @@ class FakeGitHub:
                         return self._send(404, b"{}")
                     d, m, _ = fake.commits[sha]
                     return self._send(200, json.dumps({"sha": sha, "commit": {"committer": {"date": d}, "message": m + "\n\ndetail"}}).encode())
-                if u.path == "/repos/o/r/contents/terminal/run.py":
+                if u.path.startswith("/repos/o/r/contents/terminal/"):
                     ref = (q.get("ref") or [""])[0]
                     sha = fake.branches.get(ref, ref if ref in fake.commits else None)
                     fake.contents_calls += 1
-                    ok = sha and fake.commits[sha][2] is not None
-                    return self._send(200 if ok else 404, b"{}")
+                    if fake.broken:
+                        return self._send(502, b"{}")
+                    txt = (fake.commits[sha][2] or {}).get(u.path.split("/contents/terminal/")[1]) if sha else None
+                    if txt is None:
+                        return self._send(404, b"{}")
+                    return self._send(200, json.dumps({"encoding": "base64", "content": base64.encodebytes(txt.encode()).decode()}).encode())
                 if u.path.startswith("/repos/o/r/zipball/"):
                     sha = parts[-1]
                     return self._send(302, b"", headers={"Location": f"http://127.0.0.1:{self.server.server_address[1]}/codeload/{sha}.zip"})
@@ -210,7 +216,7 @@ class UpdaterTests(unittest.TestCase):
         self.assertIn("compile", str(e.exception))
         self.assertEqual((self.root / "service.py").read_text(), "Y = 1\n")
         self.assertFalse(self.up().state())
-        incomplete = {k: v for k, v in BASE_FILES.items() if k != "server.py"}
+        incomplete = {k: v for k, v in BASE_FILES.items() if k != "service.py"}               # V68 : sans server.py, la branche n'a pas de terminal du tout
         self.gh.publish("claude/x", "f" * 40, "2026-10-07T12:00:00Z", "incomplete", incomplete)
         with self.assertRaises(UpdateError) as e:
             self.up().apply()

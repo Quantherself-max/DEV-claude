@@ -181,6 +181,11 @@ class LiqEngine:
     def step(self, oi_now, h, l, c, vol=0.0, tb=None, t=None):
         """Un pas de temps (bougie 5 min). oi_now peut etre None (alors seule la touche est traitee).
         tb = volume acheteur agressif de la bougie (None si inconnu) ; t = horodatage (journal des balayages)."""
+        self.grow(oi_now, h, l, c, vol, tb, self.touch(h, l, t))
+
+    def touch(self, h, l, t=None) -> int:
+        """Premiere moitie d'un pas : la bougie eteint les niveaux qu'elle a touches (rend leur nombre). V68 : faite des la cloture, sans attendre
+        l'interet ouvert de la bougie, que Binance publie quelques minutes plus tard."""
         if t is not None:
             self._tick_snap(t)
         tot_l, tot_s = self.raw_long, self.raw_short
@@ -190,17 +195,21 @@ class LiqEngine:
         self.raw_short = max(0.0, self.raw_short - raw_s)
         self._record(t, "long", raw_l, tot_l, p1l, p2l)
         self._record(t, "short", raw_s, tot_s, p1s, p2s)
-        hits = hl + hs
+        self.steps += 1
+        return hl + hs
+
+    def grow(self, oi_now, h, l, c, vol=0.0, tb=None, hits=0):
+        """Seconde moitie d'un pas : l'interet ouvert de la bougie (hausse = nouveaux niveaux, baisse = niveaux reduits). A appeler avant la
+        touche de la bougie suivante (V68) ; `hits` = niveaux eteints par la bougie."""
         oi_last = self.oi_last
         d = 0.0 if (oi_now is None or oi_last is None) else oi_now - oi_last
         if oi_now is not None:
             self.oi_last = oi_now
         if self.shrink and hits == 0 and d < 0 and oi_last and oi_last > 0:
             self._scale_down(oi_now / oi_last)
-        # OI manquant (publie avec un leger retard) : on ne cree rien. Surtout pas de repli sur le volume,
+        # OI manquant (vrai trou dans les releves) : on ne cree rien. Surtout pas de repli sur le volume,
         # qui n'a pas la meme echelle que la variation d'OI.
         amt = max(d, 0.0) if oi_now is not None else 0.0
-        self.steps += 1
         if amt <= 0:
             return
         px = (h + l + c) / 3.0

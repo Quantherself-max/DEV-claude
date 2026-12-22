@@ -36,8 +36,8 @@ from prefsync import PrefSync, env_shareable
 from updater import Updater, UpdateError
 
 WEB = Path(__file__).resolve().parent / "web"
-VERSION = "67"
-API_LEVEL = 67                                                   # adresses /api que les pages web de cette version attendent (la page compare)
+VERSION = "68"                                                   # V68 : lu tel quel par updater.py (ce numero decide de la mise a jour) : garder cette forme, et l'augmenter a chaque version
+API_LEVEL = 68                                                   # adresses /api que les pages web de cette version attendent (la page compare)
 CODE_SKIP = {"data_local", "__pycache__", "tests", "serveur", ".update", ".git", "node_modules"}
 
 
@@ -337,7 +337,7 @@ class App:
         service.listeners.append(self.alert_cycle)
         self.cfg, self.source, self.service, self.alerts, self.notifier = cfg, source, service, alerts, notifier
         self.social = Influencers(cfg)
-        self.desk = TradeDesk(cfg, notifier, log=alerts._log, opinions=self.social.opinions)
+        self.desk = TradeDesk(cfg, notifier, log=alerts._log, opinions=self.social.opinions, candles=service.recent_m5)
         self.feed = feed
         self.price_cache = {}
         self._ind_cache = {}
@@ -453,7 +453,7 @@ class App:
         """Etat d'envoi d'une configuration du moment (meme logique que l'envoi, rien n'est envoye ici)."""
         try:
             return self.desk.send_state(sym, idea, self.source.now_ms(), nsyms=len(self.service.markets),
-                                        warm=idea.get("warm", True) if warm is None else warm)
+                                        warm=idea.get("warm", True) if warm is None else warm, price=self.service.last_price(sym))
         except Exception as e:                                             # un etat illisible ne doit jamais casser l'affichage
             return {"state": "unknown", "text": f"état indisponible ({type(e).__name__})"}
 
@@ -466,6 +466,7 @@ class App:
 
     def bot_ideas(self) -> str:
         """/idees : les idees encore ouvertes (ordre en attente ou position en cours)."""
+        from alerts.trades import goal, plan_end
         from engine.explain import paris
         from engine.signals import fmt_price
         opens = [t for t in self.desk.trades if t["status"] in OPEN and t.get("mode") != "alerte"]
@@ -474,7 +475,9 @@ class App:
         st = {"pending": "ordre en attente", "active": "en position", "tp1": "objectif 1 atteint, le reste court"}
         return "Idées en cours :\n" + "\n".join(
             f"• {t['symbol'].replace('USDT', '')} {'achat' if t['side'] == 'long' else 'vente'} du {paris(t['created'])} : entrée {fmt_price(t['entry'])}, "
-            f"stop {fmt_price(t['stop'])}, objectif 1 {fmt_price(t['tp1'])} — {st.get(t['status'], t['status'])}" for t in opens)
+            f"stop {fmt_price(t['stop'])}, {goal(t)} {fmt_price(t['tp1'])}"
+            + (f", fin au plus tard le {paris(plan_end(t)).replace(' ', ' à ')} (sortie au prix du marché)" if plan_end(t) else "")
+            + f" — {st.get(t['status'], t['status'])}" for t in opens)
 
     def telegram_state(self) -> dict:
         """Etat du badge : configure ou non (et pourquoi), dernier envoi, ecoute des messages."""
@@ -1167,7 +1170,7 @@ class App:
                     if cfg.telegram_on else ConsoleNotifier()
                 self.alerts = AlertEngine(cfg, self.notifier)
                 self.social = Influencers(cfg)
-                self.desk = TradeDesk(cfg, self.notifier, log=self.alerts._log, opinions=self.social.opinions)
+                self.desk = TradeDesk(cfg, self.notifier, log=self.alerts._log, opinions=self.social.opinions, candles=self.service.recent_m5)
                 self.cfg = cfg
                 self.service.cfg = cfg                       # les reglages d'idees (seuil, levier, quota) s'appliquent tout de suite
                 for m in self.service.markets.values():
@@ -1221,8 +1224,8 @@ class App:
                 open_ = [t["checked"] for t in self.desk.trades if t["symbol"] == s and t["status"] in OPEN]
                 if open_:
                     m5s[s] = service.recent_m5(s, min(open_))
-            for s in symbols:                                       # journal d'avant V24 : moments cles retrouves sur les bougies 5 min gardees
-                if any(t["symbol"] == s and t.get("v", 1) < 2 for t in self.desk.trades):
+            for s in symbols:                                       # fiches d'une version d'avant : completees (V24) ou refaites avec la regle mesuree (V68)
+                if any(t["symbol"] == s and self.desk.outdated(t) for t in self.desk.trades):
                     self.desk.backfill(s, service.all_m5(s), now)
             self.desk.run_cycle(sigs, m5s, now)
             service.errors.pop("idees", None)
@@ -1354,7 +1357,7 @@ class App:
         return {"configured": bool(c.update_token), "auto": c.update_auto, "repo": c.update_repo, "branch": c.update_branch, "minutes": c.update_minutes,
                 "tokenHint": ("..." + c.update_token[-4:]) if c.update_token else "", "installed": u.installed(), "git": u.is_git(), "supervised": self.updates_on,
                 "boot": self.boot, "justUpdated": just, "rolledBack": st.get("rolledBack"), "launchers": sorted(p.name for p in lan.iterdir()) if lan.is_dir() else [],
-                **{k: self.upd[k] for k in ("state", "latest", "newer", "lastCheck", "error", "result")}}
+                **{k: self.upd.get(k) for k in ("state", "latest", "newer", "note", "lastCheck", "error", "result")}}
 
     def update_check(self, install: bool | None = None) -> dict:
         """Verifie la derniere version ; l'installe si `install` (ou, par defaut, si la mise a jour automatique est active), puis relance le terminal."""
@@ -1366,12 +1369,13 @@ class App:
             try:
                 r = u.check()
                 unknown = not r["installed"].get("sha")
-                self.upd.update(latest=r["latest"], newer=r["newer"], lastCheck=time.time(),
-                                state=("version installée inconnue : à comparer" if unknown else "mise à jour disponible") if r["newer"] else "à jour")
-                if r["newer"] and (self.cfg.update_auto if install is None else install):
+                self.upd.update(latest=r["latest"], newer=r["newer"], note=r["note"], lastCheck=time.time(),
+                                state=("version installée inconnue : à comparer" if unknown else "mise à jour disponible") if r["newer"] else
+                                "dernière version mise de côté" if r["why"] == "crashed" else "à jour")
+                if (r["newer"] and (self.cfg.update_auto if install is None else install)) or (r["why"] == "crashed" and install):   # V68 : un clic peut reessayer
                     self.upd["state"] = "installation…"
                     res = u.apply(r["latest"])
-                    self.upd.update(result=res, newer=False, state="installée : redémarrage…" if res["restart"] else "à jour")
+                    self.upd.update(result=res, newer=False, note="", state="installée : redémarrage…" if res["restart"] else "à jour")
                     if res["restart"]:
                         self.request_restart()
             except UpdateError as e:
@@ -1433,7 +1437,7 @@ class App:
         expect = {}
         for s in syms:
             try:
-                expect[s] = reports_mod.terminal_expect(self.service.report_dirs, s)
+                expect[s] = reports_mod.div_expect(self.service.report_dirs, s) or reports_mod.terminal_expect(self.service.report_dirs, s)
             except Exception:
                 expect[s] = None
         prices = {s: self.service.last_price(s) for s in syms}

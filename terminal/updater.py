@@ -1,20 +1,25 @@
 """Mise a jour automatique du terminal depuis GitHub (V11), sans fermer la fenetre.
 
 Principe :
-  1. toutes les 30 minutes, le terminal demande a l'API GitHub le dernier commit de la branche suivie (« auto » = la branche la plus recemment mise a jour qui
-     contient le terminal) ;
-  2. s'il est plus recent que la version installee : telechargement de l'archive, CONTROLES (fichiers essentiels presents, tout le code Python se compile, les modules
+  1. toutes les 30 minutes, le terminal demande a l'API GitHub le dernier commit de la branche suivie (« auto » = la branche qui porte la version la plus haute
+     du terminal ; a version egale, la plus recemment mise a jour) ;
+  2. V68 : c'est le NUMERO DE VERSION (VERSION, dans server.py) qui decide. Une version plus basse que celle du dossier n'est jamais installee (avant, un simple
+     commit sur une vieille branche faisait revenir le terminal des dizaines de versions en arriere) ; une version qui a plante au demarrage n'est pas
+     reinstallee toute seule (avant : installation, plantage, retour arriere, en boucle). A version egale, le commit le plus recent est installe ;
+  3. telechargement de l'archive, CONTROLES (fichiers essentiels presents, tout le code Python se compile, les modules
      principaux s'importent dans un processus a part), SAUVEGARDE de la version actuelle, remplacement des fichiers ;
-  3. le terminal redemarre tout seul (run.py le relance, la page du navigateur se recharge). Si la nouvelle version plante au demarrage, run.py remet la
+  4. le terminal redemarre tout seul (run.py le relance, la page du navigateur se recharge). Si la nouvelle version plante au demarrage, run.py remet la
      sauvegarde en place et relance l'ancienne version.
 Ne sont JAMAIS touches : data_local/ (tes donnees, journaux, rapports), .env (tes reglages et jetons), .update/ (sauvegarde). Les lanceurs (.bat / .command) en cours
 d'utilisation ne sont pas remplaces pendant que le terminal tourne (Windows lit le .bat au fil de l'eau) : la nouvelle copie attend dans .update/lanceurs/.
 Depot public : aucun jeton necessaire (60 requetes par heure, les commits deja vus sont gardes en memoire) ; s'il redevient prive : jeton GitHub en LECTURE SEULE
 (Reglages -> Mises a jour), garde dans .env. Bibliotheque standard uniquement."""
 from __future__ import annotations
+import base64
 import json
 import os
 import py_compile
+import re
 import shutil
 import subprocess
 import sys
@@ -35,10 +40,27 @@ LAUNCHERS = {"Lancer-Terminal-Windows.bat", "Lancer-Terminal-Mac.command"}
 REQUIRED = ("run.py", "server.py", "service.py", "config.py", "updater.py", "web/index.html")
 RESTART_CODE = 3                                                 # code de sortie : « relance-moi »
 MAX_ZIP = 300 * 1024 * 1024
+AUTO_LOOK = 12                                                   # V68 : branches regardees en mode « auto », de la plus recente a la plus ancienne
+VERSION_LINE = re.compile(r"""^VERSION\s*=\s*["'](\d+(?:\.\d+)*)["']""", re.M)
 
 
 class UpdateError(Exception):
     pass
+
+
+class NotFound(UpdateError):
+    """V68 : GitHub repond « introuvable » (a ne pas confondre avec une panne : une branche sans reponse n'est pas une branche sans terminal)."""
+
+
+def version_of(text: str) -> str | None:
+    """V68 : numero de version ecrit dans server.py (« VERSION = "68" ») ; None s'il n'y est pas."""
+    m = VERSION_LINE.search(text or "")
+    return m.group(1) if m else None
+
+
+def version_key(v: str | None) -> tuple:
+    """« 25.3 » -> (25, 3), « 68 » -> (68,) : se comparent comme des numeros de version. Inconnu : (), plus petit que tout."""
+    return tuple(int(x) for x in v.split(".")) if v else ()
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -86,9 +108,16 @@ class Updater:
         tmp.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
         os.replace(tmp, self.state_path)
 
+    def version(self) -> str | None:
+        """V68 : numero de version des fichiers du dossier (vrai meme si le terminal a ete installe a la main)."""
+        try:
+            return version_of((self.root / "server.py").read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            return None
+
     def installed(self) -> dict:
         st = self.state()
-        return {k: st.get(k) for k in ("sha", "branch", "date", "message", "installedAt")}
+        return {**{k: st.get(k) for k in ("sha", "branch", "date", "message", "installedAt")}, "version": self.version()}
 
     def is_git(self) -> bool:
         return (self.root / ".git").exists() or (self.root.parent / ".git").exists()
@@ -121,7 +150,7 @@ class Updater:
             if e.code in (401, 403):
                 raise UpdateError("GitHub refuse l'accès : jeton absent, expiré ou sans droit de lecture sur le dépôt (Réglages → Mises à jour)") from e
             if e.code == 404:
-                raise UpdateError("introuvable sur GitHub : dépôt privé sans jeton, ou nom de dépôt / de branche inexact") from e
+                raise NotFound("introuvable sur GitHub : dépôt privé sans jeton, ou nom de dépôt / de branche inexact") from e
             raise UpdateError(f"GitHub a répondu HTTP {e.code}") from e
         except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
             raise UpdateError(f"GitHub injoignable ({type(e).__name__})") from e
@@ -134,7 +163,7 @@ class Updater:
         except ValueError as e:
             raise UpdateError("réponse GitHub illisible") from e
 
-    # un commit ne change jamais : sa date, son message et la presence du terminal sont gardes sur disque (sans jeton, GitHub n'accepte que 60 requetes par heure)
+    # un commit ne change jamais : sa date, son message, la presence et la version du terminal sont gardes sur disque (sans jeton, GitHub n'accepte que 60 requetes par heure)
     def _cache(self) -> dict:
         try:
             return json.loads((self.dir / "commits.json").read_text(encoding="utf-8"))
@@ -163,26 +192,26 @@ class Updater:
             self._cache_put(out["sha"], date=out["date"], message=out["message"])
         return out
 
-    def _has_terminal(self, ref: str, sha: str | None = None) -> bool:
-        hit = self._cache().get(sha) if sha else None
-        if hit and "terminal" in hit:
-            return hit["terminal"]
+    def _about(self, sha: str) -> dict:
+        """V68 : {terminal, version} d'un commit, en une seule requete (server.py). Seul « introuvable » veut dire « pas de terminal » : une panne
+        de GitHub remonte telle quelle, elle n'est pas gardee en memoire."""
+        hit = self._cache().get(sha) or {}
+        if hit.get("terminal") is False or "version" in hit:
+            return {"terminal": hit.get("terminal", True), "version": hit.get("version")}
         try:
-            self._req(f"/repos/{self.repo}/contents/{self.subdir + '/' if self.subdir else ''}run.py?ref={urllib.parse.quote(sha or ref, safe='')}")
-            ok = True
-        except UpdateError as e:
-            if "limite" in str(e) or "injoignable" in str(e):
-                raise
-            ok = False
-        if sha:
-            self._cache_put(sha, terminal=ok)
-        return ok
+            r = self._req(f"/repos/{self.repo}/contents/{self.subdir + '/' if self.subdir else ''}server.py?ref={urllib.parse.quote(sha, safe='')}")
+            out = {"terminal": True, "version": version_of(base64.b64decode(r.get("content") or "").decode("utf-8", "replace"))}
+        except NotFound:
+            out = {"terminal": False, "version": None}
+        self._cache_put(sha, **out)
+        return out
 
     def latest(self) -> dict:
-        """Dernier commit de la branche suivie : {sha, date, message, branch}. En mode « auto » : la branche la plus recemment mise a jour qui contient le terminal."""
+        """Dernier commit de la branche suivie : {sha, date, message, branch, version, terminal}. En mode « auto » : la branche qui porte la version la plus
+        haute du terminal ; a version egale, la plus recemment mise a jour."""
         if self.branch != "auto":
             c = self._commit(self.branch)
-            return {**c, "branch": self.branch}
+            return {**c, "branch": self.branch, **(self._about(c["sha"]) if c.get("sha") else {})}
         branches = self._req(f"/repos/{self.repo}/branches?per_page=100")
         cands = []
         for b in branches if isinstance(branches, list) else []:
@@ -191,19 +220,42 @@ class Updater:
                 c = self._commit(sha)
                 cands.append({**c, "branch": b.get("name")})
         cands.sort(key=lambda c: c.get("date") or "", reverse=True)
+        found = []
         for c in cands:
-            if self._has_terminal(c["branch"], c.get("sha")):
-                return c
-        raise UpdateError("aucune branche du dépôt ne contient le terminal")
+            about = self._about(c["sha"])
+            if about["terminal"]:
+                found.append({**c, **about})
+                if len(found) >= AUTO_LOOK:
+                    break
+        if not found:
+            raise UpdateError("aucune branche du dépôt ne contient le terminal")
+        return max(found, key=lambda c: (version_key(c["version"]), c.get("date") or ""))
+
+    def refusal(self, lat: dict, inst: dict) -> tuple | None:
+        """V68 : pourquoi la version publiee `lat` ne doit pas remplacer celle du dossier : (code, explication), ou None si elle est plus recente."""
+        if not lat.get("sha") or lat["sha"] == inst.get("sha"):
+            return ("same", "")
+        where, mine, theirs = f"branche « {lat.get('branch')} »", inst.get("version"), lat.get("version")
+        if lat.get("terminal") is False:
+            return ("absent", f"La {where} ne contient pas le terminal : rien n'est installé.")
+        if mine and not theirs:
+            return ("unreadable", f"Le numéro de version publié sur la {where} est illisible : par prudence, rien n'est installé.")
+        if mine and version_key(theirs) < version_key(mine):
+            return ("older", f"La version publiée sur la {where} (V{theirs}) est plus ancienne que la tienne (V{mine}) : elle n'est pas installée."
+                    + ("" if self.branch == "auto" else " Pour recevoir les nouvelles versions, écris « auto » dans « Branche suivie »."))
+        same = version_key(theirs) == version_key(mine)
+        if same and inst.get("date") and lat.get("date") and lat["date"] < inst["date"]:
+            return ("older", f"La {where} est plus ancienne que ce qui est installé : rien n'est installé.")
+        if (self.state().get("rolledBack") or {}).get("sha") == lat["sha"]:
+            return ("crashed", f"La dernière version publiée{f' (V{theirs})' if theirs else ''} s'est arrêtée en erreur sur ton ordinateur : elle n'est pas réinstallée toute seule, "
+                    "le terminal attend la suivante. « Installer maintenant » permet de la réessayer.")
+        return None
 
     def check(self) -> dict:
-        """{installed, latest, newer} ; ne modifie rien."""
-        inst = self.installed()
-        lat = self.latest()
-        newer = lat.get("sha") != inst.get("sha")
-        if newer and inst.get("date") and lat.get("date") and lat["date"] < inst["date"]:
-            newer = False                                        # la branche suivie est plus ancienne que ce qui est installe : on ne recule pas
-        return {"installed": inst, "latest": lat, "newer": bool(newer and lat.get("sha"))}
+        """{installed, latest, newer, why: code ou None, note: explication} ; ne modifie rien."""
+        inst, lat = self.installed(), self.latest()
+        no = self.refusal(lat, inst)
+        return {"installed": inst, "latest": lat, "newer": no is None, "why": no[0] if no else None, "note": no[1] if no else ""}
 
     # ------------------------------------------------------------ installation
     def _stage(self, data: bytes) -> Path:
@@ -243,6 +295,9 @@ class Updater:
         miss = [r for r in REQUIRED if not (stage / r).is_file()]
         if miss:
             raise UpdateError("version incomplète (manque : " + ", ".join(miss) + ")")
+        mine, theirs = self.version(), version_of((stage / "server.py").read_text(encoding="utf-8", errors="replace"))
+        if mine and version_key(theirs) < version_key(mine):          # V68 : dernier garde-fou, sur les fichiers reellement telecharges
+            raise UpdateError(f"la version téléchargée ({'V' + theirs if theirs else 'numéro illisible'}) est plus ancienne que la tienne (V{mine}) : rien n'a été installé")
         errs = []
         with tempfile.TemporaryDirectory() as tmp:
             for p in stage.rglob("*.py"):

@@ -153,7 +153,7 @@ class Config:
     update_auto: bool = True
     update_repo: str = "Quantherself-max/DEV-claude"
     sync_dir: str = ""                   # V36 : dossier synchronisé (iCloud, Google Drive, OneDrive, Dropbox) : mêmes réglages sur tous tes ordinateurs
-    update_branch: str = "auto"           # « auto » = la branche la plus recemment mise a jour qui contient le terminal
+    update_branch: str = "auto"           # « auto » = la branche qui porte la version la plus haute du terminal (V68)
     update_token: str = ""                # jeton GitHub en LECTURE SEULE (depot prive)
     update_minutes: int = 30
     update_api: str = "https://api.github.com"

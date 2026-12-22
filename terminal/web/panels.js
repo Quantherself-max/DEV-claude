@@ -1483,7 +1483,7 @@ class Panel {
     const ctx = this.ctx, plotW = this.kind === 'main' && this.rightLimit ? Math.max(200, this.rightLimit) : L.plotW, Y = v => this.series.priceToCoordinate(v);
     const fmt = LT.fmtP, sp = (v, e) => { const x = (v / e - 1) * 100; return (x > 0 ? '+' : '') + LT.num(x) + ' %'; };
     const STATUS = {pending: 'ordre en attente', active: 'en position', tp1: 'objectif 1 atteint'};
-    const RES = {stop: 'stop touché', tp1_be: 'objectif 1 puis sortie à l\'entrée', tp2: 'objectif 2 atteint', missed: 'objectif atteint sans exécution',
+    const RES = {stop: 'stop touché', tp: 'objectif atteint', timeout: 'fin de la durée prévue', late: 'partie trop tard', nodata: 'fin non suivie', tp1_be: 'objectif 1 puis sortie à l\'entrée', tp2: 'objectif 2 atteint', missed: 'objectif atteint sans exécution',
       expired: 'expirée sans exécution', expired_active: 'suivi arrêté', switch: 'fermée', switch_cancel: 'annulée'};
     const labels = [];
     plans.forEach(p => {
@@ -1521,12 +1521,12 @@ class Panel {
       const who = buy ? 'ACHAT' : 'VENTE', when = live ? '' : LT.parisAt(p.created);
       const head = live ? `${who} DU MOMENT · pas envoyée, bouge` :
         done ? `${who} ${when} · terminée : ${RES[p.result] || p.result}` :
-        `${who} ${when} · ${STATUS[p.status] || p.status}${p.sentOk ? '' : ' · Telegram non confirmé'}`;
+        `${who} ${when} · ${STATUS[p.status] || p.status}${p.until ? ` jusqu'au ${LT.parisAt(p.until)} au plus` : ''}${p.sentOk ? '' : ' · Telegram non confirmé'}`;
       const c = col => live ? '#8a90a0' : col;
       labels.push({y: ye, col: c('#5ab0ff'), text: `${head} · entrée ${fmt(p.entry)}`, fade, live});
       if (!done) {
         labels.push({y: ys, col: c('#ff6b6b'), text: `Stop ${fmt(p.stop)} (${sp(p.stop, p.entry)})`, fade, live});
-        labels.push({y: y1, col: c('#3ddc97'), text: `Objectif 1 ${fmt(p.tp1)} (${sp(p.tp1, p.entry)})`, fade, live});
+        labels.push({y: y1, col: c('#3ddc97'), text: `${p.solo ? 'Objectif' : 'Objectif 1'} ${fmt(p.tp1)} (${sp(p.tp1, p.entry)})`, fade, live});
         if (y2 != null) labels.push({y: y2, col: c('#3ddc97'), text: `Objectif 2 ${fmt(p.tp2)} (${sp(p.tp2, p.entry)})`, fade, live});
       }
     });

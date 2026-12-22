@@ -68,8 +68,8 @@ const Overview = (() => {
     if (o.week) {
       const w = o.week, st = o.tradeStats || {};
       top += card('Idées de trade', `<div class="hero"><div class="big neu" style="font-size:24px">${w.sent}/${w.cap}</div><div class="muted small">envoyées cette semaine</div></div>` +
-        ((o.openTrades || []).length ? o.openTrades.map(t => `<div class="muted small"><b class="${t.side === 'long' ? 'up' : 'dn'}">${t.side === 'long' ? 'ACHAT' : 'VENTE'}</b> ${esc(t.symbol)} ${fmtP(t.entry)} · ${t.status === 'pending' ? 'ordre en attente' : t.status === 'tp1' ? 'objectif 1 atteint' : 'position ouverte'}</div>`).join('') : '<div class="muted small">Aucune idée ouverte.</div>') +
-        (st.ideas ? `<div class="muted small" style="margin-top:4px">Total : ${st.ideas} idées · stop ${st.stop} · objectif 2 ${st.tp2}</div>` : '') +
+        ((o.openTrades || []).length ? o.openTrades.map(t => `<div class="muted small"><b class="${t.side === 'long' ? 'up' : 'dn'}">${t.side === 'long' ? 'ACHAT' : 'VENTE'}</b> ${esc(t.symbol)} ${fmtP(t.entry)} · ${t.status === 'pending' ? 'ordre en attente' : t.status === 'tp1' ? 'objectif 1 atteint' : 'position ouverte' + (t.until ? `, jusqu'au ${LT.parisAt(t.until)} au plus` : '')}</div>`).join('') : '<div class="muted small">Aucune idée ouverte.</div>') +
+        (st.ideas ? `<div class="muted small" style="margin-top:4px">Total : ${st.ideas} idées · objectif ${(st.tp || 0) + (st.tp1_be || 0) + (st.tp2 || 0)} · stop ${st.stop} · fin de durée ${st.timeout || 0}</div>` : '') +
         `<div class="biasline">${LT.biasHtml(o.bias)}</div>`);
     }
     top += card('Santé', `<div class="muted small">Flux prix : ${feed && feed.trades && feed.trades.connected ? '<span class="up">connecté</span>' : '<span class="dn">hors ligne</span>'}<br>Flux liquidations : ${feed && feed.liqs && feed.liqs.connected ? '<span class="up">connecté</span>' : '<span class="dn">hors ligne</span>'}<br>Sources externes : ${srcErr.length ? '<span class="dn">' + srcErr.length + ' en erreur</span>' : '<span class="up">OK</span>'}${errs.length ? '<br><span class="dn">' + errs.length + ' erreur(s) serveur</span>' : ''}</div>`);

@@ -22,7 +22,8 @@ const History = (() => {
   const PHOUR = new Intl.DateTimeFormat('fr-FR', {timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit'});
   const when = ms => ms ? PARIS.format(new Date(ms)).replace(',', '').replace(':', 'h') : '-';
   const SIDE = {long: 'Achat', short: 'Vente'};
-  const KIND = {rebond: 'rebond sur une zone', reprise: 'reprise après une mèche'};
+  const KIND = {rebond: 'rebond sur une zone', reprise: 'reprise après une mèche', divergence: 'divergence', flux: 'flux'};
+  const goal = t => t.solo ? 'objectif' : 'objectif 1';                 // V68 : un seul objectif depuis la V31
   const sym = s => String(s || '').replace('USDT', '');
   const cls = v => v > 0 ? 'up' : v < 0 ? 'dn' : '';
   const money = r => riskUsd > 0 && r != null ? (r > 0 ? '+' : r < 0 ? '−' : '') + Math.round(Math.abs(r * riskUsd)).toLocaleString('fr-FR') + ' $' : '';
@@ -95,7 +96,7 @@ const History = (() => {
     const m = money(s.r);
     const pend = d.trades.filter(t => t.mode !== 'alerte' && t.status === 'pending').length;
     return `${kp('Idées envoyées', s.n || 0, `${s.filled || 0} exécutées${s.n ? ' (' + pct(s.fillRate) + ')' : ''} · ${s.open || 0} en cours${pend ? ' dont ' + pend + ' en attente' : ''}`)}
-        ${kp('Idées gagnantes', s.decided ? pct(s.winRate) : '-', s.decided ? `${s.wins} sur ${s.decided} terminées (objectif 1 atteint avant le stop)` : 'aucune idée terminée')}
+        ${kp('Idées gagnantes', s.decided ? pct(s.winRate) : '-', s.decided ? `${s.wins} sur ${s.decided} terminées avec un gain` : 'aucune idée terminée')}
         ${kp('Résultat total', s.decided ? sg(s.r) : '-', s.decided ? `fois le risque pris${m ? ' = <b class="' + cls(s.r) + '">' + m + '</b>' : ''} · ${sg(s.avg)} en moyenne par idée` : 'en fois le risque pris', cls(s.r))}
         ${kp('Pire passage', s.decided ? (s.maxDrawdown > 0 ? '−' + num(s.maxDrawdown, 2) : '0') : '-', s.decided ? `fois le risque perdu du plus haut au plus bas de la courbe${riskUsd > 0 && s.maxDrawdown > 0 ? ' (' + money(-s.maxDrawdown) + ')' : ''} · plus longue série de pertes : ${s.lossStreak}` : 'du plus haut au plus bas de la courbe', s.maxDrawdown > 0 ? 'dn' : '')}
         ${kp('Durée moyenne', s.avgHold != null ? dur(s.avgHold) : '-', `en position (de l'entrée à la sortie)${s.avgFill != null ? ' · ordre exécuté ' + dur(s.avgFill) + ' après l\'envoi en moyenne' : ''}`)}
@@ -162,7 +163,7 @@ const History = (() => {
     h += `<b class="lk stop" style="left:${X(-1)}%"></b><b class="lk entry" style="left:${X(0)}%"></b><b class="lk tp" style="left:${X(rr1)}%"></b>`;
     if (rr2) h += `<b class="lk tp" style="left:${X(rr2)}%"></b>`;
     if (rres != null) h += `<em class="${t.r == null ? 'live' : cls(rres) || 'zero'}" style="left:${X(rres)}%"></em>`;
-    const tip = `stop −1 · entrée 0 · objectif 1 ${sg(rr1)}${rr2 ? ' · objectif 2 ' + sg(rr2) : ''}${rb != null ? ' · au mieux ' + sg(rb) : ''}${rw != null ? ' · au pire ' + sg(rw) : ''}${rres != null ? ' · résultat ' + sg(rres) : ''} (en fois le risque)`;
+    const tip = `stop −1 · entrée 0 · ${goal(t)} ${sg(rr1)}${rr2 ? ' · objectif 2 ' + sg(rr2) : ''}${rb != null ? ' · au mieux ' + sg(rb) : ''}${rw != null ? ' · au pire ' + sg(rw) : ''}${rres != null ? ' · résultat ' + sg(rres) : ''} (en fois le risque)`;
     return h + `</div><div class="ladcap" title="${esc(tip)}">${rb != null ? `au mieux <span class="up">${sg(rb, 1)}</span> · au pire <span class="dn">${sg(rw, 1)}</span>` : '<span class="muted">trajet non enregistré</span>'}</div>`;
   }
   function resultCell(t) {
@@ -183,7 +184,7 @@ const History = (() => {
   function timeCell(t) {
     if (t.status === 'pending') return `<span class="muted">valable jusqu'au ${when(t.validUntil)}</span>`;
     if (!t.filledAt) return '<span class="muted">-</span>';
-    return `${t.status === 'closed' ? '' : 'depuis '}${dur(t.held)}`;
+    return `${t.status === 'closed' ? '' : 'depuis '}${dur(t.held)}${t.status !== 'closed' && t.until ? `<div class="muted">fin au plus tard le ${when(t.until)}</div>` : ''}`;
   }
   function rowHtml(t) {
     const on = openIds.has(t.id);
@@ -192,7 +193,7 @@ const History = (() => {
     const flip = (t.hedgeOf || []).length ? '<small class="amb">couverture</small>' : t.flipFrom || (t.switchFrom || []).length ? '<small class="amb">changement de sens</small>'
       : t.result === 'switch' || t.result === 'switch_cancel' ? '<small class="amb">remplacée par une idée plus forte</small>' : '';
     return `<tr class="hrow${on ? ' on' : ''}" data-tid="${esc(t.id)}"><td><span class="chev">${on ? '▾' : '▸'}</span> ${when(t.created)}</td><td><b>${esc(sym(t.symbol))}</b></td><td>${what}${flip}</td>
-      <td class="r">${num(t.score, 0)}</td><td class="small">entrée ${px(t.entry)}<div class="muted">stop ${px(t.stop)} · objectifs ${px(t.tp1)}${t.tp2 ? ' / ' + px(t.tp2) : ''}</div></td>
+      <td class="r">${num(t.score, 0)}</td><td class="small">entrée ${px(t.entry)}<div class="muted">stop ${px(t.stop)} · ${t.tp2 ? 'objectifs' : 'objectif'} ${px(t.tp1)}${t.tp2 ? ' / ' + px(t.tp2) : ''}</div></td>
       <td class="ladcell">${ladder(t)}</td><td>${resultCell(t)}</td><td class="small">${timeCell(t)}</td></tr>`
       + (on ? `<tr class="hdet" data-det="${esc(t.id)}"><td colspan="8">${fiche(t)}</td></tr>` : '');
   }
@@ -247,7 +248,7 @@ const History = (() => {
     if (det.error) return `<div class="fchart"><div class="dn small">Trajet indisponible : ${esc(det.error)}</div></div>`;
     const legend = [['entry', 'entrée'], ['stop', 'stop'], ['tp', 'objectifs'], ['zone', 'zone de l\'idée'], ['pos', 'période en position']]
       .map(([k, l]) => `<span class="lg ${k}"><i></i>${l}</span>`).join('') +
-      '<span class="lg mk"><b class="up">▲</b> meilleur moment <b class="dn">▼</b> pire moment <b>●</b> envoi, exécution, objectif 1, fin (survole les marques)</span>';
+      '<span class="lg mk"><b class="up">▲</b> meilleur moment <b class="dn">▼</b> pire moment <b>●</b> envoi, entrée, objectif, fin (survole les marques)</span>';
     return `<div class="fchart"><div class="fhead">Trajet du prix <small>bougies de ${esc(det.barWord)} · heure de Paris${det.source && det.source.indexOf('1 heure') === 0 ? ' · bougies 5 minutes plus conservées pour cette période' : ''}</small></div>
       <div class="tchart" id="tc-${esc(id)}"></div><div class="flegend">${legend}</div>
       ${(det.after || []).length ? `<div class="fafter"><span class="lt">Et ensuite ?</span> ${det.after.map(esc).join(' ')}</div>` : ''}</div>`;
@@ -315,7 +316,7 @@ const History = (() => {
       svg('rect', {x: x - cw / 2, y: Y(Math.max(b[1], b[4])), width: cw, height: Math.max(1, Math.abs(Y(b[1]) - Y(b[4]))), class: up ? 'cb up' : 'cb dn'}, g);
     });
     // niveaux : trait plein pendant la vie de l'idee, pointille avant et apres
-    const lv = [['entry', L.entry, 'Entrée'], ['stop', L.stop, 'Stop'], ['tp', L.tp1, 'Objectif 1'], ['tp', L.tp2, 'Objectif 2']].filter(x => x[1] != null);
+    const lv = [['entry', L.entry, 'Entrée'], ['stop', L.stop, 'Stop'], ['tp', L.tp1, t.solo ? 'Objectif' : 'Objectif 1'], ['tp', L.tp2, 'Objectif 2']].filter(x => x[1] != null);
     lv.forEach(([k, v]) => {
       svg('line', {x1: m.l, x2: W - m.r, y1: Y(v), y2: Y(v), class: 'tl ' + k + ' faint'}, g);
       svg('line', {x1: X(t.created), x2: X(end), y1: Y(v), y2: Y(v), class: 'tl ' + k}, g);
@@ -377,7 +378,7 @@ const History = (() => {
     return `<h2>Ce qui marche, ce qui ne marche pas <small>résultats par catégorie, en fois le risque</small></h2>
       <div class="hfilters">${seg('hg', g.key, gs.map(x => [x.key, x.title]))}</div>
       <div class="scroll"><table class="bttab vt"><thead><tr><th>${esc(g.title)}</th><th class="r">Idées</th><th class="r">Exécutées</th><th class="r">Terminées</th><th class="r">Gagnantes</th><th class="r">Résultat total</th><th class="r">Moyenne par idée terminée</th></tr></thead><tbody>${rows}</tbody></table></div>
-      <div class="muted small">${small ? 'Moins de 10 idées terminées dans une catégorie : c\'est une anecdote, pas une preuve. ' : ''}Une idée « terminée » a été exécutée puis s'est conclue (stop, objectif 1 puis équilibre, objectif 2). Les frais ne sont pas comptés.</div>`;
+      <div class="muted small">${small ? 'Moins de 10 idées terminées dans une catégorie : c\'est une anecdote, pas une preuve. ' : ''}Une idée « terminée » a été exécutée puis s'est conclue (objectif, stop, ou fin de la durée prévue). Les frais ne sont pas comptés.</div>`;
   }
   function renderGroups() {
     const el = document.getElementById('histGroups');
@@ -391,7 +392,7 @@ const History = (() => {
     const syms = Object.keys(ex).filter(k => ex[k]);
     const rows = syms.map(k => {
       const e = ex[k], live = pairRows.find(r => r.label === sym(k));
-      return `<tr><td><b>${esc(sym(k))}</b>${e.proxy ? ' <span class="muted small">(rapport du bitcoin : pas de rapport pour cette paire)</span>' : ''}</td>
+      return `<tr><td><b>${esc(sym(k))}</b>${e.proxy ? ` <span class="muted small">(${e.kind === 'div' ? 'SOL, BTC et ETH ensemble' : 'rapport du bitcoin'} : pas de rapport pour cette paire)</span>` : ''}</td>
         <td class="r">${pct(e.winRate)} <span class="muted small">sur ${e.n}</span></td><td class="r ${cls(e.expR)}">${sg(e.expR)}</td>
         <td class="r">${e.recent ? `${pct(e.recent.winRate)} · <span class="${cls(e.recent.expR)}">${sg(e.recent.expR)}</span> <span class="muted small">(${esc(e.recent.label)}, ${e.recent.n} idées)</span>` : '-'}</td>
         <td class="r">${live && live.decided ? `${pct(live.winRate)} <span class="muted small">sur ${live.decided}</span>` : '<span class="muted">aucune</span>'}</td><td class="r ${live ? cls(live.avg) : ''}">${live && live.decided ? sg(live.avg) : '-'}</td></tr>`;
@@ -401,7 +402,9 @@ const History = (() => {
     if (!rows && !cl) return '';
     return `<section class="card"><h2>Ce que le terminal attendait, et ce qui est arrivé</h2>
       ${rows ? `<div class="scroll"><table class="bttab vt"><thead><tr><th>Paire</th><th class="r">Backtest : idées gagnantes</th><th class="r">Backtest : moyenne par idée</th><th class="r">Backtest, période récente</th><th class="r">En réel : gagnantes</th><th class="r">En réel : moyenne par idée</th></tr></thead><tbody>${rows}</tbody></table></div>
-      <div class="muted small">Backtest : mêmes règles rejouées sur l'historique de la paire (${syms.map(k => esc(ex[k].label)).join(', ')}), frais comptés et sortie forcée après 72 heures. En réel : idées vraiment envoyées par ce terminal, sans frais, suivies 7 jours. Si le réel reste loin du backtest après une trentaine d'idées, c'est un signal à prendre au sérieux.</div>` : ''}
+      <div class="muted small">${syms.every(k => ex[k].kind === 'div')
+        ? 'Backtest : la mesure des divergences en journalier depuis 2022 (toute la position sort à l\'objectif, au stop, ou après 10 jours), frais comptés. En réel : idées vraiment envoyées par ce terminal, à leur prix d\'envoi, suivies avec exactement la même règle, sans les frais.'
+        : `Backtest : mêmes règles rejouées sur l'historique de la paire (${syms.map(k => esc(ex[k].label)).join(', ')}), frais comptés. En réel : idées vraiment envoyées par ce terminal, sans frais.`} Si le réel reste loin du backtest après une trentaine d'idées, c'est un signal à prendre au sérieux.</div>` : ''}
       ${cl ? `<ul class="btnotes">${cl}</ul>` : '<div class="muted small">Les chances annoncées à l\'envoi sont enregistrées depuis le journal détaillé (V24) : la comparaison apparaîtra avec les prochaines idées.</div>'}</section>`;
   }
 
@@ -429,8 +432,10 @@ const History = (() => {
       d.direction === 'short' ? 'Vente seulement : les configurations d\'achat arrivent comme « alertes pour tes shorts », hors quota.' : 'Achats et ventes (réglage recommandé).';
     return `<section class="card"><h2>Comment lire cette page</h2><ul class="btnotes">
       <li><b>« Fois le risque »</b> : l'unité de tous les résultats. Le risque, c'est la distance entre l'entrée et le stop. Un stop touché coûte 1 fois le risque ; +2 fois le risque veut dire que tu gagnes deux fois ce que tu aurais perdu au stop. Indique en haut la somme que tu risques par idée pour lire les résultats en dollars.</li>
-      <li><b>Gestion suivie par le terminal</b> : la moitié de la position est encaissée à l'objectif 1 et le stop remonte à l'entrée ; l'autre moitié sort à l'objectif 2, ou à l'entrée si le prix revient. D'où « objectif 1 atteint puis sortie à l'équilibre » = la moitié de l'objectif 1 (gagnante, sans perte possible sur le reste).</li>
-      <li><b>Sans résultat</b> : « objectif atteint sans exécution » (l'ordre n'a jamais été touché, le terminal ne court pas après le prix) et « expirée » valent 0. « Suivi arrêté après 7 jours » n'est pas compté : la gestion te revient.</li>
+      <li><b>Gestion suivie par le terminal</b> : exactement celle de la mesure. Toute la position sort à l'objectif, ou au stop ; si ni l'un ni l'autre n'est touché, elle sort au prix du marché à la fin de la durée prévue (10 jours après la clôture du signal en journalier), en gain ou en perte.</li>
+      <li><b>Anciennes idées à deux objectifs</b> (avant les divergences) : la moitié encaissée à l'objectif 1, le stop remonté à l'entrée, l'autre moitié à l'objectif 2 ou à l'entrée ; suivies 7 jours.</li>
+      <li><b>Sans résultat</b> : « envoyée trop tard » (le stop ou l'objectif avait déjà été touché à l'envoi) et « fin non suivie » (terminal éteint plus de 70 jours) ne sont pas comptées. Un ordre jamais exécuté vaut 0.</li>
+      <li><b>Journal refait par la version 68</b> : les divergences envoyées avant étaient suivies avec l'ancienne gestion. Leur suivi a été rejoué avec la règle mesurée ; chaque fiche garde l'ancien résultat, et le journal d'avant est dans <code>trades.avant-v68.json</code>.</li>
       <li><b>Trajet</b> : la barre montre jusqu'où le prix est allé contre toi (rouge) et pour toi (vert) pendant la position, en fois le risque. Traits : stop (−1), entrée (0), objectifs. Point : le résultat (bleu si la position est encore ouverte).</li>
       <li><b>Meilleur et pire moment</b> : le prix le plus favorable et le plus défavorable pendant la position, lus sur les bougies de 5 minutes. Dans une bougie qui touche le stop, l'ordre des mouvements est inconnu : on retient le pire, comme pour le résultat.</li>
       <li><b>Le terminal n'analyse que lorsqu'il tourne</b> (allumé depuis le ${when(d.since)}). Éteint, il n'envoie rien ; au redémarrage, il vérifie ce qui est arrivé aux idées ouvertes pendant son absence (stop, objectifs), sans fabriquer d'idées pour le passé. Pour qu'il tourne 24 heures sur 24 sans ton ordinateur : dossier <code>serveur/</code>.</li>

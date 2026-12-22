@@ -18,6 +18,8 @@ M1_BARS = 4500     # V36 : bougies 1 minute gardées pour les unités 1m (les 25
 DAY = 86_400_000
 OI_DAYS = 29       # Binance ne donne l'OI 5 min que sur ~30 jours
 M5_FINE_DAYS = 70  # bougies 5 min gardees pour les profils de volume du jour, de la semaine et du mois (courants et precedents)
+OI_RETRY = (15_000, 30_000, 60_000, 120_000, 300_000)     # V68 : pauses entre deux demandes de l'interet ouvert quand il ne repond pas
+OI_FRESH = 45 * 60_000    # V68 : au-dela, le dernier interet ouvert connu est trop vieux pour decrire le moment (les releves ont quelques minutes de retard)
 EARLIEST = 1_567_296_000_000      # 2019-09-01 : debut des futures perpetuels Binance (BTC)
 CACHE_VERSION = 3       # V23 : volume en dollars de chaque bougie (VWAP exact) ; V37 : volume acheteur en dollars (delta exact) ; l'ancien cache est retelecharge une fois
 
@@ -52,6 +54,8 @@ class DataStore:
         self.oi_t: list[int] = []                            # memes donnees, triees (recherche par date)
         self.oi_v: list[float] = []
         self.oi_now = None                                   # V37 : (heure ms, OI) à l'instant, plus récent que les relevés 5 min
+        self.oi_error = None                                 # V68 : pourquoi l'interet ouvert manque (None : tout va bien)
+        self._oi_fails, self._oi_next = 0, 0                 # V68 : echecs de suite, et heure (ms) avant laquelle on ne redemande pas
         self.ctx = {"premium": None, "funding": [], "ls_global": [], "ls_top": [], "spot": None,
                     "coinbase": None, "errors": {}}
         self._ctx_due = {"funding": 0.0, "ls": 0.0, "px": 0.0}
@@ -108,8 +112,18 @@ class DataStore:
             d["m1_error"] = None
         except Exception as e:
             d["m1"], d["m1_error"] = None, f"{type(e).__name__}: {str(e)[:120]}"
-        so = (self.oi_t[-1] + M5 + M5) if self.oi_t else now - OI_DAYS * DAY
-        d["oi"] = self.source.open_interest(self.symbol, "5m", so, now)
+        # V68 : une panne de l'interet ouvert (autre adresse que les bougies) n'arrete plus rien : avant, elle figeait aussi les bougies, donc les
+        # niveaux, les alertes et le suivi des idees. Il est redemande de plus en plus rarement ; ce qui manque arrive d'un coup a son retour.
+        d["oi"], d["oi_error"] = [], self.oi_error
+        if now >= self._oi_next:
+            so = (self.oi_t[-1] + M5 + M5) if self.oi_t else now - OI_DAYS * DAY
+            try:
+                d["oi"] = self.source.open_interest(self.symbol, "5m", so, now)
+                d["oi_error"], self._oi_fails, self._oi_next = None, 0, 0
+            except Exception as e:
+                d["oi_error"] = f"{type(e).__name__}: {str(e)[:160]}"
+                self._oi_next = now + OI_RETRY[min(self._oi_fails, len(OI_RETRY) - 1)]
+                self._oi_fails += 1
         try:                                                     # V37 : intérêt ouvert à l'instant (la bougie en cours n'attend plus le relevé 5 min)
             d["oi_now"] = self.source.open_interest_now(self.symbol)
         except Exception:
@@ -134,6 +148,7 @@ class DataStore:
                     self.oi_v.append(v)
         if d.get("oi_now") is not None:
             self.oi_now = d["oi_now"]
+        self.oi_error = d.get("oi_error")
         self.last_refresh = d["now"]
         self.last_error = None
         self._save_cache()
@@ -198,6 +213,10 @@ class DataStore:
                 self.ctx["ls_top"] = tp
             self._ctx_due["ls"] = wall + 900
         self.ctx["errors"] = errs
+
+    def oi_stale(self) -> bool:
+        """V68 : le dernier interet ouvert connu est trop vieux (panne) pour dire quoi que ce soit du moment."""
+        return bool(self.oi_t) and self.source.now_ms() - (self.oi_t[-1] + M5) > OI_FRESH
 
     def forming_h1(self):
         k = self.h1[-1] if self.h1 else None
