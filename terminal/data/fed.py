@@ -19,7 +19,11 @@ DAY = 86_400_000
 # Reunions 2026 publiees par la Fed (mardi-mercredi ; * = avec projections economiques). Sert de repli si la page du calendrier
 # est injoignable ; la page, lue chaque semaine, donne aussi les annees suivantes.
 FOMC_FALLBACK = [(2026, 1, 27, 28, False), (2026, 3, 17, 18, True), (2026, 4, 28, 29, False), (2026, 6, 16, 17, True),
-                 (2026, 7, 28, 29, False), (2026, 9, 15, 16, True), (2026, 10, 27, 28, False), (2026, 12, 8, 9, True)]
+                 (2026, 7, 28, 29, False), (2026, 9, 15, 16, True), (2026, 10, 27, 28, False), (2026, 12, 8, 9, True),
+                 # V69 : calendrier 2027 revise par la Fed le 12 novembre 2026 (celle de decembre est avancee aux 16 et 17 novembre)
+                 (2027, 1, 26, 27, False), (2027, 3, 16, 17, True), (2027, 4, 27, 28, False), (2027, 6, 8, 9, True), (2027, 7, 27, 28, False),
+                 (2027, 9, 14, 15, True), (2027, 11, 16, 17, True), (2028, 1, 25, 26, False)]
+STRATEGY_ONLY = {(2027, 10, 26)}        # V69 : 26 et 27 octobre 2027, reunion de strategie : aucune decision sur le taux, donc hors de la liste
 MONTHS_EN = {m: i + 1 for i, m in enumerate(["january", "february", "march", "april", "may", "june", "july", "august", "september",
                                               "october", "november", "december"])}
 
@@ -28,11 +32,17 @@ def _ms(y, m, d, h=0):
     return int(datetime(y, m, d, h, tzinfo=timezone.utc).timestamp() * 1000)
 
 
+def us_summer(y: int, m: int, d: int) -> bool:
+    """Heure d'ete a Washington : du 2e dimanche de mars au 1er dimanche de novembre (V69 ; sans zoneinfo, absent de Windows sans tzdata)."""
+    sunday = lambda mm, n: 1 + (6 - datetime(y, mm, 1).weekday()) % 7 + 7 * (n - 1)
+    return (3, sunday(3, 2)) <= (m, d) < (11, sunday(11, 1))
+
+
 def meeting(y, m, d1, d2, sep, m2=None):
-    """Reunion : debut et fin (decision le 2e jour vers 14 h a Washington, 18 h ou 19 h UTC)."""
+    """Reunion : debut et fin (decision le 2e jour a 14 h a Washington : 18 h UTC l'ete, 19 h UTC l'hiver)."""
     m2 = m2 or (m if d2 >= d1 else m % 12 + 1)
     y2 = y + 1 if m2 < m else y
-    return {"start": _ms(y, m, d1), "end": _ms(y2, m2, d2), "decision": _ms(y2, m2, d2, 18), "sep": bool(sep)}
+    return {"start": _ms(y, m, d1), "end": _ms(y2, m2, d2), "decision": _ms(y2, m2, d2, 18 if us_summer(y2, m2, d2) else 19), "sep": bool(sep)}
 
 
 def fallback_meetings():
@@ -44,7 +54,7 @@ def clean(fragment: str) -> str:
     s = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", fragment or "", flags=re.S | re.I)
     s = re.sub(r"<br\s*/?>", " ", s, flags=re.I)
     s = re.sub(r"<[^>]+>", " ", s)
-    s = html_mod.unescape(s).replace("\xa0", " ")
+    s = html_mod.unescape(s).replace("\xa0", " ").replace("\u2010", "-").replace("\u2011", "-")       # V69 : « 3‑1/2 » avec un trait d'union insecable
     return re.sub(r"\s+", " ", s).strip()
 
 
@@ -69,7 +79,7 @@ def parse_calendar(page: str) -> list:
             mo, da = clean(mo).lower(), clean(da)
             names = [n for n in (month_num(x) for x in mo.split("/")) if n]
             m = re.match(r"(\d{1,2})\s*[-–]\s*(\d{1,2})(\*)?", da)
-            if not names or not m or "cancel" in da.lower():
+            if not names or not m or "cancel" in da.lower() or "strateg" in da.lower() or (year, names[0], int(m.group(1))) in STRATEGY_ONLY:
                 continue
             d1, d2 = int(m.group(1)), int(m.group(2))
             out.append(meeting(year, names[0], d1, d2, bool(m.group(3)), names[-1] if len(names) > 1 else None))
@@ -169,7 +179,7 @@ def dissents(pars: list) -> list:
     """Membres qui ont vote contre et ce qu'ils preferaient (texte d'origine, anglais)."""
     txt = " ".join(p for p in pars or [] if "voting against" in p.lower())
     out = []
-    for m in re.finditer(r"Voting against (?:this|the) action (?:was|were) (.*?)(?=Voting against|$)", txt):
+    for m in re.finditer(r"Voting against (?:this|the) (?:[a-z]+ ){0,4}action (?:was|were) (.*?)(?=Voting against|Absent and not voting|For media inquiries|$)", txt):      # V69 : « the monetary policy action » depuis juin 2026
         out.append(m.group(1).strip().rstrip("."))
     return out
 

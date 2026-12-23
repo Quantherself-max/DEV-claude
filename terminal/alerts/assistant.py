@@ -80,11 +80,11 @@ HELP = ("Pose-moi n'importe quelle question sur le marché ou sur les analyses d
 # V25 : sans cle API Claude, le bot repond quand meme (il est bien relie au terminal) ; seule la discussion libre demande la cle
 HELP_NOKEY = ("Je suis bien relié à ton terminal : c'est ici que tu reçois les idées de trade (et leur suivi : ordre exécuté, objectifs, stop).\n\n"
               "Commandes : /etat (le terminal en bref), /idees (idées en cours), /aide.\n\n"
-              "Pour me poser des questions libres (« pourquoi le BTC baisse ? »), ajoute une clé API Claude dans le terminal : Réglages → 7. Discussion avec Claude.")
-NO_KEY = ("Message bien reçu, le bot fonctionne. Pour discuter librement avec moi, il faut une clé API Claude (Réglages → 7 du terminal). "
+              "Pour me poser des questions libres (« pourquoi le BTC baisse ? »), ajoute une clé API Claude dans le terminal : Réglages → Discussion Claude.")
+NO_KEY = ("Message bien reçu, le bot fonctionne. Pour discuter librement avec moi, il faut une clé API Claude (dans le terminal : Réglages → Discussion Claude). "
           "Sans clé : /etat (le terminal en bref) et /idees (idées en cours).")
 STRANGER = ("Ce bot est privé : il ne répond qu'au chat id enregistré dans le terminal.\n"
-            "Ton chat id est : {chat}\nSi ce bot est le tien, copie ce nombre dans le terminal : Réglages → 2. Alertes Telegram → chat id, puis Enregistrer.")
+            "Ton chat id est : {chat}\nSi ce bot est le tien, copie ce nombre dans le terminal : Réglages → Telegram → chat id, puis Enregistrer.")
 
 
 def sdk():
@@ -358,12 +358,12 @@ class Assistant:
         if not question:
             return {"ok": False, "answer": "Question vide."}
         if not c.chat_key:
-            return {"ok": False, "answer": "Clé API Claude manquante : Réglages → 7. Discussion avec Claude."}
+            return {"ok": False, "answer": "Clé API Claude manquante : Réglages → Discussion Claude."}
         anthropic = sdk()
         if anthropic is None:
-            return {"ok": False, "answer": "Module Claude non installé : Réglages → 7 → « Installer le module Claude »."}
+            return {"ok": False, "answer": "Module Claude non installé : Réglages → Discussion Claude → « Installer le module Claude »."}
         if c.chat_budget > 0 and self.spent() >= c.chat_budget:
-            return {"ok": False, "answer": f"Budget du mois atteint ({ex.f(self.spent(), 2)} $ sur {ex.f(c.chat_budget, 0)} $) : augmente-le dans Réglages → 7."}
+            return {"ok": False, "answer": f"Budget du mois atteint ({ex.f(self.spent(), 2)} $ sur {ex.f(c.chat_budget, 0)} $) : augmente-le dans Réglages → Discussion Claude."}
         if not self.busy.acquire(timeout=1.0):
             return {"ok": False, "answer": "Je réponds déjà à une question, renvoie la tienne dans un instant."}
         t0 = time.time()
@@ -427,7 +427,7 @@ class Assistant:
                         results.append({"type": "text", "text": "Tu as lu assez de données : réponds maintenant, sans appeler d'autre outil."})
                     msgs = msgs + [{"role": "assistant", "content": resp.content}, {"role": "user", "content": results}]
             except anthropic.AuthenticationError:
-                return self._fail("Clé API refusée par Anthropic : vérifie-la dans Réglages → 7.")
+                return self._fail("Clé API refusée par Anthropic : vérifie-la dans Réglages → Discussion Claude.")
             except anthropic.PermissionDeniedError:
                 return self._fail("Cette clé API n'a pas accès à ce modèle.")
             except anthropic.RateLimitError:

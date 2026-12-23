@@ -168,17 +168,30 @@ class BuildAndServerTests(unittest.TestCase):
             svc.macro_week("2026-10-12")                                                            # semaine a venir
         with self.assertRaises(KeyError):
             svc.macro_week("2025-01-06")                                                            # trop ancienne, jamais archivee
-        sent = []
+        sent, up = [], [False]
 
-        class N:
+        class N:                                                                                    # V69 : une image et sa legende, au lieu de trois longs messages
+            def send_photo(self, png, caption):
+                sent.append(("image", png, caption))
+                return up[0], "" if up[0] else "URLError: timed out"
+
             def send(self, text):
-                sent.append(text)
+                sent.append(("texte", None, text))
+                return up[0], "" if up[0] else "URLError: timed out"
         app.notifier = N()
         app.macro_week_tick(force=True)
         self.assertEqual(sent, [])                                                                  # option desactivee par defaut
         app.cfg.macro_week_telegram, app.cfg.telegram_token, app.cfg.telegram_chat_id = True, "1:x", "1"
         app.macro_week_tick(force=True)
-        self.assertTrue(sent and sent[0].startswith("Bilan macro de la semaine"))
+        self.assertEqual([x[0] for x in sent], ["image", "texte"])                                  # Telegram injoignable : image, puis texte seul...
+        self.assertFalse(svc.macro_week().get("sentAt"))                                            # ... et rien n'est note comme envoye
+        self.assertIn("injoignable", svc.errors["bilan de la semaine sur Telegram"])
+        sent.clear()
+        up[0] = True
+        app.macro_week_tick(force=True)
+        self.assertEqual(len(sent), 1)
+        self.assertTrue(sent[0][1].startswith(b"\x89PNG") and sent[0][2].startswith("📊 Bilan macro, semaine du 5 au 11 oct."))
+        self.assertNotIn("bilan de la semaine sur Telegram", svc.errors)
         n = len(sent)
         app.macro_week_tick(force=True)
         self.assertEqual(len(sent), n)                                                              # une seule fois par semaine

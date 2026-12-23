@@ -112,13 +112,9 @@ class HubDexTest(unittest.TestCase):
 class PageTest(unittest.TestCase):
     def test_quant_page(self):
         js = (ROOT / "web" / "qtab.js").read_text(encoding="utf-8")
-        for s in ("function dexCard(d)", "function dexChart(E)", "function dexTip(e)", "ref + dexCard(d)", "data-qxw", "data-qxk", "qDexWin", "qDexWhat",
-                  "Position delta agrégée du portefeuille d'options. Une exposition structurelle, pas un signal de prix.", "Flux mécanique vendeur", "Flux mécanique acheteur",
-                  "Historique DEX &amp; GEX", "extrême bas", "extrême haut", "Deribit ne publie pas l'historique"):
+        # V69 : l'exposition des teneurs tient en une carte (freine ou accélère), sans le détail des grecques
+        for s in ("function optCard()", "<b>freinent</b> les mouvements", "<b>accélèrent</b> les mouvements", "Plafond probable", "Plancher probable", "Attendu en 24 h", "data-gamma"):
             self.assertIn(s, js, s)
-        css = (ROOT / "web" / "style.css").read_text(encoding="utf-8")
-        for s in (".qdex{", ".qdexv{", ".qdexg{", ".qdexsvg{", ".qdextip{"):
-            self.assertIn(s, css, s)
 
 
 if __name__ == "__main__":

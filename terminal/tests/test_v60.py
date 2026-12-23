@@ -123,7 +123,7 @@ class PageTest(unittest.TestCase):
             self.assertIn(s, js, s)
         self.assertIn("dScan(t0, t1, fn) {", read("tpo.js"))             # aussi sur le graphique TPO
         css = read("style.css")
-        for s in (".dtpop .dtpt{", ".dtpop .dtnote{", ".dtcust input[type=number]{"):
+        for s in (".dtpop .dtpt{", ".dtpop .dtnote{", ".dtcust input[type=number],"):
             self.assertIn(s, css, s)
 
     def test_version(self):

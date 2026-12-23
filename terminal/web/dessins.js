@@ -19,32 +19,55 @@
 // ou le stop est touché. Le résultat en cours (en % et en dollars) s'ajoute aux chiffres du double-clic.
 // V59 : aussi sur le graphique de la vue TPO (mêmes dessins : une seule liste partagée par tous les graphiques). Un graphique autre que le
 // principal donne ses bougies par dReady() (données prêtes), dPer() (secondes par bougie) et dBar(t) (plus haut, plus bas, clôture).
+// V69 : une cinquantaine d'outils rangés par famille comme sur TradingView (formes.js donne leur tracé) : canaux, fourchettes, Fibonacci,
+// Gann, figures, vagues d'Elliott, prévision, mesures, VWAP ancré, profils de volume, pinceau, flèches, formes, notes. Favoris (étoile),
+// rester en mode dessin, tout verrouiller, visibilité selon l'unité de temps, copier-coller, annuler et rétablir (une seule pile pour tous
+// les graphiques), mesure rapide (Maj + clic) et loupe. Les anciens dessins restent valables.
 class Dessins {
   static get KEY() { return 'liqDraw'; }
   static get TOOLS() {
     return [
       ['cur', 'Curseur : choisir un dessin, le glisser, l\'étirer par ses poignées (Échap)'],
-      ['trend', 'Ligne de tendance : deux points (Alt+T)'],
-      ['ray', 'Demi-droite : deux points, prolongée vers la droite'],
-      ['hline', 'Ligne horizontale : un prix (Alt+H : tout de suite au prix pointé)'],
-      ['hray', 'Demi-droite horizontale : part d\'une bougie et va vers la droite (Alt+J)'],
-      ['vline', 'Ligne verticale : une heure (Alt+V)'],
-      ['rect', 'Rectangle : deux coins opposés (Alt+R)'],
-      ['text', 'Texte : clic à l\'endroit voulu, puis écrire (Alt+X)'],
-      ['long', 'Position longue : clic au prix d\'entrée ; objectif au-dessus, stop en dessous, à régler par leurs poignées (Alt+L)'],
-      ['short', 'Position courte : clic au prix d\'entrée ; objectif en dessous, stop au-dessus, à régler par leurs poignées (Alt+S)'],
+      ['trend', 'Ligne de tendance'], ['ray', 'Demi-droite'], ['hline', 'Ligne horizontale'], ['hray', 'Demi-droite horizontale'], ['vline', 'Ligne verticale'],
+      ['rect', 'Rectangle'], ['text', 'Texte'], ['long', 'Position longue'], ['short', 'Position courte'],
     ];
   }
-  static get NAME() { return {trend: 'Ligne de tendance', hline: 'Ligne horizontale', hray: 'Demi-droite horizontale', vline: 'Ligne verticale', rect: 'Rectangle', text: 'Texte', long: 'Position longue', short: 'Position courte'}; }
-  static get COLORS() { return ['#2962ff', '#00bcd4', '#26a69a', '#4caf50', '#ffeb3b', '#ffb300', '#ff9800', '#ef5350', '#e91e63', '#ab47bc', '#ffffff', '#9e9e9e']; }
-  static get DEF() {
-    return {trend: {color: '#2962ff', w: 2, st: 0}, hline: {color: '#ff9800', w: 1, st: 0}, hray: {color: '#ffb300', w: 1, st: 0},
-      vline: {color: '#9e9e9e', w: 1, st: 2}, rect: {color: '#2962ff', w: 1, st: 0, fill: 0.15}, text: {color: '#ffffff', fs: 14, bg: false},
-      long: {color: '#b0b0b0', tpColor: '#26a69a', slColor: '#ef5350', fill: 0.22}, short: {color: '#b0b0b0', tpColor: '#26a69a', slColor: '#ef5350', fill: 0.22}};
+  // V69 : les familles de la barre de gauche : [clé, nom, [[sous-titre, outils]]]
+  static get GROUPS() {
+    return [
+      ['line', 'Lignes', [['Lignes', ['trend', 'ray', 'ext', 'info', 'angle']], ['Repères', ['hline', 'hray', 'vline', 'cross']]]],
+      ['chan', 'Canaux et fourchettes', [['Canaux', ['channel', 'flat', 'regr']], ['Fourchettes', ['pitch', 'schiff']]]],
+      ['fib', 'Fibonacci et Gann', [['Fibonacci', ['fib', 'fibx', 'fibch', 'fibfan', 'fibt']], ['Gann', ['gannfan', 'gannbox']]]],
+      ['pat', 'Figures et vagues', [['Figures', ['xabcd', 'abcd', 'tripat', 'hns']], ['Vagues et cycles', ['ell5', 'ell3', 'cycl']]]],
+      ['pos', 'Positions, mesures et volume', [['Positions', ['long', 'short', 'forecast']], ['Mesures', ['mprice', 'mdate', 'mboth']], ['Volume', ['avwap', 'fvp', 'avp']]]],
+      ['shape', 'Pinceaux et formes', [['Pinceaux', ['brush', 'hilite']], ['Flèches', ['arrow', 'aup', 'adn']], ['Formes', ['rect', 'rrect', 'ellipse', 'circle', 'tri', 'curve', 'path', 'poly']]]],
+      ['txt', 'Textes et repères', [['Textes', ['text', 'note', 'callout']], ['Repères', ['plabel', 'flag', 'emoji']]]],
+    ];
   }
-  static get STYLE() { return ['color', 'w', 'st', 'fill', 'fs', 'bg', 'tpColor', 'slColor', 'risk']; }
+  // outils qui posent une forme existante avec un réglage de départ
+  static get VAR() {
+    return {ray: ['trend', {extR: true}, 'Demi-droite'], ext: ['trend', {extL: true, extR: true}, 'Droite prolongée'], info: ['trend', {stats: true}, 'Ligne avec mesures'], angle: ['trend', {ang: true}, 'Ligne avec angle'],
+      schiff: ['pitch', {pv: 'schiff'}, 'Fourchette de Schiff']};
+  }
+  static get KEYS() { return {trend: 'Alt+T', hline: 'Alt+H', hray: 'Alt+J', vline: 'Alt+V', cross: 'Alt+C', rect: 'Alt+R', text: 'Alt+X', long: 'Alt+L', short: 'Alt+S', fib: 'Alt+F', channel: 'Alt+P', brush: 'Alt+B', arrow: 'Alt+A', avwap: 'Alt+W', ruler: 'Maj + clic'}; }
+  static get HOW() {
+    return {trend: 'deux points', ray: 'deux points, prolongée vers la droite', ext: 'deux points, prolongée des deux côtés', info: 'deux points, avec l\'écart en %, le nombre de bougies et la durée', angle: 'deux points, avec son angle', hline: 'un prix (Alt+H : tout de suite au prix pointé)', hray: 'part d\'une bougie et va vers la droite',
+      vline: 'une heure', rect: 'deux coins opposés', text: 'clic à l\'endroit voulu, puis écrire', long: 'clic au prix d\'entrée ; objectif et stop se règlent par leurs poignées', short: 'clic au prix d\'entrée ; objectif et stop se règlent par leurs poignées'};
+  }
+  static form(type) { return typeof Formes !== 'undefined' && Formes.DEFS[type] || null; }   // forme à points de formes.js
+  static known(k) { return k === 'cur' || !!Dessins.NAME[k] || !!Dessins.form(k) || !!(Dessins.VAR[k] && (Dessins.NAME[Dessins.VAR[k][0]] || Dessins.form(Dessins.VAR[k][0]))); }
+  static nameOf(k) { const v = Dessins.VAR[k], f = Dessins.form(k); return v ? v[2] : Dessins.NAME[k] || (f && f.name) || {ruler: 'Mesure rapide', zoom: 'Loupe'}[k] || k; }
+  static icon(k) { return Dessins.ICON[k] || (typeof Formes !== 'undefined' && Formes.ICON[k] ? `<svg viewBox="0 0 28 28" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${Formes.ICON[k]}</svg>` : ''); }
+  static get NAME() { return {trend: 'Ligne de tendance', hline: 'Ligne horizontale', hray: 'Demi-droite horizontale', vline: 'Ligne verticale', rect: 'Rectangle', text: 'Texte', long: 'Position longue', short: 'Position courte'}; }
+  static get COLORS() { return ['#4386f7', '#22b8cf', '#14b39c', '#0aac23', '#a3d92b', '#fde047', '#fbb315', '#f97316', '#f2415a', '#e24d8b', '#9887ef', '#6366f1', '#ffffff', '#cbd5e1', '#94a3b8', '#64748b', '#334155', '#0b0e14']; }
+  static get DEF() {
+    return {trend: {color: '#4386f7', w: 2, st: 0}, hline: {color: '#fbb315', w: 1, st: 0}, hray: {color: '#fbb315', w: 1, st: 0},
+      vline: {color: '#94a3b8', w: 1, st: 2}, rect: {color: '#4386f7', w: 1, st: 0, fill: 0.15}, text: {color: '#ffffff', fs: 14, bg: false},
+      long: {color: '#b0b0b0', tpColor: '#14b39c', slColor: '#f2415a', fill: 0.22}, short: {color: '#b0b0b0', tpColor: '#14b39c', slColor: '#f2415a', fill: 0.22}};
+  }
+  static get STYLE() { return ['color', 'w', 'st', 'fill', 'fs', 'bg', 'tpColor', 'slColor', 'risk', 'mid', 'lv', 'band', 'pv', 'em', 'mono']; }
   static isPos(it) { return !!it && (it.type === 'long' || it.type === 'short'); }
-  static get FONT() { return '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'; }
+  static get FONT() { return 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'; }
   static get ICON() {
     const s = b => `<svg viewBox="0 0 28 28" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${b}</svg>`;
     const dot = (x, y) => `<circle cx="${x}" cy="${y}" r="2.2" fill="currentColor" stroke="none"/>`;
@@ -77,17 +100,19 @@ class Dessins {
     this.cv = document.createElement('canvas'); this.cv.className = 'dcv'; this.body.appendChild(this.cv);
     this.ctx = this.cv.getContext('2d');
     this.tool = 'cur'; this.keep = false; this.sel = null; this.hov = null; this.curK = ''; this.mk = null; this.drag = null; this.ed = null;
-    this.pop = null; this.eat = {}; this.undoS = []; this.sym = null; this.pt = null; this.barKey = '';
+    this.pop = null; this.eat = {}; this.undoS = Dessins.U || (Dessins.U = []); this.sym = null; this.pt = null; this.barKey = ''; this.tmp = null;   // V69 : une seule pile d'annulation
     this.store = Dessins.shared || (Dessins.shared = Dessins.load());   // V59 : une seule liste pour tous les graphiques
     (Dessins.all = Dessins.all || []).push(this);
     this.bar = document.createElement('div'); this.bar.className = 'dtbar'; this.host.appendChild(this.bar);
     this.opener = document.createElement('button'); this.opener.type = 'button'; this.opener.className = 'dtopen';
     this.opener.title = 'Outils de dessin'; this.opener.innerHTML = Dessins.ICON.pen; this.host.appendChild(this.opener);
     this.fl = document.createElement('div'); this.fl.className = 'dtfloat'; this.fl.hidden = true; this.body.appendChild(this.fl);
+    this.hint = document.createElement('div'); this.hint.className = 'dthint'; this.hint.hidden = true; this.body.appendChild(this.hint);
+    this.fav = document.createElement('div'); this.fav.className = 'dtfav'; this.fav.hidden = true; this.body.appendChild(this.fav);
     this.host.classList.add('dt-on');
     this.host.classList.toggle('dt-fold', !!this.store.fold);
-    this.headBtn();
-    this.buildBar();
+    if (this.store.fold == null && window.innerWidth < 700) this.host.classList.add('dt-fold');   // petit écran : barre repliée au départ
+    this.buildBar(); this.buildFav();
     this.listen();
   }
 
@@ -97,13 +122,20 @@ class Dessins {
     try { s = JSON.parse(localStorage.getItem(Dessins.KEY) || 'null'); } catch (e) { s = null; }
     if (!s || typeof s !== 'object' || !s.s || typeof s.s !== 'object') s = {v: 1, s: {}};
     if (!s.def || typeof s.def !== 'object') s.def = {};
+    if (!Array.isArray(s.fav)) s.fav = [];
+    if (!s.last || typeof s.last !== 'object') s.last = {};
     for (const k of Object.keys(s.s)) {
       if (Array.isArray(s.s[k])) s.s[k] = s.s[k].filter(Dessins.valid); else delete s.s[k];
     }
     return s;
   }
   static valid(it) {
-    if (!it || typeof it !== 'object' || typeof it.id !== 'string' || !Dessins.NAME[it.type]) return false;
+    if (!it || typeof it !== 'object' || typeof it.id !== 'string') return false;
+    if (!Dessins.NAME[it.type]) {                                     // V69 : formes à points
+      const f = Dessins.form(it.type), P = it.pts;
+      if (!Array.isArray(P) || !P.length || !P.every(q => Array.isArray(q) && typeof q[0] === 'number' && isFinite(q[0]) && typeof q[1] === 'number' && isFinite(q[1]))) return false;
+      return f ? f.n > 0 ? P.length === f.n : P.length >= 2 : typeof Formes === 'undefined' && typeof it.type === 'string';   // formes.js absent : le dessin est gardé sans être montré
+    }
     const need = {trend: ['t1', 'p1', 't2', 'p2'], rect: ['t1', 'p1', 't2', 'p2'], hline: ['p'], vline: ['t'], hray: ['t', 'p'], text: ['t', 'p'],
       long: ['t1', 't2', 'p', 'tp', 'sl'], short: ['t1', 't2', 'p', 'tp', 'sl']}[it.type];
     return need.every(k => typeof it[k] === 'number' && isFinite(it[k]));
@@ -112,11 +144,15 @@ class Dessins {
     for (const k of Object.keys(this.store.s)) if (!this.store.s[k].length) delete this.store.s[k];
     try { localStorage.setItem(Dessins.KEY, JSON.stringify(this.store)); } catch (e) { /* stockage indisponible */ }
     if (LT.syncSoon) LT.syncSoon();
+    Dessins.say('dessins-change');
   }
-  list() { const s = LT.st.symbol; return this.store.s[s] || (this.store.s[s] = []); }
+  static say(name, detail) { if (typeof window !== 'undefined' && window.dispatchEvent && typeof CustomEvent !== 'undefined') window.dispatchEvent(new CustomEvent(name, {detail})); }
+  static pile() { Dessins.say('dessins-pile', {u: (Dessins.U || []).length, r: (Dessins.R || []).length}); }
+  static each(fn) { (Dessins.all || []).forEach(fn); }
+  list() { const s = LT.st.symbol; return s ? this.store.s[s] || (this.store.s[s] = []) : []; }
   get(id) { return id ? this.list().find(it => it.id === id) || null : null; }
   style(type) {
-    const o = Object.assign({}, Dessins.DEF[type], this.store.def[type] || {}), r = {};
+    const o = Object.assign({}, Dessins.DEF[type] || (Dessins.form(type) || {}).def, this.store.def[type] || {}), r = {};
     Dessins.STYLE.forEach(k => { if (o[k] !== undefined) r[k] = o[k]; });
     return r;
   }
@@ -129,13 +165,71 @@ class Dessins {
   pushUndo(before) {
     this.undoS.push({sym: LT.st.symbol, j: before || JSON.stringify(this.list())});
     if (this.undoS.length > 80) this.undoS.shift();
+    if (this.undoS === Dessins.U) { Dessins.R = []; Dessins.pile(); }
   }
-  undo() {
-    const u = this.undoS.pop(); if (!u) return;
-    try { this.store.s[u.sym] = JSON.parse(u.j).filter(Dessins.valid); } catch (e) { return; }
-    if (!this.get(this.sel)) this.sel = null;
-    this.save(); this.render(); this.showFloat();
-    if (LT.toast) LT.toast('Dessin : dernière modification annulée');
+  // V69 : annuler et rétablir, communs à tous les graphiques ; sur une autre paire, le terminal y va pour que tu voies ce qui change
+  static step(from, to, word) {
+    const u = from.pop(), D = (Dessins.all || [])[0]; if (!u || !D) return false;
+    to.push({sym: u.sym, j: JSON.stringify(D.store.s[u.sym] || [])});
+    try { D.store.s[u.sym] = JSON.parse(u.j).filter(Dessins.valid); } catch (e) { return false; }
+    D.save(); Dessins.pile();
+    Dessins.each(d => { d.tmp = null; if (!d.get(d.sel)) d.sel = null; d.closePop(); d.render(); d.showFloat(); });
+    if (LT.toast) LT.toast(word + (u.sym !== LT.st.symbol ? ` (${String(u.sym).replace('USDT', '')})` : ''));
+    return true;
+  }
+  static undo() { return Dessins.step(Dessins.U || [], Dessins.R || (Dessins.R = []), 'Dessin : dernière modification annulée'); }
+  static redo() { return Dessins.step(Dessins.R || [], Dessins.U || (Dessins.U = []), 'Dessin : modification rétablie'); }
+  undo() { Dessins.undo(); }
+  // V69 : ce que demandent la barre du haut et le panneau « Objets »
+  static get main() { return (Dessins.all || []).find(d => d.p.visible && d.p.visible()) || (Dessins.all || [])[0] || null; }
+  static where(it) {
+    const dd = t => new Date(t * 1000).toLocaleDateString('fr-FR', {timeZone: 'UTC', day: 'numeric', month: 'short'}), t = it.pts ? it.pts[0][0] : it.t1 != null ? it.t1 : it.t;
+    return it.type === 'hline' ? LT.fmtP(it.p) : it.label || it.type === 'text' || it.text ? String(it.label || it.text || '').split('\n')[0].slice(0, 26) : t != null ? dd(t) : '';
+  }
+  static list(sym) {
+    const D = Dessins.main; if (!D) return [];
+    return (D.store.s[sym] || []).map(it => ({id: it.id, name: Dessins.itemName(it), where: Dessins.where(it), color: it.tpColor || it.color || '#94a3b8', off: !!it.off, lock: !!it.lock, sel: D.sel === it.id})).reverse();
+  }
+  static itemName(it) { const f = Dessins.form(it.type); return it.type === 'trend' ? it.stats ? 'Ligne avec mesures' : it.ang ? 'Ligne avec angle' : it.extL && it.extR ? 'Droite prolongée' : it.extR ? 'Demi-droite' : 'Ligne de tendance' : Dessins.NAME[it.type] || (f && f.name) || 'Dessin'; }
+  static hidden() { const D = Dessins.main; return !!(D && D.store.hide); }
+  static toggleHidden() { const D = Dessins.main; if (D) D.toggleHide(); }
+  static clearAll() { const D = Dessins.main; if (D) D.clear(); }
+  static focus(id) {                                  // choisit le dessin et amène le graphique à sa date s'il est hors de l'écran
+    const D = Dessins.main, it = D && D.get(id); if (!it) return;
+    if (D.store.hide) D.toggleHide();
+    const t = it.pts ? it.pts[0][0] : it.t1 != null ? it.t1 : it.t, G = D.geo(), ts = D.p.chart.timeScale(), r = ts.getVisibleLogicalRange && ts.getVisibleLogicalRange();
+    if (t != null && G && r) { const x = D.tx(t, G); if (x == null || x < 20 || x > G.pw - 40) { const lg = ts.coordinateToLogical(x == null ? 0 : x), w = r.to - r.from; if (lg != null) ts.setVisibleLogicalRange({from: lg - w * 0.35, to: lg + w * 0.65}); } }
+    D.setTool('cur'); D.select(id);
+  }
+  static act(id, what) {
+    const D = Dessins.main, it = D && D.get(id); if (!it) return;
+    if (what === 'del') { D.remove(id); return; }
+    D.pushUndo(); it[what] = !it[what]; if (what === 'off' && it.off && D.sel === id) D.sel = null;
+    D.save(); Dessins.each(d => { d.render(); d.showFloat(); });
+  }
+  toggleHide() { this.store.hide = !this.store.hide; if (this.store.hide) { this.setTool('cur'); this.select(null); } this.save(); Dessins.each(d => { d.syncBar(true); d.render(); }); }
+  clear() {
+    const n = this.list().length;
+    if (!n || !window.confirm(`Effacer les ${n} dessin${n > 1 ? 's' : ''} de ${String(LT.st.symbol).replace('USDT', '')} ? (la flèche « annuler » les remet)`)) return;
+    this.pushUndo(); this.store.s[LT.st.symbol] = []; this.sel = null; this.save(); this.render(); this.showFloat();
+  }
+  // V69 : un dessin peut ne se montrer que sur certaines unités de temps : it.vt = ['eq' | 'le' | 'ge', unité]
+  shown(it) {
+    if (it.off) return false;
+    if (!Array.isArray(it.vt)) return true;
+    const S = LT.TF_SEC || {}, a = S[LT.st.tf], b = S[it.vt[1]];
+    return !a || !b || (it.vt[0] === 'eq' ? a === b : it.vt[0] === 'le' ? a <= b : a >= b);
+  }
+  locked(it) { return !!(it && (it.lock || this.store.lockAll)); }
+  // bougies [heure, ouverture, haut, bas, clôture, volume] entre deux heures (V69 : profils, VWAP ancré, régression, mesures)
+  bars(t0, t1) {
+    if (this.p.dScan) { const out = []; this.p.dScan(t0, Math.min(t1, 1e11), (t, h, l, c) => { if (t >= t0) out.push([t, c, h, l, c, 0]); return false; }); return out; }
+    const st = LT.st, cs = st.data ? st.data.candles : [], lb = st.lastBarObj; let lo = 0, hi = cs.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (cs[m][0] < t0) lo = m + 1; else hi = m; }
+    let e = lo, z = cs.length; while (e < z) { const m = (e + z) >> 1; if (cs[m][0] <= t1) e = m + 1; else z = m; }
+    const out = cs.slice(lo, e), n = out.length;
+    if (lb && n && out[n - 1][0] === lb.time) out[n - 1] = [lb.time, lb.open, Math.max(lb.high, out[n - 1][2]), Math.min(lb.low, out[n - 1][3]), lb.close, out[n - 1][5]];
+    return out;
   }
 
   // ---------- géométrie ----------
@@ -184,13 +278,31 @@ class Dessins {
     }
     return {t, p};
   }
+  // V69 : Maj enfoncée : le trait se cale à l'horizontale, à la verticale ou à 45°
+  snapTo(pt, e, a, G) {
+    if (e && e.shiftKey && a && G) {
+      const ax = this.tx(a.t, G), ay = this.py(a.p);
+      if (ax != null && ay != null) { const dx = pt.x - ax, dy = pt.y - ay, L = Math.hypot(dx, dy), an = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * Math.PI / 4, s = this.snap({x: ax + L * Math.cos(an), y: ay + L * Math.sin(an)}); if (Math.abs(Math.sin(an)) < 1e-6) s.p = a.p; if (Math.abs(Math.cos(an)) < 1e-6) s.t = a.t; return s; }
+    }
+    return this.snap(pt);
+  }
   rel(e) { const r = this.body.getBoundingClientRect(); return {x: e.clientX - r.left, y: e.clientY - r.top}; }
   inPlot(pt, G) { return pt.x >= 0 && pt.x < G.pw && pt.y >= 0 && pt.y < G.cb; }
   font(fs, bold) { return `${bold ? 600 : 500} ${fs}px ${Dessins.FONT}`; }
   // segments (trait), boîtes (zones à cliquer), poignées et place du texte de chaque dessin, en pixels
   geom(it, G) {
-    const W = G.pw, B = G.cb, T = it.type, g = {segs: [], boxes: [], hs: []};
-    if (T === 'hline') {
+    const W = G.pw, B = G.cb, T = it.type, g = {segs: [], boxes: [], hs: []}, form = it.pts && Dessins.form(T);
+    if (!Dessins.NAME[T] && !form) return null;
+    if (form) {                                                       // V69 : forme à points (formes.js)
+      const q = it.pts.map(([t, v]) => ({x: this.tx(t, G), y: this.py(v), t, p: v}));
+      if (q.some(z => z.x == null || z.y == null)) return null;
+      const free = form.n === 0;
+      let r = form.n > 0 && q.length < form.n ? null : form.geom(q, it, this, G);
+      if (!r) r = {P: q.length > 1 ? [Formes.ln(q.map(z => [z.x, z.y]), {st: 1})] : []};   // tracé pas fini, ou pas assez de bougies
+      g.P = r.P; g.box = null; g.boxes = r.boxes || []; g.lab = r.lab || null; g.ed = r.ed || null;
+      g.hs = r.hs ? r.hs.filter(h => h.y != null) : free ? [] : q.map((z, i) => ({x: z.x, y: z.y, i}));
+      if (r.axis) g.axis = [q[0].p];
+    } else if (T === 'hline') {
       const y = this.py(it.p); if (y == null) return null;
       g.segs.push([-2, y, W + 2, y]); g.hs.push({x: Math.round(W / 2), y, pk: 'p', c: 'ns'});
       g.lab = {x: W - 12, y: y - 5, al: 'right', bl: 'bottom'};
@@ -209,6 +321,11 @@ class Dessins {
       g.segs.push([it.extL ? ax - dx * k : ax, it.extL ? ay - dy * k : ay, it.extR ? bx + dx * k : bx, it.extR ? by + dy * k : by]);
       g.hs.push({x: ax, y: ay, tk: 't1', pk: 'p1'}, {x: bx, y: by, tk: 't2', pk: 'p2'});
       g.lab = {x: (ax + bx) / 2, y: (ay + by) / 2 - 7, al: 'center', bl: 'bottom'};
+      if ((it.stats || it.ang) && typeof Formes !== 'undefined') {     // V69 : ligne avec mesures, ligne avec angle
+        const deg = -Math.atan2(dy, dx) * 180 / Math.PI, up = it.p2 >= it.p1, nb = Math.abs(Math.round((it.t2 - it.t1) / this.per()));
+        g.P = [Formes.tag(bx + (dx >= 0 ? 14 : -14), by, it.stats ? `${Formes.sg(it.p2 - it.p1)} (${Formes.pctS((it.p2 / it.p1 - 1) * 100)})\n${nb} bougie${nb > 1 ? 's' : ''} · ${Formes.dur(it.t2 - it.t1)}` : `${Formes.N(deg, 1)}°`, '#2c3547', {al: dx >= 0 ? 'left' : 'right', bl: up ? 'bottom' : 'top', fs: 11.5})];
+        if (it.ang) g.P.push(Formes.ln([[ax, ay], [ax + Math.min(90, Math.abs(dx) || 60), ay]], {st: 2, w: 1}));
+      }
     } else if (T === 'rect') {
       const x1 = this.tx(it.t1, G), y1 = this.py(it.p1), x2 = this.tx(it.t2, G), y2 = this.py(it.p2);
       if (x1 == null || y1 == null || x2 == null || y2 == null) return null;
@@ -329,11 +446,12 @@ class Dessins {
     const L = this.list(), sel = this.get(this.sel);
     if (sel) {
       const g = this.geom(sel, G), h = g && g.hs.find(q => Math.hypot(q.x - pt.x, q.y - pt.y) <= 7);
-      if (h && !sel.lock) return {id: sel.id, h};
+      if (h && !this.locked(sel) && this.shown(sel)) return {id: sel.id, h};
     }
     for (let i = L.length - 1; i >= 0; i--) {
-      const it = L[i], g = this.geom(it, G); if (!g) continue;
+      const it = L[i], g = this.shown(it) ? this.geom(it, G) : null; if (!g) continue;
       const tol = Math.max(5, (it.w || 1) / 2 + 4);
+      if (g.P && Formes.hit(this, g.P, pt, tol)) return {id: it.id};
       if (g.segs.some(s => Dessins.dseg(pt.x, pt.y, ...s) <= tol)) return {id: it.id};
       if (g.boxes.some(b => pt.x >= b[0] - 3 && pt.x <= b[2] + 3 && pt.y >= b[1] - 3 && pt.y <= b[3] + 3)) return {id: it.id};
     }
@@ -359,10 +477,12 @@ class Dessins {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
     this.symCheck();
     this.syncBar();
+    if (w !== this.lastW) { this.lastW = w; if (this.fav && !this.fav.hidden) this.placeFav(); if (this.sel && !this.fl.hidden) this.placeFloat(); }   // V69 : panneau ouvert ou fermé : les barres restent visibles
     const G = this.geo();
     if (!G || this.store.hide) { if (!this.fl.hidden) this.fl.hidden = true; return; }
-    const items = this.list().slice(), prev = this.preview();
+    const items = this.list().filter(it => this.shown(it)), prev = this.preview();
     if (prev) items.push(prev);
+    if (this.tmp && this.tmp.sym === LT.st.symbol) items.push(this.tmp);
     const axis = [], times = [];
     ctx.save(); ctx.beginPath(); ctx.rect(0, 0, G.pw, G.cb); ctx.clip();
     items.forEach(it => {
@@ -370,11 +490,13 @@ class Dessins {
       const on = it.id === this.sel || it === prev, hov = !on && it.id === this.hov;
       this.paint(it, g, on || hov);
       if (it.type === 'hline' && it.axis !== false) axis.push([it.p, it.color, on]);
+      else if (g.axis) g.axis.forEach(v => axis.push([v, it.color, on]));
       if (on) {
         g.hs.forEach(q => { if (q.pk && it.type !== 'hline') axis.push([it[q.pk], q.col || it.color, true]); if (q.tk) times.push([it[q.tk], q.x, q.col || it.color]); });
+        if (g.P && it.pts && g.hs.length < 8) g.hs.forEach(q => { const z = it.pts[q.i]; if (z) { if (q.c !== 'ew') axis.push([z[1], it.color, true]); times.push([z[0], q.x, it.color]); } });
         if (g.box) { ctx.setLineDash([3, 3]); ctx.lineWidth = 1; ctx.strokeStyle = Dessins.rgba(it.color, 0.8); ctx.strokeRect(Math.round(g.box[0]) + 0.5, Math.round(g.box[1]) + 0.5, Math.round(g.box[2] - g.box[0]), Math.round(g.box[3] - g.box[1])); ctx.setLineDash([]); }
       }
-      if ((on || hov) && !it.lock) this.handles(it, g, on);
+      if ((on || hov) && !this.locked(it)) this.handles(it, g, on);
     });
     times.forEach(([t, x, c]) => this.timeTag(t, x, c, G));
     ctx.restore();
@@ -384,8 +506,13 @@ class Dessins {
   }
   preview() {
     const m = this.mk;
-    if (!m || m.a.t == null || m.b.t == null) return null;
-    return Object.assign(this.style(m.type), {id: '_mk', type: m.type, t1: m.a.t, p1: m.a.p, t2: m.b.t, p2: m.b.p, extR: !!m.ext});
+    if (!m || m.q.some(s => s.t == null) || m.b.t == null) return null;
+    const it = Object.assign(this.style(m.type), {id: '_mk', type: m.type}, m.o);
+    if (m.type === 'trend' || m.type === 'rect') return Object.assign(it, {t1: m.q[0].t, p1: m.q[0].p, t2: m.b.t, p2: m.b.p});
+    const form = Dessins.form(m.type); if (!form) return null;
+    it.pts = (form.n === 0 ? m.q : [...m.q, m.b]).map(s => [s.t, s.p]);
+    if (form.text) it.text = 'Ton texte';
+    return it;
   }
   paint(it, g, strong) {
     const ctx = this.ctx, c = it.color || '#2962ff', lw = it.w || 1;
@@ -393,6 +520,7 @@ class Dessins {
     ctx.setLineDash(Dessins.dash(it.st, lw)); ctx.lineCap = it.st === 2 ? 'round' : 'butt';
     const crisp = v => lw % 2 ? Math.round(v) + 0.5 : Math.round(v);
     if (g.pos) { this.paintPos(it, g, strong); return; }
+    if (g.P && !(this.ed && this.ed.it === it && Dessins.form(it.type) && Dessins.form(it.type).text)) Formes.paint(this, g.P, it, strong && !!it.pts);   // V69
     if (g.rect) {
       const [l, t, r, b] = g.rect;
       if ((it.fill || 0) > 0) { ctx.fillStyle = Dessins.rgba(c, it.fill); ctx.fillRect(l, t, r - l, b - t); }
@@ -478,13 +606,13 @@ class Dessins {
     ctx.fillStyle = c; ctx.globalAlpha = strong ? 1 : 0.9;
     ctx.fillRect(x, Math.round(y) - 9, w, 18); ctx.globalAlpha = 1;
     ctx.fillStyle = Dessins.light(c) ? '#0b0b0b' : '#ffffff';
-    ctx.font = '600 11px ui-monospace, "SF Mono", Menlo, Consolas, monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = this.font(11.5, true); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(LT.fmtP(p), x + w / 2, Math.round(y) + 0.5);
   }
   timeTag(t, x, c, G) {
     if (x < 0 || x > G.pw) return;
     const ctx = this.ctx, s = new Date(t * 1000).toLocaleString('fr-FR', {timeZone: 'UTC', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit'});
-    ctx.font = '600 11px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+    ctx.font = this.font(11.5, true);
     const tw = ctx.measureText(s).width + 12, x0 = Math.max(0, Math.min(G.pw - tw, x - tw / 2)), y0 = G.cb - 19;
     ctx.fillStyle = c; ctx.fillRect(x0, y0, tw, 17);
     ctx.fillStyle = Dessins.light(c) ? '#0b0b0b' : '#ffffff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -492,7 +620,7 @@ class Dessins {
   }
   symCheck() {
     if (this.sym === LT.st.symbol) return;
-    this.sym = LT.st.symbol; this.sel = null; this.hov = null; this.mk = null; this.drag = null;
+    this.sym = LT.st.symbol; this.sel = null; this.hov = null; this.mk = null; this.drag = null; this.tmp = null;
     this.cancelEdit(); this.closePop(); this.fl.hidden = true; this.winOff();
   }
 
@@ -516,11 +644,16 @@ class Dessins {
       const t = e.target.closest('[data-dt]');
       if (t && t.dataset.dt !== 'cur') { this.setTool(t.dataset.dt); this.keep = true; this.syncBar(true); }
     });
+    this.bar.addEventListener('contextmenu', e => { const g = e.target.closest('[data-g]'); if (g) { e.preventDefault(); this.openFly(g.dataset.g, g); } });
+    this.fav.addEventListener('click', e => { const t = e.target.closest('[data-dt]'); if (t) this.setTool(this.tool === t.dataset.dt ? 'cur' : t.dataset.dt); });
+    this.fav.addEventListener('pointerdown', e => this.gripDown(e, this.fav, 'favpos', () => this.placeFav()));
+    this.fav.addEventListener('mousedown', e => e.stopPropagation());
     this.opener.addEventListener('click', () => this.fold(false));
+    document.addEventListener('pointerdown', e => { if (Dessins.fly && !(e.target.closest && e.target.closest('.dtfly, .dtmenu, .dtmore'))) Dessins.closeFly(); }, true);
     this.fl.addEventListener('click', e => this.flClick(e));
     this.fl.addEventListener('input', e => this.flInput(e));
     this.fl.addEventListener('change', e => this.flInput(e, true));
-    this.fl.addEventListener('pointerdown', e => this.gripDown(e));
+    this.fl.addEventListener('pointerdown', e => this.gripDown(e, this.fl, 'fpos', () => this.placeFloat()));
   }
   winOn() { window.addEventListener('pointermove', this.wm, true); window.addEventListener('pointerup', this.wu, true); window.addEventListener('pointercancel', this.wu, true); }
   winOff() { if (!this.wm) return; window.removeEventListener('pointermove', this.wm, true); window.removeEventListener('pointerup', this.wu, true); window.removeEventListener('pointercancel', this.wu, true); }
@@ -533,26 +666,31 @@ class Dessins {
     const G = this.geo(); if (!G) return;
     const pt = this.rel(e);
     if (!this.inPlot(pt, G)) return;
-    if (this.mk) { this.eatIt(e); this.mkPoint(pt); return; }
-    if (this.tool !== 'cur') { this.eatIt(e); this.begin(pt); return; }
+    if (this.tmp) { this.tmp = null; this.render(); if (this.tool === 'cur' && !e.shiftKey) { this.eatIt(e); return; } }   // la mesure rapide s'efface au clic suivant
+    if (this.mk) { this.eatIt(e); this.mkPoint(pt, e); return; }
+    if (this.tool !== 'cur') { this.eatIt(e); this.begin(pt, e); return; }
+    if (e.shiftKey && typeof Formes !== 'undefined') { this.eatIt(e); this.tool = 'ruler'; this.syncBar(true); this.begin(pt, e); return; }
     const hit = this.hit(pt, G);
     if (!hit) { if (this.sel) this.select(null); return; }
     if (hit.id !== this.sel) this.select(hit.id);
     const it = this.get(hit.id);
-    if (!it || it.lock) return;                                      // verrouillé : choisi, mais le graphique se déplace quand même
+    if (!it || this.locked(it)) return;                              // verrouillé : choisi, mais le graphique se déplace quand même
     this.eatIt(e);
     this.drag = {id: it.id, h: hit.h || null, x0: pt.x, y0: pt.y, orig: JSON.parse(JSON.stringify(it)), before: JSON.stringify(this.list()), moved: false};
     this.winOn();
   }
   wmove(e) {
     const pt = this.rel(e);
-    if (this.mk) { this.mkMove(pt); return; }
+    if (this.mk) { this.mkMove(pt, e); return; }
     const d = this.drag, G = this.geo(); if (!d || !G) return;
     if (!d.moved && Math.abs(pt.x - d.x0) + Math.abs(pt.y - d.y0) < 3) return;
     d.moved = true;
     const it = this.get(d.id); if (!it) return;
-    if (d.h) {
-      const s = this.snap(pt);
+    if (d.h && d.h.i != null) {                                       // V69 : poignée d'une forme à points
+      const other = it.pts[d.h.i ? d.h.i - 1 : 1], s = this.snapTo(pt, e, other ? {t: other[0], p: other[1]} : null, G), z = it.pts[d.h.i];
+      if (s.t != null && s.p != null) it.pts[d.h.i] = [s.t, d.h.c === 'ew' ? z[1] : s.p];
+    } else if (d.h) {
+      const an = it.type === 'trend' ? d.h.tk === 't1' ? {t: it.t2, p: it.p2} : {t: it.t1, p: it.p1} : null, s = this.snapTo(pt, e, an, G);
       if (d.h.tk && s.t != null) it[d.h.tk] = s.t;
       if (d.h.pk && s.p != null) it[d.h.pk] = s.p;
       Dessins.fixPos(it);
@@ -569,6 +707,7 @@ class Dessins {
   // déplacement d'un dessin entier : un nombre entier de bougies en temps, le même écart en pixels en prix
   shift(it, o, dx, dy, G) {
     const nb = Math.round(dx / Math.max(0.5, G.L.barW)), per = this.per();
+    if (o.pts) { it.pts = o.pts.map(([t, v]) => { const y = this.py(v), n = y == null ? null : this.yp(y + dy); return [t + nb * per, n == null ? v : n]; }); return; }   // V69
     for (const [tk, pk] of [['t1', 'p1'], ['t2', 'p2'], ['t', 'p']]) {
       if (typeof o[tk] === 'number') it[tk] = o[tk] + nb * per;
       if (typeof o[pk] === 'number') { const y = this.py(o[pk]), v = y == null ? null : this.yp(y + dy); if (v != null) it[pk] = v; }
@@ -578,18 +717,31 @@ class Dessins {
   move(e) {
     if (this.drag) return;
     const pt = this.rel(e); this.pt = pt;
-    if (this.mk) { if (!this.mk.down) { this.mk.b = this.snap(pt); this.render(); } return; }
+    if (this.mk) { if (!this.mk.down) { this.mk.b = this.snapTo(pt, e, this.mk.q[this.mk.q.length - 1], this.geo()); this.render(); } return; }
     if (this.tool !== 'cur' || this.store.hide) { this.cursor(); return; }
     const G = this.geo(); if (!G) return;
     const hit = this.onChart(e) && this.inPlot(pt, G) ? this.hit(pt, G) : null, id = hit ? hit.id : null;
-    const it = this.get(id), k = !hit ? '' : hit.h ? (hit.h.c || 'pt') : it && it.lock ? 'pt' : 'move';
+    const it = this.get(id), k = !hit ? '' : hit.h ? (hit.h.c || 'pt') : it && this.locked(it) ? 'pt' : 'move';
     if (id !== this.hov || k !== this.curK) { this.hov = id; this.curK = k; this.cursor(); this.render(); }
   }
   cursor() {
     const k = this.mk || this.tool !== 'cur' ? (this.tool === 'text' ? 'text' : 'draw') : this.curK || '', cl = this.body.classList;
     ['draw', 'text', 'move', 'pt', 'ns', 'ew'].forEach(c => cl.toggle('dt-' + c, c === k));
+    cl.toggle('drawing', !!(this.mk || this.tool !== 'cur'));
+    this.showHint();
+  }
+  // V69 : le geste attendu, écrit sous le graphique tant qu'un outil est pris
+  showHint() {
+    if (!this.hint) return;
+    const k = this.tool, m = this.mk;
+    if (k === 'cur' && !m) { if (!this.hint.hidden) this.hint.hidden = true; return; }
+    const v = Dessins.VAR[k], f = Dessins.form(m ? m.type : v ? v[0] : k), S = f && f.steps, i = m ? m.q.length : 0, base = {trend: ['premier point', 'deuxième point'], rect: ['premier coin', 'coin opposé'], hline: ['prix voulu'], vline: ['bougie voulue'], hray: ['point de départ'], text: ['endroit du texte'], long: ['prix d\'entrée'], short: ['prix d\'entrée'], ruler: ['premier coin', 'coin opposé'], zoom: ['début de la période', 'fin de la période']}[v ? v[0] : k];
+    const L = S || base || [], s = L[Math.min(i, L.length - 1)] || '', n = f ? f.n : L.length;
+    this.hint.innerHTML = `<b>${Dessins.nameOf(k)}</b> : ${s}${n > 1 ? ` (${Math.min(i + 1, n)} sur ${n})` : ''} · Échap pour annuler`;
+    this.hint.hidden = false;
   }
   dbl(e) {
+    if (this.mk && Dessins.form(this.mk.type) && Dessins.form(this.mk.type).n < 0) { e.preventDefault(); e.stopPropagation(); this.mkEnd(); return; }   // V69 : fin d'un chemin ou d'un polygone
     if (!this.onChart(e) || this.tool !== 'cur' || this.store.hide) return;
     const G = this.geo(); if (!G) return;
     const pt = this.rel(e), hit = this.inPlot(pt, G) ? this.hit(pt, G) : null;
@@ -597,23 +749,30 @@ class Dessins {
     e.preventDefault(); e.stopPropagation();
     const it = this.get(hit.id); if (!it) return;
     this.select(it.id);
+    if (it.type === 'emoji') return;
     if (Dessins.isPos(it)) this.change(it, 'info', !it.info);         // V62 : double-clic sur une position : ses chiffres apparaissent ou disparaissent
     else this.edit(it);
   }
   ctxMenu(e) {
     if (!this.onChart(e) || this.store.hide) return;
     const G = this.geo(); if (!G) return;
-    if (this.mk) { e.preventDefault(); this.mk = null; this.setTool('cur'); return; }
+    if (this.mk) { e.preventDefault(); if (Dessins.form(this.mk.type) && Dessins.form(this.mk.type).n < 0 && this.mk.q.length > 1) { this.mkEnd(); return; } this.mk = null; this.setTool('cur'); return; }
     const pt = this.rel(e), hit = this.inPlot(pt, G) ? this.hit(pt, G) : null;
-    if (hit) { e.preventDefault(); e.stopPropagation(); this.select(hit.id); }
+    if (hit) { e.preventDefault(); e.stopPropagation(); this.select(hit.id); this.menu(e.clientX, e.clientY); }
   }
   key(e) {
     const tg = e.target;
     if (tg && tg.closest && tg.closest('input, textarea, select, [contenteditable="true"]')) return;
     if (LT.st.page !== 'desk' || !this.p.visible()) return;
     const mod = e.ctrlKey || e.metaKey;
-    if (mod && !e.shiftKey && !e.altKey && (e.key === 'z' || e.key === 'Z')) { if (this.undoS.length) { e.preventDefault(); this.undo(); } return; }
+    if (this !== Dessins.main) return;                                // un seul graphique répond au clavier
+    if (mod && !e.altKey && /^[zy]$/i.test(e.key)) { e.preventDefault(); if (e.shiftKey || /y/i.test(e.key)) Dessins.redo(); else Dessins.undo(); return; }
+    if (mod && !e.altKey && !e.shiftKey && /^c$/i.test(e.key) && this.sel && !String(window.getSelection && window.getSelection() || '')) { const it = this.get(this.sel); if (it) { Dessins.clip = {sym: LT.st.symbol, j: JSON.stringify(it)}; if (LT.toast) LT.toast('Dessin copié : Ctrl+V pour le coller, sur cette paire ou une autre'); } return; }
+    if (mod && !e.altKey && !e.shiftKey && /^v$/i.test(e.key) && Dessins.clip) { e.preventDefault(); this.paste(); return; }
+    if (e.key === 'Enter' && this.mk && Dessins.form(this.mk.type) && Dessins.form(this.mk.type).n < 0) { e.preventDefault(); this.mkEnd(); return; }
     if (e.key === 'Escape') {
+      if (Dessins.fly) { Dessins.closeFly(); return; }
+      if (this.tmp) this.tmp = null;
       if (this.mk) { this.mk = null; this.winOff(); }
       if (this.pop) this.closePop();
       else if (this.tool !== 'cur') this.setTool('cur');
@@ -622,8 +781,8 @@ class Dessins {
     }
     if ((e.key === 'Delete' || e.key === 'Backspace') && this.sel && !mod) { e.preventDefault(); this.remove(this.sel); return; }
     if (e.altKey && !mod) {
-      const t = {KeyT: 'trend', KeyH: 'hline', KeyJ: 'hray', KeyV: 'vline', KeyR: 'rect', KeyX: 'text', KeyL: 'long', KeyS: 'short'}[e.code];
-      if (!t) return;
+      const t = {KeyT: 'trend', KeyH: 'hline', KeyJ: 'hray', KeyV: 'vline', KeyR: 'rect', KeyX: 'text', KeyL: 'long', KeyS: 'short', KeyC: 'cross', KeyF: 'fib', KeyP: 'channel', KeyB: 'brush', KeyA: 'arrow', KeyW: 'avwap'}[e.code];
+      if (!t || !Dessins.known(t)) return;
       e.preventDefault();
       const G = this.geo();
       if (t === 'hline' && this.pt && G && this.inPlot(this.pt, G)) { const s = this.snap(this.pt); if (s.p != null) { if (this.store.hide) this.store.hide = false; this.add(Object.assign(this.style('hline'), {type: 'hline', p: s.p})); return; } }
@@ -632,9 +791,15 @@ class Dessins {
   }
 
   // ---------- création ----------
-  begin(pt) {
-    const T = this.tool, s = this.snap(pt);
+  begin(pt, e) {
+    const T = this.tool, s = this.snap(pt), V = Dessins.VAR[T], type = V ? V[0] : T === 'ruler' ? 'mboth' : T === 'zoom' ? 'rect' : T, form = Dessins.form(type), o = V ? V[1] : {};
     if (s.t == null || s.p == null) return;
+    if (form && form.n === 1) {
+      const it = Object.assign(this.style(type), {type, pts: [[s.t, s.p]]}, o);
+      if (!form.text) return this.add(it);
+      if (!this.keeping()) this.setTool('cur');
+      it.text = ''; return this.openEd(it, 'text', true);
+    }
     if (T === 'hline') return this.add(Object.assign(this.style('hline'), {type: 'hline', p: s.p}));
     if (T === 'vline') return this.add(Object.assign(this.style('vline'), {type: 'vline', t: s.t}));
     if (T === 'hray') return this.add(Object.assign(this.style('hray'), {type: 'hray', t: s.t, p: s.p}));
@@ -648,40 +813,89 @@ class Dessins {
     }
     if (T === 'text') {
       const it = Object.assign(this.style('text'), {type: 'text', t: s.t, p: s.p, text: ''});
-      if (!this.keep) this.setTool('cur');
+      if (!this.keeping()) this.setTool('cur');
       return this.openEd(it, 'text', true);
     }
-    // deux points : glisser puis lâcher, ou cliquer deux fois
-    this.mk = {type: T === 'rect' ? 'rect' : 'trend', ext: T === 'ray', a: s, b: Object.assign({}, s), x0: pt.x, y0: pt.y, down: true, dragged: false};
+    // plusieurs points : chaque clic en pose un ; pour deux points on peut aussi glisser puis lâcher ; pinceau : le trait suit la souris
+    this.mk = {type, tool: T, o, q: [s], b: Object.assign({}, s), n: form ? form.n : 2, x0: pt.x, y0: pt.y, down: true, dragged: false};
     this.winOn(); this.cursor(); this.render();
   }
-  mkMove(pt) {
+  keeping() { return this.keep || !!this.store.keep; }
+  mkMove(pt, e) {
     const m = this.mk;
-    m.b = this.snap(pt);
+    if (m.n === 0) {                                                  // pinceau : heures au pixel près, sans se caler sur les bougies
+      const G = this.geo(), x = Math.max(0, Math.min(pt.x, G ? G.pw : pt.x)), p = this.yp(pt.y), t = this.xtf(x), l = m.lp || {x: m.x0, y: m.y0};
+      if (p != null && t != null && Math.hypot(x - l.x, pt.y - l.y) >= 2.5 && m.q.length < 1500) { m.q.push({t, p}); m.b = {t, p}; m.lp = {x, y: pt.y}; }
+      this.render(); return;
+    }
+    m.b = this.snapTo(pt, e, m.q[m.q.length - 1], this.geo());
     if (Math.abs(pt.x - m.x0) + Math.abs(pt.y - m.y0) > 6) m.dragged = true;
     this.render();
   }
-  mkUp() { const m = this.mk; if (!m) return; m.down = false; if (m.dragged) this.mkFinish(); }
-  mkPoint(pt) {
-    const m = this.mk;
-    if (Math.abs(pt.x - m.x0) + Math.abs(pt.y - m.y0) < 4) return;     // même endroit : on attend le second point
-    m.b = this.snap(pt);
-    this.mkFinish();
+  // heure exacte sous x, entre deux bougies (l'inverse de tx)
+  xtf(x) {
+    const ts = this.p.chart.timeScale(), lg = ts.coordinateToLogical(x); if (lg == null) return null;
+    const i = Math.floor(lg), xa = ts.logicalToCoordinate(i), xb = ts.logicalToCoordinate(i + 1), a = xa == null ? null : this.xt(xa), b = xb == null ? null : this.xt(xb);
+    return a == null || b == null ? this.xt(x) : a + (b - a) * (x - xa) / ((xb - xa) || 1);
   }
-  mkFinish() {
+  mkUp() {
+    const m = this.mk; if (!m) return; m.down = false;
+    if (m.n === 0) { this.mkEnd(); return; }
+    if (m.dragged) this.mkNext();
+  }
+  mkPoint(pt, e) {
+    const m = this.mk;
+    if (Math.abs(pt.x - m.x0) + Math.abs(pt.y - m.y0) < 4) return;     // même endroit : on attend le point suivant
+    m.b = this.snapTo(pt, e, m.q[m.q.length - 1], this.geo()); m.x0 = pt.x; m.y0 = pt.y; m.dragged = false;
+    if (m.n < 0 && m.q.length > 2) {                                  // retour sur le premier point : le chemin se ferme
+      const G = this.geo(), x = this.tx(m.q[0].t, G), y = this.py(m.q[0].p);
+      if (x != null && y != null && Math.hypot(pt.x - x, pt.y - y) < 9) { this.mkEnd(); return; }
+    }
+    this.mkNext();
+  }
+  mkNext() {                                          // le point courant est posé : le suivant, ou la fin
+    const m = this.mk; if (!m || m.b.t == null || m.b.p == null) return;
+    m.q.push(Object.assign({}, m.b));
+    if (m.n > 0 && m.q.length >= m.n) { this.mkEnd(); return; }
+    m.dragged = false; this.showHint(); this.render();
+  }
+  mkEnd() {
     const m = this.mk; this.mk = null; this.winOff();
-    if (!m || m.b.t == null || m.b.p == null) { this.render(); return; }
-    if (m.type === 'rect' && (m.a.t === m.b.t || m.a.p === m.b.p)) { this.render(); return; }
-    const it = Object.assign(this.style(m.type), {type: m.type, t1: m.a.t, p1: m.a.p, t2: m.b.t, p2: m.b.p});
-    if (m.ext) it.extR = true;
+    if (!m || m.q.length < 2 || m.q.some(s => s.t == null || s.p == null)) { this.cursor(); this.render(); return; }
+    const [a, b] = m.q;
+    if (m.tool === 'zoom') {                                          // V69 : loupe : la période choisie remplit l'écran
+      const ts = this.p.chart.timeScale(), G = this.geo(), x1 = this.tx(Math.min(a.t, b.t), G), x2 = this.tx(Math.max(a.t, b.t), G);
+      if (x1 != null && x2 != null && x2 - x1 > 8) { const l1 = ts.coordinateToLogical(x1), l2 = ts.coordinateToLogical(x2); ts.setVisibleLogicalRange({from: l1 - 1, to: l2 + 1}); this.p.chart.priceScale('right').applyOptions({autoScale: true}); }
+      this.setTool('cur'); return;
+    }
+    if (m.tool === 'ruler') { this.setTool('cur'); this.tmp = Object.assign(this.style('mboth'), {id: '_tmp', type: 'mboth', sym: LT.st.symbol, pts: [[a.t, a.p], [b.t, b.p]]}); this.render(); return; }
+    let it = Object.assign(this.style(m.type), {type: m.type}, m.o);
+    if (m.type === 'trend' || m.type === 'rect') {
+      if (m.type === 'rect' && (a.t === b.t || a.p === b.p)) { this.cursor(); this.render(); return; }
+      Object.assign(it, {t1: a.t, p1: a.p, t2: b.t, p2: b.p});
+    } else {
+      let q = m.q;
+      if (m.n < 0) q = q.filter((s, i) => !i || s.t !== q[i - 1].t || s.p !== q[i - 1].p);   // le double-clic pose deux fois le dernier point
+      if (m.n === 0) q = Dessins.thin(q.map(s => [s.t, s.p, this.tx(s.t, this.geo()), this.py(s.p)]), 0.9).map(z => ({t: z[0], p: z[1]}));
+      if (q.length < 2) { this.cursor(); this.render(); return; }
+      it.pts = q.map(s => [Math.round(s.t), s.p]);
+      if (Dessins.form(m.type).text) { if (!this.keeping()) this.setTool('cur'); it.text = ''; this.openEd(it, 'text', true); return; }
+    }
     this.add(it);
+  }
+  // moins de points pour un trait au pinceau, sans changer sa forme (Douglas-Peucker, en pixels)
+  static thin(q, eps) {
+    if (q.length < 3 || q.some(z => z[2] == null || z[3] == null)) return q;
+    const keep = new Uint8Array(q.length), S = [[0, q.length - 1]]; keep[0] = keep[q.length - 1] = 1;
+    while (S.length) { const [a, b] = S.pop(); let k = -1, m = eps; for (let i = a + 1; i < b; i++) { const d = Dessins.dseg(q[i][2], q[i][3], q[a][2], q[a][3], q[b][2], q[b][3]); if (d > m) { m = d; k = i; } } if (k > 0) { keep[k] = 1; S.push([a, k], [k, b]); } }
+    return q.filter((z, i) => keep[i]);
   }
   add(it) {
     it.id = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     it.at = Date.now(); it.tf = LT.st.tf;
     if (!Dessins.valid(it)) return;
     this.pushUndo(); this.list().push(it); this.save();
-    if (!this.keep) { this.setTool('cur'); this.select(it.id); } else this.render();
+    if (!this.keeping()) { this.setTool('cur'); this.select(it.id); } else { this.cursor(); this.render(); }
   }
   remove(id) {
     if (!this.get(id)) return;
@@ -697,69 +911,145 @@ class Dessins {
     this.shift(c, it, 5 * G.L.barW, -24, G);
     delete c.id; this.add(c);
   }
+  paste() {                                           // V69 : sur la même paire, juste à côté ; sur une autre, au même endroit de l'écran si son prix est hors de vue
+    const C = Dessins.clip, G = this.geo(); if (!C || !G) return;
+    let it; try { it = JSON.parse(C.j); } catch (e) { return; }
+    delete it.id; delete it.off;
+    if (C.sym === LT.st.symbol) { const o = JSON.parse(JSON.stringify(it)); this.shift(it, o, 5 * G.L.barW, -24, G); }
+    else {
+      const top = this.yp(G.cb * 0.35), bot = this.yp(G.cb * 0.65), P = it.pts ? it.pts.map(q => q[1]) : ['p1', 'p2', 'p', 'tp', 'sl'].map(k => it[k]).filter(v => typeof v === 'number'), lo = Math.min(...P), hi = Math.max(...P);
+      if (top == null || bot == null) return;
+      const f = v => hi > lo ? bot + (v - lo) / (hi - lo) * (top - bot) : (top + bot) / 2;
+      if (it.pts) it.pts = it.pts.map(([t, v]) => [t, f(v)]); else ['p1', 'p2', 'p', 'tp', 'sl'].forEach(k => { if (typeof it[k] === 'number') it[k] = f(it[k]); });
+      Dessins.fixPos(it);
+    }
+    this.add(it);
+  }
   setTool(k) {
     if (this.ed) this.commitEdit();
     if (this.mk) { this.mk = null; this.winOff(); }
-    this.tool = k; this.keep = false;
+    this.tool = k; this.keep = false; this.tmp = null;
+    if (k !== 'cur') Dessins.each(d => { if (d !== this && d.tool !== 'cur') { d.tool = 'cur'; d.mk = null; d.syncBar(true); d.cursor(); } });
+    const gr = Dessins.GROUPS.find(g => g[2].some(s => s[1].includes(k))); if (gr && this.store.last && this.store.last[gr[0]] !== k) { this.store.last[gr[0]] = k; this.save(); Dessins.each(d => d.buildBar()); }
     if (k !== 'cur') { if (this.store.hide) { this.store.hide = false; this.save(); } this.select(null); }
     this.cursor(); this.syncBar(true); this.render();
   }
   select(id) {
+    const ch = this.sel !== id;
     this.sel = id; this.closePop();
     this.showFloat(); this.render();
+    if (ch) Dessins.say('dessins-change');
   }
 
   // ---------- barre d'outils (à gauche) ----------
   buildBar() {
-    const I = Dessins.ICON;
-    this.bar.innerHTML = Dessins.TOOLS.map(([k, t]) => `<button type="button" data-dt="${k}" title="${t}${k === 'cur' ? '' : ' · double-clic : l\'outil reste actif'}">${I[k]}</button>`).join('') +
-      '<span class="dtsep"></span>' +
+    const I = Dessins.ICON, more = '<svg viewBox="0 0 8 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 1l3 3-3 3"/></svg>', full = typeof Formes !== 'undefined', last = this.store.last || {};
+    const tip = k => `${Dessins.nameOf(k)}${Dessins.HOW[k] ? ' : ' + Dessins.HOW[k] : ''}${Dessins.KEYS[k] ? ` (${Dessins.KEYS[k]})` : ''}`.replace(/"/g, '&quot;');
+    this.bar.innerHTML = `<div class="dtg"><button type="button" data-dt="cur" title="Curseur : choisir un dessin, le glisser, l'étirer par ses poignées (Échap)">${I.cur}</button></div>` +
+      Dessins.GROUPS.map(([g, name, S]) => {
+        const all = [].concat(...S.map(s => s[1])).filter(Dessins.known); if (!all.length) return '';
+        const k = all.includes(last[g]) ? last[g] : all[0];
+        return `<div class="dtg" data-g="${g}"><button type="button" data-dt="${k}" title="${tip(k)} · double-clic : l'outil reste actif">${Dessins.icon(k)}</button>${all.length > 1 ? `<button type="button" class="dtmore" data-more="${g}" title="${name}" aria-label="${name}">${more}</button>` : ''}</div>`;
+      }).join('') + '<span class="dtsep"></span>' +
+      (full ? `<div class="dtg"><button type="button" data-dt="ruler" title="Mesure rapide : prix, %, bougies et durée entre deux points (Maj + clic). S'efface au clic suivant">${Dessins.icon('ruler')}</button></div><div class="dtg"><button type="button" data-dt="zoom" title="Loupe : choisis une période, elle remplit l'écran">${Dessins.icon('zoom')}</button></div><span class="dtsep"></span>` : '') +
       `<button type="button" data-dx="mag" title="Aimant : les points se collent à l'ouverture, au plus haut, au plus bas ou à la clôture de la bougie">${I.mag}</button>` +
+      (full ? `<button type="button" data-dx="keep" title="Rester en mode dessin : l'outil ne se referme pas après chaque dessin">${Dessins.icon('keep')}</button>` : '') +
+      `<button type="button" data-dx="lock">${I.unlock}</button>` +
       `<button type="button" data-dx="hide">${I.eye}</button>` +
       `<button type="button" data-dx="clear">${I.trash}</button>` +
       '<span class="dtgrow"></span>' +
       `<button type="button" data-dx="fold" title="Replier la barre de dessin">${I.fold}</button>`;
+    this.barKey = ''; this.syncBar(true);
+  }
+  // V69 : le volet d'une famille d'outils : nom, raccourci, étoile pour le mettre en favori
+  openFly(g, btn) {
+    if (Dessins.fly && Dessins.fly.g === g) { Dessins.closeFly(); return; }
+    Dessins.closeFly();
+    const G = Dessins.GROUPS.find(x => x[0] === g), el = document.createElement('div'); if (!G) return;
+    const fill = () => { el.innerHTML = G[2].map(([t, L]) => { const K = L.filter(Dessins.known); return K.length ? `<h5>${t}</h5>` + K.map(k => `<div class="dtr${this.tool === k ? ' on' : ''}"><button type="button" data-ft="${k}">${Dessins.icon(k)}<span>${Dessins.nameOf(k)}</span>${Dessins.KEYS[k] ? `<kbd>${Dessins.KEYS[k]}</kbd>` : ''}</button><button type="button" class="dtst${this.store.fav.includes(k) ? ' on' : ''}" data-star="${k}" title="${this.store.fav.includes(k) ? 'Retirer des favoris' : 'Ajouter aux favoris (petite barre sur le graphique)'}">${Dessins.icon(this.store.fav.includes(k) ? 'starOn' : 'star')}</button></div>`).join('') : ''; }).join(''); };
+    el.className = 'dtfly'; fill(); document.body.appendChild(el);
+    const r = btn.getBoundingClientRect(); el.style.left = r.right + 10 + 'px'; el.style.top = Math.max(8, Math.min(r.top - 6, window.innerHeight - el.offsetHeight - 8)) + 'px';
+    el.addEventListener('click', e => {
+      const s = e.target.closest('[data-star]'), t = e.target.closest('[data-ft]');
+      if (s) { const k = s.dataset.star, F = this.store.fav; this.store.fav = F.includes(k) ? F.filter(x => x !== k) : [...F, k].slice(0, 14); this.save(); Dessins.each(d => d.buildFav()); fill(); }
+      else if (t) { Dessins.closeFly(); this.setTool(t.dataset.ft); }
+    });
+    Dessins.fly = {g, el};
+  }
+  static closeFly() { if (Dessins.fly) { Dessins.fly.el.remove(); Dessins.fly = null; } }
+  buildFav() {
+    const F = (this.store.fav || []).filter(Dessins.known);
+    this.fav.hidden = !F.length; if (!F.length) return;
+    this.fav.innerHTML = `<span class="dtgrip" title="Glisser pour déplacer les favoris">${Dessins.ICON.grip}</span>` + F.map(k => `<button type="button" data-dt="${k}" title="${Dessins.nameOf(k)}" class="${this.tool === k ? 'on' : ''}">${Dessins.icon(k)}</button>`).join('');
+    this.placeFav();
+  }
+  placeFav() {
+    const f = this.store.favpos, W = this.body.clientWidth, H = this.body.clientHeight, w = this.fav.offsetWidth || 200, h = this.fav.offsetHeight || 34, pw = (this.p.plotWidth && this.p.plotWidth()) || W;
+    const x = f && typeof f.x === 'number' ? f.x : pw - w - 14, y = f && typeof f.y === 'number' ? f.y : 8;
+    this.fav.style.left = Math.max(4, Math.min(W - w - 4, x)) + 'px'; this.fav.style.top = Math.max(4, Math.min(H - h - 4, y)) + 'px';
+  }
+  // V69 : clic droit sur un dessin
+  menu(x, y) {
+    Dessins.closeFly();
+    const it = this.get(this.sel); if (!it) return;
+    const f = Dessins.form(it.type), el = document.createElement('div'), b = (k, t, o = '') => `<button type="button" data-m="${k}"${o}>${t}</button>`;
+    el.className = 'umenu dtmenu';
+    el.innerHTML = `<h5>${Dessins.itemName(it)}</h5>` + (it.type === 'emoji' ? '' : b('txt', it.type === 'text' || f && f.text ? 'Modifier le texte' : 'Écrire dessus')) + b('dup', 'Dupliquer') + b('copy', 'Copier (Ctrl+C)') + b('lock', it.lock ? 'Déverrouiller' : 'Verrouiller') + b('off', 'Masquer') + b('front', 'Mettre au premier plan') + b('back', 'Mettre à l\'arrière-plan') + b('del', 'Supprimer (Suppr)');
+    document.body.appendChild(el);
+    el.style.left = Math.min(x, window.innerWidth - el.offsetWidth - 8) + 'px'; el.style.top = Math.min(y, window.innerHeight - el.offsetHeight - 8) + 'px';
+    el.addEventListener('click', e => {
+      const m = e.target.closest('[data-m]'); if (!m) return;
+      Dessins.closeFly(); const a = m.dataset.m;
+      if (a === 'txt') this.edit(it); else if (a === 'dup') this.dup(it); else if (a === 'copy') Dessins.clip = {sym: LT.st.symbol, j: JSON.stringify(it)}; else if (a === 'del') this.remove(it.id);
+      else if (a === 'lock' || a === 'off') Dessins.act(it.id, a);
+      else { this.pushUndo(); const L = this.list().filter(z => z !== it); if (a === 'front') L.push(it); else L.unshift(it); this.store.s[LT.st.symbol] = L; this.save(); this.render(); }
+    });
+    Dessins.fly = {g: '_menu', el};
   }
   syncBar(force) {
-    const n = this.list().length, key = [this.tool, this.keep, this.store.mag, this.store.hide, n, LT.st.symbol].join();
+    const n = this.list().length, key = [this.tool, this.keep, this.store.mag, this.store.hide, this.store.keep, this.store.lockAll, n, LT.st.symbol].join();
     if (!force && key === this.barKey) return;
     this.barKey = key;
     this.bar.querySelectorAll('[data-dt]').forEach(b => { b.classList.toggle('on', b.dataset.dt === this.tool); b.classList.toggle('keep', b.dataset.dt === this.tool && this.keep); });
+    if (this.fav) this.fav.querySelectorAll('[data-dt]').forEach(b => b.classList.toggle('on', b.dataset.dt === this.tool));
+    const kp = this.bar.querySelector('[data-dx="keep"]'), lk = this.bar.querySelector('[data-dx="lock"]');
+    if (kp) kp.classList.toggle('on', !!this.store.keep);
+    if (lk) { lk.classList.toggle('on', !!this.store.lockAll); lk.innerHTML = this.store.lockAll ? Dessins.ICON.lock : Dessins.ICON.unlock; lk.title = this.store.lockAll ? 'Dessins verrouillés : cliquer pour pouvoir les bouger' : 'Verrouiller tous les dessins : le graphique se déplace sans risque de les bouger'; }
     const mag = this.bar.querySelector('[data-dx="mag"]'), hide = this.bar.querySelector('[data-dx="hide"]'), clr = this.bar.querySelector('[data-dx="clear"]');
     mag.classList.toggle('on', !!this.store.mag);
     hide.classList.toggle('on', !!this.store.hide);
     hide.innerHTML = this.store.hide ? Dessins.ICON.eyeOff : Dessins.ICON.eye;
     hide.title = this.store.hide ? `Afficher les dessins (${n} sur ${LT.st.symbol})` : `Masquer les dessins (${n} sur ${LT.st.symbol})`;
     clr.disabled = !n;
-    clr.title = n ? `Effacer les ${n} dessin${n > 1 ? 's' : ''} de ${LT.st.symbol} (Ctrl+Z pour revenir)` : 'Aucun dessin sur ce symbole';
+    clr.title = n ? `Effacer les ${n} dessin${n > 1 ? 's' : ''} de ${LT.st.symbol} (Ctrl+Z pour revenir)` : 'Aucun dessin sur cette paire';
   }
   barClick(e) {
+    const m = e.target.closest('[data-more]'); if (m) { this.openFly(m.dataset.more, m.parentNode); return; }
     const t = e.target.closest('[data-dt], [data-dx]'); if (!t) return;
+    Dessins.closeFly();
     if (t.dataset.dt) { this.setTool(t.dataset.dt === this.tool && t.dataset.dt !== 'cur' ? 'cur' : t.dataset.dt); return; }
-    const a = t.dataset.dx;
-    if (a === 'mag') { this.store.mag = !this.store.mag; this.save(); this.syncBar(true); if (LT.toast) LT.toast(this.store.mag ? 'Aimant : les points se collent aux bougies' : 'Aimant coupé'); }
-    else if (a === 'hide') { this.store.hide = !this.store.hide; if (this.store.hide) { this.setTool('cur'); this.select(null); } this.save(); this.syncBar(true); this.render(); }
-    else if (a === 'clear') {
-      const n = this.list().length;
-      if (!n || !window.confirm(`Effacer les ${n} dessin${n > 1 ? 's' : ''} de ${LT.st.symbol} ? (Ctrl+Z pour revenir)`)) return;
-      this.pushUndo(); this.store.s[LT.st.symbol] = []; this.sel = null; this.save(); this.render(); this.showFloat();
-    } else if (a === 'fold') this.fold(true);
+    const a = t.dataset.dx, S = this.store, say = x => { if (LT.toast) LT.toast(x); }, all = () => Dessins.each(d => { d.syncBar(true); d.render(); });
+    if (a === 'mag') { S.mag = !S.mag; this.save(); all(); say(S.mag ? 'Aimant : les points se collent aux bougies' : 'Aimant coupé'); }
+    else if (a === 'keep') { S.keep = !S.keep; this.save(); all(); say(S.keep ? 'Mode dessin gardé : Échap pour lâcher l\'outil' : 'L\'outil se referme après chaque dessin'); }
+    else if (a === 'lock') { S.lockAll = !S.lockAll; this.save(); all(); say(S.lockAll ? 'Tous les dessins sont verrouillés' : 'Dessins déverrouillés'); }
+    else if (a === 'hide') this.toggleHide();
+    else if (a === 'clear') this.clear();
+    else if (a === 'fold') this.fold(true);
   }
   fold(on) {
     this.store.fold = !!on; this.save();
-    (Dessins.all || [this]).forEach(d => { d.host.classList.toggle('dt-fold', !!on); d.headBtn(); if (on) d.setTool('cur'); });
+    (Dessins.all || [this]).forEach(d => { d.host.classList.toggle('dt-fold', !!on); if (on) d.setTool('cur'); });
     LT.st.version++;
   }
-  // V58.1 : le bouton « ✎ Dessin » en haut du graphique est allumé quand la barre est ouverte
-  headBtn() { const b = this.host.querySelector('[data-drawbtn]'); if (b) b.classList.toggle('on', !this.store.fold); }
 
   // ---------- barre du dessin choisi ----------
   showFloat() {
     const it = this.get(this.sel);
     if (!it || this.store.hide) { this.fl.hidden = true; this.pop = null; return; }
-    const T = it.type, I = Dessins.ICON, line = T !== 'text', on = v => v ? ' on' : '';
-    const pos = Dessins.isPos(it), nm = Dessins.NAME[T] + (T === 'hline' || T === 'hray' || pos ? ' · ' + LT.fmtP(it.p) : '');
+    const T = it.type, I = Dessins.ICON, F = Dessins.form(T), line = F ? !F.noline : T !== 'text', on = v => v ? ' on' : '', O = F && F.opts || [], fill = F ? F.def.fill != null : T === 'rect';
+    const pos = Dessins.isPos(it), nm = Dessins.itemName(it) + (T === 'hline' || T === 'hray' || pos ? ' · ' + LT.fmtP(it.p) : '');
     const btn = (a, inner, title, cls = '') => `<button type="button" data-fa="${a}" class="${cls}" title="${title}">${inner}</button>`;
+    const VT = {eq: '= ', le: '≤ ', ge: '≥ '}, PV = {std: 'Andrews', schiff: 'Schiff', msch: 'Schiff modifiée'};
     this.fl.innerHTML = `<span class="dtgrip" title="Glisser pour déplacer cette barre">${I.grip}</span><span class="dtfn">${nm}</span>` +
       (pos ? btn('tpColor', `<i class="dtsw" data-k="tpColor" style="background:${it.tpColor}"></i> Objectif`, 'Couleur de la zone d\'objectif (take profit)') +
         btn('slColor', `<i class="dtsw" data-k="slColor" style="background:${it.slColor}"></i> Stop`, 'Couleur de la zone de stop') +
@@ -767,15 +1057,19 @@ class Dessins {
         btn('risk', it.risk > 0 ? 'Risque ' + Dessins.money(it.risk) : 'Risque $', 'Montant risqué (perte au stop) : donne la quantité à prendre et les gains et pertes en dollars') +
         btn('flip', '⇅', T === 'long' ? 'Passer en position courte (objectif et stop inversés autour de l\'entrée)' : 'Passer en position longue (objectif et stop inversés autour de l\'entrée)') +
         btn('info', 'ⓘ Infos', it.info ? 'Cacher les chiffres sur le graphique (double-clic sur la position aussi)' : 'Afficher les chiffres : objectif, stop, ratio, quantité (double-clic sur la position aussi)', on(it.info)) :
-        btn('color', `<i class="dtsw" data-k="color" style="background:${it.color}"></i>`, 'Couleur')) +
-      (line && !pos ? btn('w', `<i class="dtlw" style="height:${it.w || 1}px"></i>`, 'Épaisseur du trait') + btn('st', Dessins.stIcon(it.st), 'Style du trait : plein, tirets, pointillés') : '') +
-      (T === 'rect' ? btn('fill', `▧ ${Math.round((it.fill || 0) * 100)} %`, 'Remplissage du rectangle') : '') +
-      btn('txt', T === 'text' ? 'Modifier' : 'T ' + (it.label ? 'Texte ✓' : 'Texte'), T === 'text' ? 'Modifier le texte (double-clic aussi)' : pos ? 'Écrire sur cette position' : 'Écrire sur ce dessin (double-clic aussi)') +
-      (pos ? '' : btn('fs', `${it.fs || (T === 'text' ? 14 : 12)} px`, 'Taille du texte')) +
-      (T === 'text' ? btn('bg', 'Fond', 'Fond sombre derrière le texte', on(it.bg)) + btn('bold', '<b>G</b>', 'Texte en gras', on(it.bold)) : '') +
-      (T === 'trend' ? btn('extL', '⇤', 'Prolonger vers la gauche', on(it.extL)) + btn('extR', '⇥', 'Prolonger vers la droite', on(it.extR)) : '') +
-      (T === 'rect' ? btn('extR', '⇥', 'Prolonger le rectangle vers la droite (zone toujours visible)', on(it.extR)) : '') +
+        O.includes('em') ? btn('em', it.em || '🎯', 'Changer de symbole') : btn('color', `<i class="dtsw" data-k="color" style="background:${it.color}"></i>`, 'Couleur')) +
+      ((line || T === 'hilite') && !pos ? btn('w', `<i class="dtlw" style="height:${Math.min(8, it.w || 1)}px"></i>`, 'Épaisseur du trait') : '') + (line && !pos ? btn('st', Dessins.stIcon(it.st), 'Style du trait : plein, tirets, pointillés') : '') +
+      (fill && !pos ? btn('fill', `▧ ${Math.round((it.fill || 0) * 100)} %`, 'Remplissage') : '') +
+      (O.includes('lv') ? btn('lv', 'Niveaux', 'Niveaux affichés') : '') + (O.includes('pv') ? btn('pv', PV[it.pv] || PV.std, 'Type de fourchette') : '') +
+      (O.includes('mid') ? btn('mid', 'Milieu', 'Ligne du milieu du canal', on(it.mid !== false)) : '') + (O.includes('band') ? btn('band', '±1σ', 'Bande d\'un écart-type autour du VWAP', on(it.band)) : '') +
+      (T === 'emoji' || F && F.n === 0 ? '' : btn('txt', T === 'text' || F && F.text ? 'Modifier' : 'T ' + (it.label ? 'Texte ✓' : 'Texte'), T === 'text' || F && F.text ? 'Modifier le texte (double-clic aussi)' : pos ? 'Écrire sur cette position' : 'Écrire sur ce dessin (double-clic aussi)')) +
+      (pos || F && !F.text && !it.label && T !== 'emoji' && T !== 'plabel' ? '' : btn('fs', `${it.fs || (T === 'text' ? 14 : 12)} px`, 'Taille du texte')) +
+      (T === 'text' ? btn('bg', 'Fond', 'Fond sombre derrière le texte', on(it.bg)) : '') + (T === 'text' || F && F.text ? btn('bold', '<b>G</b>', 'Texte en gras', on(it.bold)) : '') +
+      (T === 'trend' ? btn('stats', '%', 'Mesures au bout de la ligne : écart, bougies, durée', on(it.stats)) : '') +
+      (T === 'trend' || O.includes('extL') ? btn('extL', '⇤', 'Prolonger vers la gauche', on(it.extL)) : '') +
+      (T === 'trend' || T === 'rect' || O.includes('extR') ? btn('extR', '⇥', T === 'rect' ? 'Prolonger le rectangle vers la droite (zone toujours visible)' : 'Prolonger vers la droite', on(it.extR)) : '') +
       (T === 'hline' ? btn('axis', 'Prix', 'Prix de la ligne sur l\'échelle de droite', on(it.axis !== false)) : '') +
+      (LT.TF_SEC && typeof Formes !== 'undefined' ? btn('vt', Array.isArray(it.vt) ? VT[it.vt[0]] + it.vt[1] : Dessins.icon('clock'), 'Unités de temps où ce dessin est visible', on(Array.isArray(it.vt))) : '') +
       btn('lock', it.lock ? I.lock : I.unlock, it.lock ? 'Verrouillé : ne bouge plus (cliquer pour déverrouiller)' : 'Verrouiller : le dessin ne bouge plus', on(it.lock)) +
       btn('dup', I.dup, 'Dupliquer') +
       btn('del', I.trash, 'Supprimer (Suppr)', 'dtdel');
@@ -790,47 +1084,59 @@ class Dessins {
       this.fl.style.left = Math.max(4, Math.min(W - fw - 4, f.x)) + 'px'; this.fl.style.top = Math.max(4, Math.min(H - fh - 4, f.y)) + 'px'; this.fl.style.transform = 'none';
       return;
     }
-    // place par défaut : en haut, à droite de la légende du graphique (sinon sous elle), jamais sur l'échelle des prix
+    // place par défaut : en haut, à droite du titre du graphique, sinon juste sous lui et à droite des indicateurs ; jamais sur l'échelle des prix
     const pw = this.p.plotWidth() || W, lg = this.body.querySelector('.legend');
     let x = Math.round((pw - fw) / 2), y = 8;
     if (lg && !lg.hidden && lg.offsetWidth) {
-      const r = lg.getBoundingClientRect(), b = this.body.getBoundingClientRect(), lr = r.right - b.left + 12;
-      if (x < lr) { if (lr + fw <= pw - 6) x = lr; else { x = 8; y = Math.round(r.bottom - b.top + 8); } }
+      const b = this.body.getBoundingClientRect(), hd = lg.querySelector('.lg-head') || lg, end = els => Math.max(0, ...[...els].map(e => e.getBoundingClientRect().right - b.left));
+      const r1 = end(hd === lg ? [lg] : hd.children) + 12, r2 = end(lg.querySelectorAll('.lg-item > *, .lg-fold')) + 14;
+      if (x < r1) { if (r1 + fw <= pw - 6) x = r1; else { x = Math.max(x, r2); y = Math.round(hd.getBoundingClientRect().bottom - b.top + 6); } }
     }
-    this.fl.style.left = Math.max(4, Math.min(pw - fw - 6, x)) + 'px'; this.fl.style.top = Math.max(4, Math.min(H - fh - 4, y)) + 'px'; this.fl.style.transform = 'none';
+    x = Math.max(4, Math.min(pw - fw - 6, x));
+    if (this.fav && !this.fav.hidden) {                               // V69 : jamais sur la barre des favoris
+      const fx = this.fav.offsetLeft, fy = this.fav.offsetTop;
+      if (x + fw > fx - 6 && x < fx + this.fav.offsetWidth + 6 && y < fy + this.fav.offsetHeight + 6 && y + fh > fy - 6) y = fy + this.fav.offsetHeight + 8;
+    }
+    this.fl.style.left = x + 'px'; this.fl.style.top = Math.max(4, Math.min(H - fh - 4, y)) + 'px'; this.fl.style.transform = 'none';
   }
-  gripDown(e) {
+  gripDown(e, el, key, place) {
     if (!e.target.closest('.dtgrip')) return;
     e.preventDefault(); e.stopPropagation();
-    const r = this.fl.getBoundingClientRect(), b = this.body.getBoundingClientRect(), ox = e.clientX - r.left, oy = e.clientY - r.top;
-    const mv = ev => { this.store.fpos = {x: Math.round(ev.clientX - b.left - ox), y: Math.round(ev.clientY - b.top - oy)}; this.placeFloat(); };
+    const r = el.getBoundingClientRect(), b = this.body.getBoundingClientRect(), ox = e.clientX - r.left, oy = e.clientY - r.top;
+    const mv = ev => { this.store[key] = {x: Math.round(ev.clientX - b.left - ox), y: Math.round(ev.clientY - b.top - oy)}; place(); };
     const up = () => { window.removeEventListener('pointermove', mv, true); window.removeEventListener('pointerup', up, true); this.save(); };
     window.addEventListener('pointermove', mv, true); window.addEventListener('pointerup', up, true);
   }
   popHtml(a, it) {
     if (a === 'color' || a === 'tpColor' || a === 'slColor') {
-      const cur = it[a] || '#2962ff', pos = Dessins.isPos(it);
+      const cur = it[a] || '#4386f7', pos = Dessins.isPos(it);
       return (pos ? `<div class="dtpt">${a === 'tpColor' ? 'Zone d\'objectif' : 'Zone de stop'}</div>` : '') +
         '<div class="dtcols">' + Dessins.COLORS.map(c => `<button type="button" data-set="${a}:${c}" class="${c === cur ? 'on' : ''}" style="background:${c}" title="${c}"></button>`).join('') + '</div>' +
-        `<label class="dtcust">Autre couleur <input type="color" data-cc data-k="${a}" value="${/^#[0-9a-f]{6}$/i.test(cur) ? cur : '#2962ff'}"></label>` +
+        `<label class="dtcust">Autre couleur <input type="color" data-cc data-k="${a}" value="${/^#[0-9a-f]{6}$/i.test(cur) ? cur : '#4386f7'}"></label>` +
+        (['fib', 'fibx', 'fibch', 'fibfan', 'gannbox'].includes(it.type) ? `<label class="dtcust">Une seule couleur <input type="checkbox" data-ck="mono"${it.mono ? ' checked' : ''}></label>` : '') +
         (it.type === 'rect' || pos ? '<div class="dtrow"><span>Remplissage</span>' + [0, 0.08, 0.15, 0.25, 0.4].map(v => `<button type="button" data-set="fill:${v}" class="${Math.abs((it.fill || 0) - v) < 0.005 ? 'on' : ''}">${Math.round(v * 100)} %</button>`).join('') + '</div>' : '');
     }
+    if (a === 'lv') return `<div class="dtpt">Niveaux affichés</div>` + (Formes.LVALL[it.type] || []).map(v => `<label class="dtcust"><span>${Formes.lvTxt(v)}</span><input type="checkbox" data-lv="${v}"${(it.lv || Formes.LV[it.type]).includes(v) ? ' checked' : ''}></label>`).join('') + (['fib', 'fibx'].includes(it.type) ? `<label class="dtcust"><span>Écrire les prix</span><input type="checkbox" data-ck="lp"${it.lp === false ? '' : ' checked'}></label>` : '');
+    if (a === 'pv') return [['std', 'Andrews'], ['schiff', 'Schiff'], ['msch', 'Schiff modifiée']].map(([v, n]) => `<button type="button" class="dtli${(it.pv || 'std') === v ? ' on' : ''}" data-set="pv:${v}">${n}</button>`).join('');
+    if (a === 'em') return '<div class="dtcols">' + Formes.EMOJI.map(x => `<button type="button" data-set="em:${x}" class="${it.em === x ? 'on' : ''}" style="font-size:17px">${x}</button>`).join('') + '</div>';
+    if (a === 'vt') { const tf = Array.isArray(it.vt) ? it.vt[1] : LT.st.tf, n = (LT.TF_LABEL || {})[tf] || tf, c = Array.isArray(it.vt) ? it.vt[0] : ''; return [['', 'Toutes les unités'], ['eq', `Seulement ${n}`], ['le', `${n} et plus petites`], ['ge', `${n} et plus grandes`]].map(([v, t]) => `<button type="button" class="dtli${c === v ? ' on' : ''}" data-set="vt:${v ? v + ',' + tf : ''}">${t}</button>`).join(''); }
+    if (a === 'w' && it.type === 'hilite') return [8, 12, 18, 26, 36].map(v => `<button type="button" class="dtli${(it.w || 18) === v ? ' on' : ''}" data-set="w:${v}"><i style="height:${Math.round(v / 3)}px"></i>${v} px</button>`).join('');
     if (a === 'w') return [1, 2, 3, 4].map(v => `<button type="button" class="dtli${(it.w || 1) === v ? ' on' : ''}" data-set="w:${v}"><i style="height:${v}px"></i>${v} px</button>`).join('');
     if (a === 'st') return [[0, 'Plein'], [1, 'Tirets'], [2, 'Pointillés']].map(([v, n]) => `<button type="button" class="dtli${(it.st || 0) === v ? ' on' : ''}" data-set="st:${v}">${Dessins.stIcon(v)} ${n}</button>`).join('');
     if (a === 'risk') {
       return `<div class="dtpt">Montant risqué (perte au stop)</div><label class="dtcust"><input type="number" min="0" step="10" data-risk value="${it.risk > 0 ? it.risk : ''}" placeholder="montant"> $</label>` +
         '<div class="dtrow">' + [50, 100, 250, 500, 1000].map(v => `<button type="button" data-set="risk:${v}" class="${it.risk === v ? 'on' : ''}">${v} $</button>`).join('') +
         `<button type="button" data-set="risk:0" class="${it.risk > 0 ? '' : 'on'}">aucun</button></div>` +
-        '<div class="dtnote">Donne la quantité à prendre et les gains et pertes en dollars. Par défaut : « je risque … $ par idée » de la page Historique.</div>';
+        '<div class="dtnote">Donne la quantité à prendre et les gains et pertes en dollars. Par défaut : le montant de « je risque … $ par idée », page Idées.</div>';
     }
     if (a === 'fill') return [0, 0.08, 0.15, 0.25, 0.4].map(v => `<button type="button" class="dtli${Math.abs((it.fill || 0) - v) < 0.005 ? ' on' : ''}" data-set="fill:${v}">${v ? Math.round(v * 100) + ' %' : 'Aucun'}</button>`).join('');
-    if (a === 'fs') { const cur = it.fs || (it.type === 'text' ? 14 : 12); return [10, 12, 14, 18, 24, 32].map(v => `<button type="button" class="dtli${cur === v ? ' on' : ''}" data-set="fs:${v}">${v} px</button>`).join(''); }
+    if (a === 'fs') { const cur = it.fs || (it.type === 'text' ? 14 : 12); return (it.type === 'emoji' ? [18, 28, 40, 56, 80] : [10, 12, 14, 18, 24, 32]).map(v => `<button type="button" class="dtli${cur === v ? ' on' : ''}" data-set="fs:${v}">${v} px</button>`).join(''); }
     return '';
   }
   togglePop(a, btn, it) {
     if (this.pop && this.pop.a === a) { this.closePop(); return; }
     this.closePop();
-    const el = document.createElement('div'); el.className = 'dtpop' + (['color', 'tpColor', 'slColor', 'risk'].includes(a) ? ' dtpop-c' : '');
+    const el = document.createElement('div'); el.className = 'dtpop' + (['color', 'tpColor', 'slColor', 'risk', 'em', 'lv'].includes(a) ? ' dtpop-c' : '');
     el.innerHTML = this.popHtml(a, it);
     this.fl.appendChild(el);
     el.style.left = Math.max(0, btn.offsetLeft - 4) + 'px';
@@ -840,19 +1146,27 @@ class Dessins {
   }
   closePop() { if (this.pop) { this.pop.el.remove(); this.pop = null; } }
   flClick(e) {
-    const b = e.target.closest('[data-fa], [data-set]'); if (!b) return;
     const it = this.get(this.sel); if (!it) return;
+    const ck = e.target.closest('input[data-lv], input[data-ck]');
+    if (ck) {                                                         // V69 : niveaux affichés, une seule couleur, prix écrits
+      const a = this.pop && this.pop.a; this.pushUndo();
+      if (ck.dataset.ck) it[ck.dataset.ck] = ck.checked; else { const v = +ck.dataset.lv, L = (it.lv || Formes.LV[it.type]).filter(x => x !== v); if (ck.checked) L.push(v); if (L.length) it.lv = L.sort((x, y) => x - y); else ck.checked = true; }
+      this.remember(it); this.save(); this.render(); if (a) this.pop.a = a; return;
+    }
+    const b = e.target.closest('[data-fa], [data-set]'); if (!b) return;
     if (b.dataset.set) {
       const s = b.dataset.set, i = s.indexOf(':'), k = s.slice(0, i), v = s.slice(i + 1);
-      this.change(it, k, /color$/i.test(k) ? v : +v);
+      if (k === 'vt') { this.pushUndo(); if (v) it.vt = v.split(','); else delete it.vt; this.save(); this.showFloat(); this.render(); return; }
+      this.change(it, k, /color$/i.test(k) || k === 'pv' || k === 'em' ? v : +v);
       return;
     }
     const a = b.dataset.fa;
-    if (['color', 'tpColor', 'slColor', 'risk', 'w', 'st', 'fill', 'fs'].includes(a)) return this.togglePop(a, b, it);
+    if (['color', 'tpColor', 'slColor', 'risk', 'w', 'st', 'fill', 'fs', 'lv', 'pv', 'em', 'vt'].includes(a)) return this.togglePop(a, b, it);
     if (a === 'flip') return this.flip(it);
     if (a === 'info') return this.change(it, 'info', !it.info);
     if (a === 'txt') return this.edit(it);
-    if (['extL', 'extR', 'lock', 'bg', 'bold'].includes(a)) return this.change(it, a, !it[a]);
+    if (a === 'mid') return this.change(it, 'mid', it.mid === false);
+    if (['extL', 'extR', 'lock', 'bg', 'bold', 'stats', 'band'].includes(a)) return this.change(it, a, !it[a]);
     if (a === 'axis') return this.change(it, 'axis', it.axis === false);
     if (a === 'dup') return this.dup(it);
     if (a === 'del') return this.remove(it.id);
@@ -885,7 +1199,7 @@ class Dessins {
   }
 
   // ---------- écrire ----------
-  edit(it) { this.openEd(it, it.type === 'text' ? 'text' : 'label', false); }
+  edit(it) { const f = Dessins.form(it.type); if (f && f.n === 0) return; this.openEd(it, it.type === 'text' || f && f.text ? 'text' : 'label', false); }
   openEd(it, field, isNew) {
     this.cancelEdit(); this.closePop();
     const G = this.geo(); if (!G) return;
@@ -894,9 +1208,10 @@ class Dessins {
     const fs = it.fs || (field === 'text' ? 14 : 12), ta = document.createElement('textarea');
     ta.className = 'dted'; ta.value = it[field] || ''; ta.spellcheck = false; ta.rows = 1;
     ta.placeholder = field === 'text' ? 'Écris ici… (Entrée : valider, Maj+Entrée : nouvelle ligne)' : 'Texte sur ce dessin… (Entrée : valider)';
-    ta.style.fontSize = fs + 'px'; ta.style.color = it.color; ta.style.fontWeight = field === 'label' || it.bold ? '600' : '500';
+    ta.style.fontSize = fs + 'px'; ta.style.color = it.pts ? '#e8ebf2' : it.color; ta.style.fontWeight = field === 'label' || it.bold ? '600' : '500';
     let x, y;
-    if (field === 'text') { x = g.text.x - 5; y = g.text.y - g.text.lh / 2 - 5; }
+    if (g.ed && field === 'text') { x = g.ed.x; y = g.ed.y; }
+    else if (field === 'text') { x = g.text.x - 5; y = g.text.y - g.text.lh / 2 - 5; }
     else if (g.lb && !g.lb.rot) { x = g.lb.x0 - 5; y = g.lb.y0 - 5; }
     else { const h = g.hs[0] || {x: G.pw / 2, y: G.cb / 2}; x = h.x + 8; y = h.y - fs - 14; }
     x = Math.max(4, Math.min(G.pw - 180, x)); y = Math.max(4, Math.min(G.cb - fs * 2 - 10, y));
@@ -926,7 +1241,7 @@ class Dessins {
     this.ed = null;
     const v = E.ta.value.replace(/\s+$/, '');
     E.ta.remove();
-    if (E.isNew) { if (v) { E.it.text = v; this.add(E.it); } else this.render(); return; }
+    if (E.isNew) { if (v) { E.it.text = v; this.add(E.it); } else { this.cursor(); this.render(); } return; }
     const it = this.get(E.it.id);
     if (it && (it[E.field] || '') !== v) {
       if (E.field === 'text' && !v) { this.remove(it.id); return; }

@@ -393,13 +393,13 @@ class QuantHub:
 
             def bybit(s=s, ot=ot):
                 tk = self.bybit.ticker(s)
-                ot["bybit"] = {"t": self.now_ms(), "mark": tk["mark"], "funding": tk["funding"], "oi": tk["oi"], "oiUsd": tk["oiUsd"]}
+                ot["bybit"] = {"t": self.now_ms(), "mark": tk["mark"], "funding": tk["funding"], "hours": tk.get("hours", 8), "oi": tk["oi"], "oiUsd": tk["oiUsd"]}
             self._run(f"Bybit {s}", bybit)
 
             def okx(s=s, ot=ot):
                 inst = okx_inst(s)
                 oi, fn = self.okx.open_interest(inst), self.okx.funding_now(inst)
-                ot["okx"] = {"t": oi["t"], "funding": fn["funding"], "oi": oi["coins"], "oiUsd": oi["usd"]}
+                ot["okx"] = {"t": oi["t"], "funding": fn["funding"], "hours": fn.get("hours", 8), "oi": oi["coins"], "oiUsd": oi["usd"]}
             self._run(f"OKX {s}", okx)
 
     def poll_options(self) -> None:

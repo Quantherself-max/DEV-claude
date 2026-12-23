@@ -60,7 +60,7 @@ class BlockerSafeNamesTest(unittest.TestCase):
         self.assertNotIn('<script src="quant.js">', read("index.html"))
         app = read("app.js")
         self.assertIn("['QUANTV', 'qtab.js']", app)
-        self.assertIn("modMissing('Quant', 'qtab.js')", app)
+        self.assertIn("quant: ['QUANTV', 'quantBox', 'qtab.js']", app)
         self.assertNotIn("'quant.js'", app)
 
     def test_diagnosis(self):

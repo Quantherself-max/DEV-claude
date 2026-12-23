@@ -115,15 +115,11 @@ class LiveTests(unittest.TestCase):
 
 
 class PageTests(unittest.TestCase):
-    SIG = (WEB / "signals.js").read_text(encoding="utf-8")
     BT = (WEB / "backtest.js").read_text(encoding="utf-8")
     APP = (WEB / "app.js").read_text(encoding="utf-8")
 
     def test_pages(self):
-        for k in ("function divBox(", "function reactTable(", "function recentList("):
-            self.assertIn(k, self.SIG)
-        self.assertNotIn("function flowBox(", self.SIG)
-        for k in ("function divVerdict(", "function divTf(", "Anciennes mesures", "r.kind === 'div'"):
+        for k in ("function verdict(T, m)", "function capital(T, m)", "function luck()", "function years(T, m)", "Les autres pistes testées"):      # V69 : page refaite, en images
             self.assertIn(k, self.BT)
         self.assertGreaterEqual(int(re.search(r"NEED_API = (\d+)", self.APP).group(1)), 33)   # V35 : 34
         self.assertIn("div", reports_mod.KINDS)

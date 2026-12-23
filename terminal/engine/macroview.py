@@ -341,7 +341,7 @@ def fed_text(f: dict) -> list:
                      f"contre {fr(f['dff'], 2)} % aujourd'hui).")
         ch = f.get("cutsChange")
         if ch is not None and abs(ch) >= 0.2:
-            L.append(f"{f.get('changeLabel') or 'Sur la semaine'}, le marché a {'ajouté' if ch > 0 else 'retiré'} l'équivalent de {fr(abs(ch), 1)} baisse{'s' if abs(ch) >= 2 else ''} : "
+            L.append(f"{f.get('changeLabel') or 'Sur la semaine'}, le marché a {'ajouté' if ch > 0 else 'retiré'} l'équivalent de {fr(abs(ch), 1)} baisse{'s' if round(abs(ch), 1) >= 2 else ''} : "
                      + ("anticipations plus accommodantes, plutôt favorable aux actifs à risque." if ch > 0 else "anticipations plus restrictives, plutôt défavorable aux actifs à risque."))
     d = f.get("dots") or []
     if d:
@@ -574,14 +574,14 @@ def lean(ev, est, err, cls) -> dict:
     up = d > 0
     key = cls["key"]
     if cls["cat"] == "inflation":
-        txt = ("risque d'un chiffre plus CHAUD que le consensus, défavorable aux actifs à risque s'il se confirme" if up else
-               "risque d'un chiffre plus FROID que le consensus, favorable aux actifs à risque s'il se confirme")
+        txt = ("le chiffre peut sortir plus haut que prévu, mauvais pour le Bitcoin si ça se confirme" if up else
+               "le chiffre peut sortir plus bas que prévu, bon pour le Bitcoin si ça se confirme")
     elif key in ("UNRATE", "CLAIMS"):
-        txt = ("risque d'un emploi plus FAIBLE que prévu (chiffre au-dessus du consensus) : plus de baisses de taux, mais attention à la peur de la récession" if up else
-               "risque d'un emploi plus SOLIDE que prévu : moins de raisons pour la Fed de baisser ses taux")
+        txt = ("l'emploi peut sortir plus faible que prévu : plus de baisses de taux, mais gare à la peur d'une récession" if up else
+               "l'emploi peut sortir plus solide que prévu : moins de raisons pour la Fed de baisser ses taux")
     else:
-        txt = ("risque d'un chiffre plus SOLIDE que le consensus : bon pour l'économie, moins de baisses de taux à attendre" if up else
-               "risque d'un chiffre plus FAIBLE que le consensus : plus de baisses de taux à attendre, avec la peur d'un ralentissement en toile de fond")
+        txt = ("le chiffre peut sortir plus haut que prévu : bon pour l'économie, moins de baisses de taux à attendre" if up else
+               "le chiffre peut sortir plus bas que prévu : plus de baisses de taux à attendre, avec la peur d'un ralentissement")
     return {"z": round(z, 2), "dir": 1 if up else -1, "text": txt[0].upper() + txt[1:] + f" (écart de {fr(abs(z), 1)} fois l'erreur habituelle)."}
 
 
@@ -786,7 +786,7 @@ def summary_lines(v: dict) -> list:
     if ups:
         L.append("Annonces à venir (consensus / estimation du terminal) :")
         for e in ups[:10]:
-            d = datetime.fromtimestamp(e["t"] / 1000, timezone.utc).strftime("%a %d/%m %H:%M UTC")
+            d = mw.fr_when(e["t"])
             L.append(f"   – {d} {e['label']}" + (f" : consensus {fx(e['forecast'])}" if e["forecast"] else "") +
                      (f", terminal {e['estimateText']} {e['errorText']}" if e.get("estimateText") else "") + (f" → {e['leanText']}" if e.get("lean") else ""))
     return L

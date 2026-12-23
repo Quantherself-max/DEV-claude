@@ -73,13 +73,13 @@ def expectation(ev, cls):
     s = cls["sign"]
     if s:
         up_bad = s < 0
-        out["scen_up"] = ("Chiffre supérieur au consensus : plutôt restrictif (dollar et taux en hausse), pression sur le crypto."
-                          if up_bad else "Chiffre supérieur au consensus : plutôt accommodant (économie plus faible), soutien au crypto.")
-        out["scen_dn"] = ("Chiffre inférieur au consensus : plutôt accommodant (dollar et taux en baisse), soutien au crypto."
-                          if up_bad else "Chiffre inférieur au consensus : plutôt restrictif, pression sur le crypto.")
+        out["scen_up"] = ("Plus haut que prévu : le dollar et les taux montent, mauvais pour les cryptos."
+                          if up_bad else "Plus haut que prévu : l'économie faiblit, la Fed peut baisser ses taux, plutôt bon pour les cryptos.")
+        out["scen_dn"] = ("Plus bas que prévu : le dollar et les taux baissent, bon pour les cryptos."
+                          if up_bad else "Plus bas que prévu : l'économie tient, moins de baisses de taux, plutôt mauvais pour les cryptos.")
     elif cls["cat"] == "fed":
-        out["scen_up"] = "Ton plus restrictif que prévu (moins de baisses de taux) : dollar et taux en hausse, pression sur le crypto."
-        out["scen_dn"] = "Ton plus accommodant que prévu (plus de baisses de taux) : soutien au crypto."
+        out["scen_up"] = "Ton plus dur que prévu (moins de baisses de taux) : le dollar et les taux montent, mauvais pour les cryptos."
+        out["scen_dn"] = "Ton plus souple que prévu (plus de baisses de taux) : bon pour les cryptos."
     return out
 
 
@@ -325,7 +325,7 @@ def analyse(now_ms, snap, c5_sym, c5_btc, sym, btc_daily):
     risk = None
     if nxt:
         mins = (nxt["t"] - now_ms) / MIN
-        risk = {"id": nxt["id"], "label": nxt["label"], "title": nxt["title"], "minutes": mins, "t": nxt["t"],
+        risk = {"id": nxt["id"], "key": nxt["key"], "country": nxt["country"], "label": nxt["label"], "title": nxt["title"], "minutes": mins, "t": nxt["t"],
                 "level": "danger" if mins <= 90 else "attention" if mins <= 12 * 60 else "info"}
     in_window = [e for e in events if e["impact"] == 3 and e["w"] >= 0.5 and -60 * MIN <= e["t"] - now_ms <= 30 * MIN]
     trends = asset_trends(cross5, crossD, btc_daily)

@@ -46,26 +46,20 @@ class AssistantRemovedTest(unittest.TestCase):
             self.assertNotIn(s, app, s)
         self.assertNotIn("#desk.lchat", css)
         self.assertIn("$('#chatInstall').onclick", app)                   # réglages de Claude pour Telegram : gardés
-        self.assertIn("Pose tes questions sur Telegram (au même bot que les idées) :", html)
+        self.assertIn("Pose tes questions sur Telegram, au même bot que les idées :", html)
 
 
 class QuantPageTest(unittest.TestCase):
     def test_dashboard(self):
         js = read("qtab.js")
-        for s in ("function summary(d)", "function tabBody(d)", "function regimeCard(d)", "function whoBuysCard(d)", "function leverBanner(L)", "function stopsCard(L)",   # V56 : page refaite
-                  "function lastSignals(d)", "const READ_SP = {", "const READ_REG = {", "qTab56", "['Le levier achète, le comptant vend', 'amb']", "['Le comptant achète, le levier vend', 'amb']"):
+        for s in ("function pressCard()", "function kpis()", "function flowCard()", "function moversCard()", "function bookCard()", "function oiCard()", "function crowdCard()", "function quadCard()",
+                  "function liqCard()", "function stopsCard()", "function etfCard()", "function whaleCard()", "function optCard()"):         # V69 : une carte par question
             self.assertIn(s, js, s)
-        for code in ("both_buy", "spot_vs_shorts", "spot_buy", "lev_buy_spot_sell", "lev_buy", "both_sell", "spot_sell", "lev_sell", "flat"):
-            self.assertIn(code + ":", js)                                  # une phrase pour chaque lecture comptant / perpétuels
-        for code in ("cascade_longs", "short_squeeze", "shorts_agressifs", "longs_agressifs", "accumulation_spot", "distribution_spot", "compression", "neutre"):
-            self.assertIn(code + ":", js)                                  # et pour chaque régime
-        for gone in ("function venuesCard", "function profileCard", "function derivsCard", "data-qgo"):   # V56 : regimeCard revient (carte du régime, onglet comptant / perpétuels)
+        for s in ("divergence", "absorption", "Divergence", "Absorption"):                                                                      # retirées à la demande : jugées inutiles
+            self.assertNotIn(s, js, s)
+        for gone in ("function venuesCard", "function profileCard", "function derivsCard", "function regimeCard", "function lastSignals", "data-qgo", "data-qtab"):
             self.assertNotIn(gone, js, gone)
-        self.assertIn("all.slice(0, 6)", js)                               # 6 baleines affichées
-        css = read("style.css")
-        for s in (".qdash{", ".qk{", ".qkn{", ".qkr{", ".qsig{"):
-            self.assertIn(s, css, s)
-        self.assertNotIn(".qkv{font-size:28px", css)                      # le style des tableaux clé-valeur (.qkv) n'est pas écrasé
+        self.assertEqual(js.count("data-part="), 14 + 2)                                                                                        # quatorze emplacements fixes : la page ne saute pas pendant les lectures
 
     @unittest.skipUnless(shutil.which("node"), "node absent")
     def test_syntax(self):

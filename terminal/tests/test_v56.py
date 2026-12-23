@@ -143,16 +143,14 @@ class LeverTest(unittest.TestCase):
 
 class PageTest(unittest.TestCase):
     def test_tabs_and_cards(self):
+        # V69 : les sept sous-onglets sont devenus trois questions sur une seule page
         js = read("qtab.js")
-        for s in ("const TABS = [['sp', 'Comptant / perpétuels'], ['etf', 'ETF institutionnels'], ['lev', 'Levier et stops'], ['dex', 'DEX et teneurs'], ['wh', 'Baleines et échéances'],",   # V65 : ETF
-                  "function summary(d)", "function tabBody(d)", "data-qtab", "qTab56",
-                  "function domCard(d)", "function venueSplit(d, k)", "function whoBuysCard(d)", "Les perpétuels échangent",
-                  "function leverBanner(L)", "function leverTiles(L)", "function stopsCard(L)", "Distance de liquidation selon le levier",
-                  "function hedgeCard(d)", "function dexExpiryCard(d)", "function dexStrikeCard(d)", "function dexMoves(d)",
-                  "function whaleBanner(d)", "function flowsCard(d)", "function expiryCard(d)", "Calls achetés", "Calls vendus", "Puts achetés", "Puts vendus", "Max pain"):
+        for s in ("Qui achète, où est le levier, que font les gros", '<h2 class="sec">Le levier <small>', '<h2 class="sec">Les gros acteurs <small>', "Pression du marché", "Prix et achats nets",
+                  "Positions ouvertes", "De quel côté est la foule ?", "Qui ouvre, qui ferme ?", "Positions fermées de force", "Positions menacées",
+                  "Achats de calls", "Ventes de calls", "Achats de puts", "Ventes de puts", "Funding maintenant"):
             self.assertIn(s, js, s)
         css = read("style.css")
-        for s in (".qsum{", ".qsumc{", ".qtabs{", ".qsplit{", ".qbanner{", ".qlad{", ".qquad{", ".qstk{", ".qexp td"):
+        for s in (".qcol{", ".qfill{", ".qh{", ".qcr{", ".qx{", ".qmore"):
             self.assertIn(s, css, s)
 
     def test_syntax(self):

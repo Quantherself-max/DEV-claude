@@ -127,23 +127,24 @@ class PageTest(unittest.TestCase):
     def test_wired_in_the_page(self):
         idx, panels, app, css = read("index.html"), read("panels.js"), read("app.js"), read("style.css")
         self.assertLess(idx.index('<script src="panels.js">'), idx.index('<script src="dessins.js">'))   # chargé avant app.js, qui crée les graphiques
+        self.assertLess(idx.index('<script src="formes.js">'), idx.index('<script src="dessins.js">'))   # V69 : la bibliothèque de formes avant l'outil
         self.assertLess(idx.index('<script src="dessins.js">'), idx.index('<script src="app.js">'))
         self.assertIn("this.tr = new Dessins(this);", panels)
         self.assertIn("this.drawTraces();", panels)
         self.assertIn("'lt.histRiskUsd', 'liqDraw'];", app)                  # partagés entre ordinateurs avec les autres réglages
-        self.assertIn("'dessins.js': 'Dessins'", app)                         # fichier bloqué : redemandé, cause cherchée
-        self.assertIn("toast, syncSoon, setTf, showErr};", app)
-        for s in (".dtbar{", ".dtfloat{", ".dtpop{", ".dted{", ".pbody .dcv{z-index:3;pointer-events:none}", ".panel.dt-on{padding-left:38px}"):
+        self.assertIn("['Dessins', 'dessins.js']", app)                       # fichier bloqué : redemandé, cause cherchée
+        self.assertIn("toast, syncSoon, setTf, showErr, icons, ", app)
+        for s in (".dtbar{", ".dtfloat{", ".dtpop{", ".dted{", ".pbody .dcv{z-index:3;pointer-events:none}", ".panel.dt-on{position:relative;padding-left:46px}"):
             self.assertIn(s, css, s)
 
     def test_easy_to_find(self):
-        # V58.1 : bouton « ✎ Dessin » en haut du graphique (ouvre ou replie la barre) et version installée en bas de page
-        panels, js, idx, app = read("panels.js"), read("dessins.js"), read("index.html"), read("app.js")
-        self.assertIn('data-drawbtn title="Outils de dessin', panels)
-        self.assertIn("if (this.tr) this.tr.fold(!this.tr.store.fold);", panels)
-        self.assertIn("b.classList.toggle('on', !this.store.fold)", js)
-        self.assertIn('<span id="verTag"></span></footer>', idx)
-        self.assertIn("Terminal V${cfg.version || '?'}", app)
+        # V58.1 : outils faciles à trouver ; V69 : barre toujours ouverte à gauche du graphique, un bouton la rouvre quand elle est repliée, version dans le menu d'état
+        js, idx, app, css = read("dessins.js"), read("index.html"), read("app.js"), read("style.css")
+        self.assertIn("this.opener.addEventListener('click', () => this.fold(false));", js)
+        self.assertIn(".panel.dt-fold .dtopen{display:grid;", css)
+        self.assertIn("this.opener.title = 'Outils de dessin'", js)
+        self.assertRegex(idx, r'<div class="hrow"><span>Version</span><span id="verTag"')
+        self.assertIn("$('#verTag').textContent = `V${cfg.version || '?'}`;", app)
 
     def test_version(self):
         self.assertGreaterEqual((int(server.VERSION), server.API_LEVEL), (58, 58))

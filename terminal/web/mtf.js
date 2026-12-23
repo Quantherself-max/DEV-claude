@@ -5,6 +5,7 @@
 // pas un signal : aucun de ces alignements n'a ete valide par le backtest du terminal).
 // V28 : la meme grille sert l'onglet « BTC + SOL » : un graphique par instrument (meme unite de temps), les idees envoyees de chacun
 // dessinees a leurs niveaux, et en tete les setups qui vont ensemble (une idee et sa couverture sur l'autre instrument).
+// V69 : en tete, qui fait mieux sur 24 heures ; tendance et prix moyen en etiquettes ; noms des niveaux au bord droit, jamais superposes.
 const MTF = (() => {
   'use strict';
   const TFS = ['1m', '3m', '5m', '15m', '1h', '4h', '1d', '1w', '1M'];                      // V36 : 1 minute, semaine et mois
@@ -15,6 +16,7 @@ const MTF = (() => {
 
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
   const pct = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(2).replace('.', ',') + ' %';
+  const cap = s => String(s || '').replace('dern.', 'dernière').replace(/^./, c => c.toUpperCase());
   function ema(vals, n) {
     const k = 2 / (n + 1), out = [];
     let e = null;
@@ -24,7 +26,7 @@ const MTF = (() => {
 
   class Mini {
     constructor(host, idx, sym) {
-      this.host = host; this.idx = idx; this.sym = sym || null; this.data = null; this.bars = []; this.lines = []; this.sig = ''; this.cdKey = '';
+      this.host = host; this.idx = idx; this.sym = sym || null; this.data = null; this.bars = []; this.lines = []; this.marks = []; this.sig = ''; this.cdKey = '';
       host.className = 'mcell';
       host.innerHTML = `<div class="mhead">${sym ? `<b class="msym">${esc(sym.replace('USDT', ''))}</b>` : ''}<select data-mtf-tf="${idx}" aria-label="Unité de temps du graphique ${idx + 1}">${TFS.map(t => `<option value="${t}">${NAME[t]}</option>`).join('')}</select>` +
         `<span class="mfacts muted small"></span><span class="spacer"></span><span class="mcd muted small" title="Temps restant avant la clôture de la bougie en cours"></span>` +
@@ -88,19 +90,21 @@ const MTF = (() => {
     }
     resetView() {
       const n = this.bars.length; if (!n) return;
-      const w = this.chart.timeScale().width() || 400, k = Math.max(1, Panel.profKinds(LT.st.mainOpts).filter(k => ['D', 'W', 'M'].includes(k)).length), f = Math.min(0.55, (k * (this.profW(w) + 8) + 28) / w);
-      this.chart.timeScale().setVisibleLogicalRange({from: Math.max(0, n - 110), to: n + Math.ceil(110 * f / (1 - f)) + 3});
+      const w = this.chart.timeScale().width() || 400, small = w < 480, N = small ? 64 : 110, k = Math.max(1, Panel.profKinds(LT.st.mainOpts).filter(k => ['D', 'W', 'M'].includes(k)).length), f = Math.min(0.55, (k * (this.profW(w) + 8) + (small ? 60 : 28)) / w);      // petit écran : moins de bougies, la place des noms à droite
+      this.chart.timeScale().setVisibleLogicalRange({from: Math.max(0, n - N), to: n + Math.ceil(N * f / (1 - f)) + 3});
+      this.chart.priceScale('right').applyOptions({autoScale: true});   // V69 : l'échelle des prix se recale (échelle tirée à la main, autre paire)
     }
     profW(w) { return Math.round(Math.min(90, Math.max(40, w * 0.16))); }
     levelLines() {
-      this.lines.forEach(l => this.series.removePriceLine(l)); this.lines = [];
+      this.lines.forEach(l => this.series.removePriceLine(l)); this.lines = []; this.marks = [];
       const d = this.data; if (!d) return;
       (d.levels || []).forEach(l => this.lines.push(this.series.createPriceLine({price: l.price, color: LT.st.theme === 'nuit' ? 'rgba(170,170,170,0.55)' : 'rgba(180,184,196,0.55)',
         lineWidth: 1, lineStyle: 3, axisLabelVisible: false, title: ''})));
       if (this.sym) ideasOf(this.sym).forEach(t => {                                    // V28 : idées envoyées de cet instrument (niveaux figés)
-        const col = t.side === 'long' ? '#3ddc97' : '#ff6b6b', nm = t.side === 'long' ? 'achat' : 'vente';
-        [[t.entry, `${nm} : entrée`, 0, 2], [t.stop, 'stop', 2, 1], [t.tp1, t.solo ? 'objectif' : 'objectif 1', 2, 1]].concat(t.tp2 != null ? [[t.tp2, 'objectif 2', 2, 1]] : []).forEach(([px, title, style, w]) => {
-          if (px != null) this.lines.push(this.series.createPriceLine({price: px, color: title === 'stop' ? 'rgba(255,107,107,.85)' : title.startsWith('objectif') ? 'rgba(61,220,151,.85)' : col, lineWidth: w, lineStyle: style, axisLabelVisible: true, title}));
+        const L = t.side === 'long', two = t.tp2 != null && !t.solo;
+        [[t.entry, L ? 'Achat' : 'Vente', L ? VIZ.C.up : VIZ.C.dn, 0, 2], [t.stop, 'Stop', VIZ.C.dn, 2, 1], [t.tp1, two ? 'Objectif 1' : 'Objectif', VIZ.C.up, 2, 1], [two ? t.tp2 : null, 'Objectif 2', VIZ.C.up, 2, 1]].forEach(([px, n, color, lineStyle, lineWidth]) => {
+          if (px == null) return;
+          this.lines.push(this.series.createPriceLine({price: px, color, lineWidth, lineStyle, axisLabelVisible: true, title: ''})); this.marks.push({p: px, t: n, c: color, on: lineStyle === 0});
         });
       });
     }
@@ -124,9 +128,9 @@ const MTF = (() => {
       let vw = null; if (ref) for (let i = ref.length - 1; i >= 0; i--) if (ref[i] != null) { vw = ref[i]; break; }
       const f = {chg: (last.close / last.open - 1) * 100, ma: m20 == null || m50 == null ? 0 : last.close > m20 && last.close > m50 ? 1 : last.close < m20 && last.close < m50 ? -1 : 0,
         vwap: vw == null ? 0 : last.close > vw ? 1 : -1, poc: d.session && d.session.poc ? (last.close > d.session.poc ? 1 : -1) : 0};
-      const up = 'up', dn = 'dn', word = (v, a, b2) => v > 0 ? `<b class="${up}">${a}</b>` : v < 0 ? `<b class="${dn}">${b2}</b>` : '<b class="muted">entre les deux</b>';
-      const el = this.host.querySelector('.mfacts');
-      el.innerHTML = `<b class="${f.chg >= 0 ? up : dn}">${pct(f.chg)}</b> · moyennes 20 et 50 : ${word(f.ma, 'au-dessus', 'en dessous')} · ${refName} : ${word(f.vwap, 'au-dessus', 'en dessous')}`;
+      const el = this.host.querySelector('.mfacts'), tg = (v, l, yes, no, mid) => `<span class="tg ${v > 0 ? 'up' : v < 0 ? 'dn' : ''}" data-help="${esc(v > 0 ? yes : v < 0 ? no : mid)}">${v > 0 ? '▲ ' : v < 0 ? '▼ ' : ''}${l}</span>`;
+      el.innerHTML = `<b class="${f.chg >= 0 ? 'up' : 'dn'}">${pct(f.chg)}</b>` + tg(f.ma, f.ma ? 'Tendance' : 'Sans tendance', 'Le prix est au-dessus de sa moyenne des 20 et des 50 dernières bougies.', 'Le prix est en dessous de sa moyenne des 20 et des 50 dernières bougies.', 'Le prix est entre ses moyennes des 20 et des 50 dernières bougies.') +
+        (f.vwap ? tg(f.vwap, d.vwapD ? 'Prix moyen du jour' : 'Prix moyen de la semaine', `Le prix est au-dessus du prix moyen payé (${refName}).`, `Le prix est en dessous du prix moyen payé (${refName}).`, '') : '');
       el.title = `${NAME[this.tf]} : bougie en cours ${pct(f.chg)} ; cours ${f.ma > 0 ? 'au-dessus' : f.ma < 0 ? 'en dessous' : 'entre'} des moyennes 20 et 50 bougies ; ` +
         `${f.vwap > 0 ? 'au-dessus' : 'en dessous'} de la ${refName} ; ${f.poc > 0 ? 'au-dessus' : 'en dessous'} du POC de la séance.`;
       this.f = f;
@@ -139,15 +143,11 @@ const MTF = (() => {
       const ctx = this.ctx; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
       const t = this.th(), o = LT.st.mainOpts, d = this.data;
       if (!d) return;
-      ctx.font = `500 9px ${t.font}`; ctx.textAlign = 'left'; ctx.textBaseline = 'bottom'; ctx.fillStyle = t.label;
-      (d.levels || []).forEach(l => {                                             // nom des niveaux cles, au bord gauche, au-dessus de leur ligne
-        const y = this.series.priceToCoordinate(l.price); if (y != null && y > 12 && y < h - 28) ctx.fillText(l.name, 4, y - 1);
-      });
       const plotW = this.chart.timeScale().width(), kinds = Panel.profKinds(o).filter(k => ['D', 'W', 'M'].includes(k)), W = Math.round(this.profW(plotW) * (kinds.length > 1 ? 0.8 : 1));
       const r = kinds.length ? Panel.drawProfiles(ctx, this.series, d.profiles || {D: d.session}, kinds, plotW - 1, W, h, t, true) : {used: 0, cols: []};
       const dc = r.cols.find(c => c.k === 'D');
       if (dc) {
-        ctx.font = `500 9px ${t.font}`; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+        ctx.font = `500 10.5px ${t.font}`; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
         [[dc.s.poc, 'POC'], [dc.s.vah, 'VAH'], [dc.s.val, 'VAL']].forEach(([px, lab]) => {
           const y = this.series.priceToCoordinate(px); if (y == null || y < 6 || y > h - 28) return;
           ctx.strokeStyle = lab === 'POC' ? 'rgba(236,236,236,.8)' : 'rgba(150,150,150,.45)'; ctx.lineWidth = 1;
@@ -159,6 +159,9 @@ const MTF = (() => {
       const xOf = ms => { const bt = LT.barStart(Math.floor(ms / 1000), this.tf), x = ts.timeToCoordinate(bt); return x != null ? x : (this.bars.length && bt < this.bars[0].time ? 0 : null); };
       Panel.drawTpo(ctx, this.series, xOf, d.tpo, Panel.tpoKinds(o), plotW - (r.cols.length ? r.used + 22 : 0) - 4, h, t, true);
       if (o.absorb && d.absorb) Panel.absMarks(ctx, this.series, xOf, Panel.absShown(d.absorb, LT.st), plotW - (r.cols.length ? r.used + 22 : 0) - 4, h, t, true);   // V21
+      const bot = h - this.chart.timeScale().height(), A = this.marks.map(k => ({...k})).concat((d.levels || []).filter(l => plotW > 480 || /veille/.test(l.name)).map(l => ({p: l.price, t: cap(l.name), c: '#7c879d'})))      // V69
+        .map(k => ({...k, y: this.series.priceToCoordinate(k.p)})).filter(k => k.y != null && k.y > 2 && k.y < bot - 2);
+      if (A.length) VIZ.pills(ctx, VIZ.spread(A, 19, 2, bot - 2), plotW - (r.cols.length ? r.used + 30 : 0) - 5, '600 11px ' + t.font);
     }
     tick() {
       if (!this.data) return;
@@ -215,12 +218,20 @@ const MTF = (() => {
   // setups qui vont ensemble : une idée et sa couverture (hedgeOf), ou deux idées en cours en même temps sur les deux instruments
   function linked() {
     const S = LT.st, tr = (S.sig && S.sig.desk && S.sig.desk.trades) || [], open = tr.filter(t => ['pending', 'active', 'tp1'].includes(t.status) && t.mode !== 'alerte');
-    const nm = t => `${t.side === 'long' ? 'Achat' : 'Vente'} ${t.symbol.replace('USDT', '')} du ${LT.parisAt(t.created)}`;
-    const pairs = open.filter(t => t.hedgeOf).map(t => { const o = tr.find(x => x.id === t.hedgeOf); return o ? `${esc(nm(o))} <b class="amb">couverte par</b> ${esc(nm(t))}` : null; }).filter(Boolean);
-    if (pairs.length) return pairs.join(' · ');
-    const syms = [...new Set(open.map(t => t.symbol))];
-    return syms.length > 1 ? `En cours en même temps : ${open.map(t => esc(nm(t))).join(', ')}` : 'Aucun setup lié en ce moment : chaque instrument a son onglet ; ici, les deux côte à côte.';
+    const chip = t => `<span class="tg ${t.side === 'long' ? 'up' : 'dn'}" title="Idée du ${esc(LT.parisAt(t.created))}">${t.side === 'long' ? '▲ Achat' : '▼ Vente'} ${esc(t.symbol.replace('USDT', ''))}</span>`;
+    const pairs = open.filter(t => t.hedgeOf).map(t => { const o = tr.find(x => x.id === t.hedgeOf); return o ? `${chip(o)}<span class="muted">couverte par</span>${chip(t)}` : null; }).filter(Boolean);
+    if (pairs.length) return pairs.join('');
+    const L = open.filter(t => pair.includes(t.symbol));
+    return new Set(L.map(t => t.symbol)).size > 1 ? `<span class="muted">Idées en cours</span>${L.slice(0, 4).map(chip).join('')}` : '';
   }
+  // V69 : qui fait mieux sur 24 heures : deux barres sur la même échelle, et l'écart en toutes lettres
+  function versus() {
+    const S = ((LT.st.ov && LT.st.ov.symbols) || []), R = pair.map(s => ({n: s.replace('USDT', ''), v: (S.find(x => x.symbol === s) || {}).change24})).filter(r => VIZ.ok(r.v));
+    if (R.length < 2) return '';
+    const d = R[0].v - R[1].v, top = d >= 0 ? R[0].n : R[1].n;
+    return VIZ.hbars(R.map(r => ({label: r.n, v: r.v, txt: pct(r.v)})), {div: true, cls: 'slim pvs'}) + `<b>${Math.abs(d) < 0.3 ? 'Les deux avancent ensemble' : `${esc(top)} fait mieux de ${Math.abs(d).toFixed(1).replace('.', ',')} point${Math.abs(d) >= 2 ? 's' : ''}`}</b><span class="muted">sur 24 heures</span>`;
+  }
+  function head() { const pb = root.querySelector('.pairbar'), h = pair ? versus() + '<span class="spacer"></span>' + linked() : ''; pb.hidden = !pair; if (pb._h !== h) { pb._h = h; pb.innerHTML = h; } }
   function build() {
     const st = LT.st, n = pair ? pair.length : Math.max(2, Math.min(5, st.mtf.n || 4));
     const want = pair ? pair.join() : 'tf';
@@ -233,15 +244,14 @@ const MTF = (() => {
     }
     cells.className = 'mtfcells n' + n;
     root.querySelector('.mtfbar').hidden = !!pair;
-    const pb = root.querySelector('.pairbar'); pb.hidden = !pair;
-    if (pair) pb.innerHTML = `<span class="lt">Setups liés</span> ${linked()}`;
+    head();
     root.querySelectorAll('[data-mtf-n]').forEach(b => b.classList.toggle('on', +b.dataset.mtfN === n));
     setTimeout(() => charts.forEach(c => c.resetView()), 60);
   }
   function init(lt, host) {
     LT = lt; root = host;
     root.innerHTML = `<div class="mtfbar"><span class="muted small">Graphiques</span><span class="seg mini">${[2, 3, 4, 5].map(k => `<button data-mtf-n="${k}">${k}</button>`).join('')}</span>` +
-      `<span class="mtfalign small" title="Faits, pas un signal : aucun de ces alignements n'a été validé par le backtest du terminal (le seul filtre validé est la tendance de fond, onglet Lecture)."></span></div>` +
+      `<span class="mtfalign small" title="Faits, pas un signal : aucun de ces alignements n'a été validé par le backtest du terminal."></span></div>` +
       `<div class="pairbar small" hidden></div><div class="mtfcells"></div>`;
     cells = root.querySelector('.mtfcells');
     root.addEventListener('click', e => {
@@ -260,7 +270,7 @@ const MTF = (() => {
     on = true; pair = syms && syms.length >= 2 ? syms.slice(0, 2) : null;
     build();
     clearInterval(timer);
-    timer = setInterval(() => { charts.forEach((c, i) => setTimeout(() => { c.load(false); }, i * 250)); if (pair) root.querySelector('.pairbar').innerHTML = `<span class="lt">Setups liés</span> ${linked()}`; }, 15000);
+    let k = 0; timer = setInterval(() => { if (++k % 3 === 0) charts.forEach((c, i) => setTimeout(() => { c.load(false); }, i * 250)); head(); }, 5000);
     if (!raf) raf = requestAnimationFrame(loop);
   }
   function hide() { on = false; clearInterval(timer); timer = null; }

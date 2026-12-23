@@ -15,7 +15,6 @@ Les regles de lecture ne sont pas validees par le backtest du terminal ; la mesu
 from __future__ import annotations
 import math
 import re
-from bisect import bisect_right
 from datetime import datetime, timezone
 
 from . import macro as macro_engine
@@ -43,18 +42,27 @@ def parse_week(key: str) -> int:
 
 
 # ---------- series (date d'observation, valeur) ----------
+def _rank(series, t_ms) -> int:
+    """Nombre d'observations datees de t ou avant (V69 : dichotomie sans recopier la serie, les mesures sur l'historique en font des milliers)."""
+    lo, hi = 0, len(series)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if t_ms < series[mid][0]:
+            hi = mid
+        else:
+            lo = mid + 1
+    return lo
+
+
 def upto(series, t_ms, lag_days: float = 0.0):
     """Observations connues a l'instant t (date d'observation + delai de publication <= t)."""
-    if not series:
-        return []
-    ts = [x[0] for x in series]
-    return series[:bisect_right(ts, t_ms - lag_days * DAY)]
+    return series[:_rank(series, t_ms - lag_days * DAY)] if series else []
 
 
 def at(series, t_ms):
     """Derniere valeur dont la date est <= t."""
-    s = upto(series, t_ms)
-    return s[-1][1] if s else None
+    k = _rank(series, t_ms) if series else 0
+    return series[k - 1][1] if k else None
 
 
 def by_month(series) -> dict:
@@ -284,6 +292,13 @@ def read_event(cls, pub, ev):
     else:
         return (1 if up else -1), ("Au-dessus" if up else "En dessous") + " du consensus."
     return (1 if up else -1), txt
+
+
+def read_past(events: list) -> list:
+    """V69 : le sens et la lecture de chaque chiffre publie, les memes que dans le bilan (liste « Deja publie » : les sept derniers jours)."""
+    for e in events:
+        e["dir"], e["read"] = read_event(e, e["actual"], e) if e.get("actual") else (None, "")
+    return events
 
 
 def reaction_text(r):
@@ -732,7 +747,8 @@ def drivers_study(fred: dict, btc_daily: list, now: int):
         hit = lambda v: sum(1 for x in v if x > 0) / len(v) * 100 if v else None
         t1, t4 = _welch(r1[True], r1[False]), _welch(r4[True], r4[False])
         sig = t1 is not None and abs(t1) >= 2.0
-        rows.append({"key": key, "label": label, "nFav": len(r1[True]), "nUnf": len(r1[False]),
+        a, b = at(s, now - lg * DAY), at(s, now - lg * DAY - 28 * DAY)            # V69 : le moteur est-il favorable en ce moment ?
+        rows.append({"key": key, "label": label, "now": None if a is None or b is None or a == b else (a > b) == (fav > 0), "nFav": len(r1[True]), "nUnf": len(r1[False]),
                      "fav1": mean(r1[True]), "unf1": mean(r1[False]), "hitFav": hit(r1[True]), "hitUnf": hit(r1[False]), "t1": t1,
                      "fav4": mean(r4[True]), "unf4": mean(r4[False]), "n4": len(r4[True]) + len(r4[False]), "t4": t4,
                      "verdict": ("écart net (au seuil statistique habituel)" + ("" if (mean(r1[True]) or 0) > (mean(r1[False]) or 0) else ", mais dans le sens inverse de la théorie"))
@@ -741,6 +757,74 @@ def drivers_study(fred: dict, btc_daily: list, now: int):
     return {"ready": bool(rows), "rows": rows, "from": span[0], "to": span[1],
             "note": "Rendement moyen du bitcoin la semaine suivante selon le sens du moteur sur les 4 semaines précédentes (chiffres déjà publiés à ce moment-là). "
                     "Écart « net » si la statistique de Welch dépasse 2 en valeur absolue ; plusieurs moteurs testés à la fois : un écart isolé peut être dû à la chance."}
+
+
+# ---------- 4 bis. V69 : ce qu'a fait le bitcoin apres un vent macro comme celui d'aujourd'hui ----------
+WIND_H = 13                                          # horizon : 13 semaines (un trimestre)
+
+
+def wind_side(score):
+    """Sens du vent macro, memes seuils que verdict() : 1 favorable, 0 neutre, -1 defavorable."""
+    return None if score is None else 1 if score >= 0.75 else -1 if score <= -0.75 else 0
+
+
+def _quantile(v, q):
+    s = sorted(v)
+    x = q * (len(s) - 1)
+    k = int(x)
+    return s[k] + (s[min(k + 1, len(s) - 1)] - s[k]) * (x - k)
+
+
+def wind_study(fred: dict, btc_daily: list, now: int) -> dict:
+    """Chaque lundi depuis le debut des donnees : le vent macro calcule avec les seuls chiffres deja publies ce jour-la (memes regles que
+    verdict()), puis le rendement du bitcoin 1 a 13 semaines plus tard. Les periodes se chevauchent : le nombre de cas independants a h semaines
+    vaut environ n / h, et c'est lui qui sert a comparer un vent aux autres semaines (statistique de Welch)."""
+    if not btc_daily or len(btc_daily) < 400:
+        return {"ready": False, "note": "historique du bitcoin insuffisant"}
+    first = max(btc_daily[0][0], (fred.get("CPILFESL") or [[now, 0]])[0][0] + 430 * DAY)
+    m, rows = week_start(first) + WEEK, []
+    while m + WEEK <= now:
+        side = wind_side(verdict(dashboard(fred, m, lagged=True), [])["score"])
+        p0 = at(btc_daily, m - 1)
+        if side is not None and p0:
+            rows.append((side, [(p / p0 - 1) * 100 if m + h * WEEK <= now and (p := at(btc_daily, m + h * WEEK - 1)) else None for h in range(1, WIND_H + 1)]))
+        m += WEEK
+    if len(rows) < 60:
+        return {"ready": False, "note": "pas assez de semaines mesurées"}
+
+    def stats(sel):
+        out = []
+        for h in range(1, WIND_H + 1):
+            v = [r[h - 1] for s, r in rows if sel(s) and r[h - 1] is not None]
+            out.append({"h": h, "n": len(v), "neff": len(v) // h, **({"hit": sum(1 for x in v if x > 0) / len(v) * 100, "mean": sum(v) / len(v),
+                        **{f"p{q}": _quantile(v, q / 100) for q in (10, 25, 50, 75, 90)}} if v else {})})
+        return out
+
+    def gap(side, h):                                # ecart aux autres semaines, avec le nombre de cas independants
+        a = [r[h - 1] for s, r in rows if s == side and r[h - 1] is not None]
+        b = [r[h - 1] for s, r in rows if s != side and r[h - 1] is not None]
+        if len(a) < 8 * h or len(b) < 8 * h:
+            return None
+        ma, mb = sum(a) / len(a), sum(b) / len(b)
+        va, vb = sum((x - ma) ** 2 for x in a) / (len(a) - 1), sum((x - mb) ** 2 for x in b) / (len(b) - 1)
+        se = math.sqrt(va / (len(a) / h) + vb / (len(b) / h))
+        return (ma - mb) / se if se > 0 else None
+    span = lambda t: datetime.fromtimestamp(t / 1000, timezone.utc).strftime("%m/%Y")
+    return {"ready": True, "n": len(rows), "from": span(first), "to": span(now), "all": stats(lambda s: True),
+            "sides": {str(k): {"n": sum(1 for s, _ in rows if s == k), "weeks": stats(lambda s, k=k: s == k), "t": {str(h): gap(k, h) for h in (1, 4, 13)}} for k in (1, 0, -1)}}
+
+
+def impact(study: dict | None, score) -> dict | None:
+    """Pour un bilan : la mesure de wind_study correspondant au vent du bilan (None si elle n'est pas prete)."""
+    side = wind_side(score)
+    if side is None or not study or not study.get("ready"):
+        return None
+    g = study["sides"][str(side)]
+    if g["n"] < 20:                                  # trop peu de semaines comparables : on montre toutes les semaines, et on le dit
+        return {"side": side, "thin": True, "n": g["n"], "of": study["n"], "from": study["from"], "to": study["to"], "weeks": study["all"], "all": study["all"], "verdict": "peu"}
+    ts = [g["t"][k] for k in ("4", "13") if g["t"].get(k) is not None]
+    return {"side": side, "thin": False, "n": g["n"], "of": study["n"], "from": study["from"], "to": study["to"], "weeks": g["weeks"], "all": study["all"], "t": g["t"],
+            "verdict": "peu" if not ts else "net" if any(abs(x) >= 2 for x in ts) else "hasard"}
 
 
 # ---------- 5. semaine prochaine ----------
@@ -782,6 +866,12 @@ def _evline(e):
     return s
 
 
+def fr_when(t: int) -> str:
+    """« mer. 23/12 13:30 UTC » : jours en francais, quelle que soit la langue de l'ordinateur (V69)."""
+    d = datetime.fromtimestamp(t / 1000, timezone.utc)
+    return f"{('lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.', 'dim.')[d.weekday()]} {d:%d/%m %H:%M} UTC"
+
+
 def summary_text(r: dict, max_events: int = 12) -> str:
     """Version texte (Telegram, contexte du commentaire de Claude)."""
     d0 = datetime.fromtimestamp(r["start"] / 1000, timezone.utc).strftime("%d/%m")
@@ -818,7 +908,7 @@ def summary_text(r: dict, max_events: int = 12) -> str:
         L.append("")
         L.append("Semaine prochaine :")
         for e in r["next"][:8]:
-            when = datetime.fromtimestamp(e["t"] / 1000, timezone.utc).strftime("%a %d/%m %H:%M UTC")
+            when = fr_when(e["t"])
             L.append(f"• {when} — {e['label']}" + (f" (consensus {e['forecast']}, précédent {e['previous'] or '—'})" if e["forecast"] else ""))
     L.append("")
     L.append("Lecture par règles classiques, non validée par le backtest du terminal (voir la mesure dans la page).")

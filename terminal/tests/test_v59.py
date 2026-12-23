@@ -82,10 +82,11 @@ class PageTest(unittest.TestCase):
     def test_one_chart_like_tradingview(self):
         js = read("tpo.js")
         for s in ("class TChart", "LightweightCharts.createChart", "addLineSeries({color: COL.line", "lineType: 1", "syncRv(d)", "data-tk=",
-                  "data-tpo-o=\"rv${n}\"", "cb('va', 'zone de valeur'", "cb('ib', 'première heure'", "cb('oc', 'ouverture et clôture'",
-                  "<option value=\"naked\">vierges</option>", "cb('hl', 'plus haut et plus bas'", "'POC ▸'", "'VAH ▸'", "'VAL ▸'", "'Ouverture ▸'",
-                  "'◂ Clôture'", "COL.pocExt", "this.tr = new Dessins(this)", "dReady()", "dPer()", "dBar(t)", "_merge: merge", "visHL()"):
+                  "data-tpo-o=", "'POC ▸'", "'VAH ▸'", "'VAL ▸'", "'Ouverture ▸'", "◂ Clôture", "Ceux jamais revisités",                     # V69 : les options sont rangées par famille
+                  "this.tr = new Dessins(this)", "dReady()", "dPer()", "dBar(t)", "_merge: merge", "visHL()"):
             self.assertIn(s, js, s)
+        for k in ("['va'", "['ib'", "['oc'", "['hl'"):                   # zone de valeur, première heure, ouverture et clôture, plus haut et plus bas
+            self.assertIn(k, js, k)
         self.assertNotIn("function draw(k)", js)                         # l'ancienne vue en colonnes n'existe plus
         self.assertIn('<script src="tpo.js"></script>', read("index.html"))
 
@@ -97,7 +98,7 @@ class PageTest(unittest.TestCase):
         app = read("app.js")
         self.assertIn("kind: 'D', rv7: true, rv30: true, rv90: false, rv180: false, rv365: false, va: true, oc: true, poc: 'naked', hl: true}", app)
         css = read("style.css")
-        for s in (".tpochart{", ".pbody .tpoleg{", ".tpodot{", ".panel.dt-on{padding-left:38px}"):
+        for s in (".tpochart{", ".tpodot{", ".panel.dt-on{position:relative;padding-left:46px}"):
             self.assertIn(s, css, s)
         self.assertNotIn(".tpocol", css)
 

@@ -35,9 +35,10 @@ from service import ALERT_TFS, TFS, Service, chart_bars
 from prefsync import PrefSync, env_shareable
 from updater import Updater, UpdateError
 
+mimetypes.add_type("font/woff2", ".woff2")                       # V69 : police de la page (inconnue des vieux Python)
 WEB = Path(__file__).resolve().parent / "web"
-VERSION = "68"                                                   # V68 : lu tel quel par updater.py (ce numero decide de la mise a jour) : garder cette forme, et l'augmenter a chaque version
-API_LEVEL = 68                                                   # adresses /api que les pages web de cette version attendent (la page compare)
+VERSION = "69"                                                   # V68 : lu tel quel par updater.py (ce numero decide de la mise a jour) : garder cette forme, et l'augmenter a chaque version
+API_LEVEL = 69                                                   # adresses /api que les pages web de cette version attendent (la page compare)
 CODE_SKIP = {"data_local", "__pycache__", "tests", "serveur", ".update", ".git", "node_modules"}
 
 
@@ -486,9 +487,9 @@ class App:
         if not c.telegram_token and not c.telegram_chat_id:
             reason = "Ni token ni chat id enregistrés dans les réglages du terminal."
         elif not c.telegram_token:
-            reason = "Token du bot manquant dans les réglages (Réglages → 2)."
+            reason = "Token du bot manquant (Réglages → Telegram)."
         elif not c.telegram_chat_id:
-            reason = "Chat id manquant dans les réglages (Réglages → 2 → « Trouver mon chat id »)."
+            reason = "Chat id manquant (Réglages → Telegram → « Trouver mon chat id »)."
         elif last and not last.get("ok"):
             reason = "Dernier envoi refusé : " + last.get("help", "")
         else:
@@ -545,7 +546,7 @@ class App:
                  "" if okc else notifier_mod.explain(str(ch)))
         t = getattr(self, "tgchat", None)
         if not c.chat_telegram:
-            step("Lecture de tes messages", None, "désactivée (Réglages → 7 : « Discuter aussi sur Telegram »)",
+            step("Lecture de tes messages", None, "désactivée (Réglages → Discussion Claude : « Répondre à mes messages sur Telegram »)",
                  "Les idées partent quand même ; le bot ne répond simplement pas à tes messages.")
         elif not (c.telegram_on and tok == c.telegram_token and cid == c.telegram_chat_id):
             pass                                                     # rien a lire tant que ces valeurs ne sont pas enregistrees
@@ -922,6 +923,7 @@ class App:
         m = self.service.markets.get(sym)
         if m is None or not getattr(m, "ready", False):
             return {"error": "marché pas encore prêt"}
+        from engine.subcharts import period_hours
         now = self.source.now_ms()
         with self.service.lock:
             price = m.price()
@@ -929,7 +931,7 @@ class App:
             res = eng.pools(price, price * self.LEVER_BANDS[-1], 0.4, 0.0, 10 ** 6, 101.0)   # paquets de 0,4 %
             oi_pts = sorted(m.store.oi.items())
             oi_now = m.store.oi_now
-            prem = dict(m.store.ctx.get("premium") or {})
+            prem, fund_rows = dict(m.store.ctx.get("premium") or {}), list(m.store.ctx.get("funding") or [])
             levs, wts, mmr = tuple(eng.levs), tuple(eng.wts), eng.mmr
         pools = res.get("pools") or []
         unit = sym.replace("USDT", "")
@@ -973,7 +975,7 @@ class App:
                   "chg24h": cur[1] / o24 - 1 if o24 else None, "chg7d": cur[1] / o7 - 1 if o7 else None,
                   "rank30": round(100.0 * sum(1 for v in hist if v < cur[1]) / len(hist)) if len(hist) >= 50 else None,
                   "days": (now - oi_pts[0][0]) / 86_400_000 if oi_pts else 0}
-        fu = prem.get("funding")
+        fu, fund_h = prem.get("funding"), period_hours(fund_rows)         # V69 : période de 4 heures pour le PUMP
         drv = (snap or {}).get("derivs") or {}
         others = drv.get("others") or {}
         lb = getattr(self, "liqbars", None)
@@ -983,7 +985,7 @@ class App:
         spot_vol = (sp.get("spot") or {}).get("volUsd")
         perp_vol = (sp.get("perp") or {}).get("volUsd")
         return {"stops": stops, "oi": oi,
-                "funding": {"binance": fu, "annual": fu * 3 * 365 if fu is not None else None, "next": prem.get("next_funding"),
+                "funding": {"binance": fu, "annual": fu * 24 / fund_h * 365 if fu is not None else None, "next": prem.get("next_funding"),
                             "okx": (others.get("okx") or {}).get("funding"), "bybit": (others.get("bybit") or {}).get("funding")},
                 "longShare": drv.get("longShare"), "longShort": drv.get("longShort"),
                 "liq24": liq24, "liq1": liq1,
@@ -1258,14 +1260,67 @@ class App:
             return
         self.service.errors.pop("bilan macro", None)
         due = rep["start"] + 5 * 86_400_000 + 8 * 3_600_000
-        if self.cfg.macro_week_telegram and self.cfg.telegram_on and not rep.get("sentAt") and self.service.source.now_ms() >= due:
-            from alerts.assistant import split_text
-            try:
-                for part in split_text(rep["summary"]):
-                    self.notifier.send(part)
-                self.service.macro_week_mark_sent(rep["week"], now)
-            except Exception as e:
-                self.service.errors["bilan macro Telegram"] = f"{type(e).__name__}: {str(e)[:120]}"
+        if self.cfg.macro_week_telegram and self.cfg.telegram_on and not rep.get("sentAt") and self.service.source.now_ms() >= due and self._macro_ready(rep, "_mw_tick"):
+            self.send_macro("week", rep["week"])
+
+    # --- bilans macro en image (V69) ---
+    def _macro_ready(self, rep: dict, tick: str) -> bool:
+        """Un bilan qui part tout seul attend la mesure du bitcoin (ordinateur allume un samedi matin : l'historique met un moment a se charger) :
+        nouvel essai chaque minute, pendant 30 minutes au plus ; ensuite il part sans elle."""
+        from alerts import macrocard
+        now = time.time()
+        if macrocard.measured(rep):
+            return True
+        self._macro_wait = getattr(self, "_macro_wait", None) or now
+        if now - self._macro_wait >= 1800:
+            return True
+        setattr(self, tick, now - 1740)
+        return False
+
+    def macro_card(self, kind: str = "week", key: str | None = None) -> tuple:
+        """(image PNG, legende) du bilan de la semaine ou du mois, tels qu'ils partent sur Telegram. Image None si le dessin echoue : la legende
+        part quand meme. Un mois qui vient de se terminer reprend les dates a venir du mois en cours."""
+        from alerts import macrocard
+        s, now = self.service, self.service.source.now_ms()
+        try:
+            month = s.macro_month(key if kind == "month" else None)
+        except Exception:
+            if kind == "month":
+                raise
+            month = None
+        rep = month if kind == "month" else s.macro_week(key)
+        if not (rep.get("verdict") or {}).get("parts"):
+            raise ValueError("les chiffres économiques ne sont pas encore arrivés")
+        fresh = rep.get("current") or now - rep["end"] < 8 * 86_400_000
+        nexts = s.macro_month().get("upcoming") if kind == "month" and fresh and not rep.get("current") else None
+        at = now if fresh else rep.get("built") or rep["end"]
+        text = macrocard.caption(rep, kind, month, at, nexts)
+        try:
+            png = macrocard.image(rep, kind, month, at, nexts)
+            s.errors.pop("image du bilan", None)
+        except Exception as e:
+            png = None
+            s.errors["image du bilan"] = f"{type(e).__name__}: {str(e)[:120]}"
+        return png, text
+
+    def send_macro(self, kind: str, key: str) -> bool:
+        """Le bilan sur Telegram : l'image et sa legende, ou la legende seule si l'image ne passe pas. « Envoye » n'est note que si Telegram a
+        accepte : sinon nouvel essai au passage suivant (avant la V69, un bilan refuse etait note comme envoye et perdu)."""
+        from alerts.notifier import explain
+        name = "bilan du mois sur Telegram" if kind == "month" else "bilan de la semaine sur Telegram"
+        try:
+            png, text = self.macro_card(kind, key)
+            ok, detail = self.notifier.send_photo(png, text) if png else (False, "image non dessinée")
+            if not ok:
+                ok, detail = self.notifier.send(text)
+        except Exception as e:
+            ok, detail = False, f"{type(e).__name__}: {str(e)[:120]}"
+        if ok:
+            (self.service.macro_month_mark_sent if kind == "month" else self.service.macro_week_mark_sent)(key, time.time())
+            self.service.errors.pop(name, None)
+        else:
+            self.service.errors[name] = explain(detail)
+        return ok
 
     # --- analyse macro du mois (V25) ---
     def macro_month_tick(self, force: bool = False) -> None:
@@ -1292,15 +1347,8 @@ class App:
             rep = self.service.macro_month(key)
         except (KeyError, ValueError):
             return
-        if rep.get("sentAt"):
-            return
-        from alerts.assistant import split_text
-        try:
-            for part in split_text(rep["summary"]):
-                self.notifier.send(part)
-            self.service.macro_month_mark_sent(key, now)
-        except Exception as e:
-            self.service.errors["analyse du mois Telegram"] = f"{type(e).__name__}: {str(e)[:120]}"
+        if not rep.get("sentAt") and self._macro_ready(rep, "_mm_tick"):
+            self.send_macro("month", key)
 
     def macro_month_research(self, key: str | None) -> dict:
         """Recherche de Claude pour le mois : rapports des grandes banques, discussion au sein de la Fed, projections ; tableau des banques."""
@@ -1682,6 +1730,14 @@ def make_handler(app: App):
             self.end_headers()
             self.wfile.write(body)
 
+        def _png(self, body):
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
         def _host_ok(self):
             port = self.server.server_address[1]
             return self.headers.get("Host", "") in (f"127.0.0.1:{port}", f"localhost:{port}")
@@ -1733,6 +1789,9 @@ def make_handler(app: App):
                     return self._json(app.service.macro_month((q.get("month") or [None])[0] or None))
                 if u.path == "/api/macromonths":
                     return self._json(app.service.macro_months())
+                if u.path == "/api/macrocard.png":                   # V69 : l'image du bilan macro, la même que sur Telegram
+                    png, _ = app.macro_card("month" if (q.get("kind") or [""])[0] == "month" else "week", (q.get("key") or [None])[0] or None)
+                    return self._png(png) if png else self._json({"error": "le dessin a échoué : " + app.service.errors.get("image du bilan", "")}, 500)
                 if u.path == "/api/tpo":
                     sym = (q.get("symbol") or [app.cfg.symbols[0]])[0].upper()
                     gi = lambda k: int(float((q.get(k) or ["0"])[0] or 0)) or None
@@ -1771,7 +1830,7 @@ def make_handler(app: App):
                     kind = (q.get("kind") or ["backtest"])[0]
                     if kind not in reports_mod.KINDS:
                         raise ValueError("type de rapport inconnu")
-                    rep = reports_mod.load(app.service.report_dirs, lab, kind)
+                    rep = (reports_mod.brief if q.get("brief") else reports_mod.load)(app.service.report_dirs, lab, kind)      # V69 : brief=1, la conclusion seule
                     if rep is None:
                         raise KeyError(f"rapport introuvable : {lab}")
                     return self._json(rep)
@@ -1862,6 +1921,8 @@ def make_handler(app: App):
                     return self._json(app.flow.ladder(sym, f1("step", 0.0), int(f1("rows", 60)), center, int(f1("since", 0))))
                 if u.path == "/api/price":
                     return self._json(app.live_price((q.get("symbol") or [app.cfg.symbols[0]])[0].upper()))
+                if u.path == "/api/prices":                          # V69 : pastilles de la barre du haut
+                    return self._json(app.service.prices())
                 if u.path == "/api/settings":
                     return self._json(app.settings())
                 if u.path == "/api/prefs":                           # V36

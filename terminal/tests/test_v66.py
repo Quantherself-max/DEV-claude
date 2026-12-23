@@ -217,10 +217,8 @@ class HubTest(unittest.TestCase):
 class PageTest(unittest.TestCase):
     def test_wired(self):
         q = read("qtab.js")
-        for s in ("function driversCard(d)", "function spotFlowCard(d)", "function timelineCard(d)", "'Qui porte le prix · 1 h'", "data-qspw=",
-                  "row(driversCard(d)) + row(spotFlowCard(d), timelineCard(d))", "function spMore(d)"):
+        for s in ("function moversCard()", "function flowCard()", "drivers", "Bourse par bourse, 4 heures"):
             self.assertIn(s, q, s)
-        self.assertIn(".qflowb{", read("style.css"))
         h = (ROOT / "ingest" / "hub.py").read_text(encoding="utf-8")
         self.assertIn('out["drivers"] = qdrivers.build(now, spot, perp, self.vflows.get(s))', h)
         self.assertIn("symbols=cfg.symbols)", (ROOT / "server.py").read_text(encoding="utf-8"))

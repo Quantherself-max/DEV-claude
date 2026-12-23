@@ -414,6 +414,9 @@ class ServerTests(unittest.TestCase):
         self.assertIn(r["synth"]["direction"], ("haussier", "baissier", "neutre"))
         self.assertTrue(r["macro"]["hasCalendar"])
         self.assertTrue(r["macro"]["upcoming"])
+        past = r["macro"]["past"]                                      # V69 : chaque chiffre publie porte son sens et sa lecture, comme dans le bilan
+        self.assertTrue(past and all("dir" in e and "read" in e for e in past))
+        self.assertTrue(all(bool(e.get("actual")) == (e["dir"] is not None) for e in past if e.get("fnum") is not None))
         self.assertIn("horizons", r["bias"])
         self.assertEqual(self.get("/api/analysis?symbol=XXX")[0], 404)
         self.assertEqual(self.get("/api/plan?symbol=BTCUSDT&side=long&tp=2&sl=1&lev=10&h=24")[0], 404)   # V27 : page Plan de trade retiree

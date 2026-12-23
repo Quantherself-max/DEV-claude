@@ -40,9 +40,9 @@ class ClassifyTests(unittest.TestCase):
         ex = macro.expectation(ev, macro.classify("CPI m/m"))
         self.assertEqual(ex["dir"], 1)
         self.assertIn("hausse attendue", ex["text"])
-        self.assertIn("restrictif", ex["scen_up"])
+        self.assertIn("mauvais pour les cryptos", ex["scen_up"])                    # V69 : en mots simples
         cl = macro.expectation({**ev, "title": "Unemployment Claims", "forecast": "230K", "previous": "227K", "fnum": 230.0, "pnum": 227.0}, macro.classify("Unemployment Claims"))
-        self.assertIn("accommodant", cl["scen_up"])                               # plus de chomeurs = accommodant
+        self.assertIn("bon pour les cryptos", cl["scen_up"])                               # plus de chomeurs = accommodant
 
 
 class ReactionTests(unittest.TestCase):

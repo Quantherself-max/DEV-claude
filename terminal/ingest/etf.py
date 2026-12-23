@@ -324,7 +324,7 @@ def verdict(view: dict) -> dict:
     else:
         lab, b = ("Pas de flux net sur la semaine", 0)
     if s.get("n", 0) >= 3 and s.get("sign"):
-        lab += f" ; {s['n']} séances de {'sorties' if s['sign'] < 0 else 'entrées'} d'affilée"
+        lab += f" ; {s['n']} séances " + ("de sorties" if s["sign"] < 0 else "d'entrées") + " d'affilée"
     return {"bias": b, "label": lab}
 
 

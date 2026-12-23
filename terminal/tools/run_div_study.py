@@ -27,12 +27,15 @@ def main(argv=None):
     ap.add_argument("symbols", nargs="*", default=["SOLUSDT", "BTCUSDT", "ETHUSDT"])
     ap.add_argument("--out", default=str(ROOT / "data_local" / "reports"))
     ap.add_argument("--controls", type=int, default=60)
+    ap.add_argument("--history", default=str(ROOT / "data_local" / "history"), help="dossier de l'historique telecharge")
+    ap.add_argument("--same-period", action="store_true", help="meme periode que le rapport livre (reports/div_ALL.json) : pour le verifier ou le completer")
     a = ap.parse_args(argv)
     t0 = time.time()
     say = lambda m: print(f"[{time.time() - t0:5.0f} s] {m}", flush=True)
     assets = {}
+    same = json.loads((ROOT / "reports" / "div_ALL.json").read_text(encoding="utf-8"))["period"] if a.same_period else {}
     for sym in (s.upper() for s in a.symbols):
-        folder = ROOT / "data_local" / "history" / sym
+        folder = Path(a.history) / sym
         if not (folder / "b5m.bin").exists() or not (folder / "oi_1h.csv").exists():
             raise SystemExit(f"Historique introuvable pour {sym}. Lance d'abord :  python tools/fetch_history.py {sym} --since 2021-10 --metrics")
         say(f"chargement {sym}")
@@ -43,7 +46,8 @@ def main(argv=None):
         if first is None:
             raise SystemExit(f"Pas d'intérêt ouvert pour {sym} (option --metrics de fetch_history.py).")
         start, end = first + 70 * DAY, int(b1h.t[-1]) - 12 * DAY       # 70 jours de chauffe : sommets et creux journaliers
-        assets[base_of(sym)] = {"ds": bt.Dataset(None, b5, None, b1h, sym), "oi": oi, "start": start, "end": end, "split": start + int(0.55 * (end - start))}
+        p = same.get(base_of(sym)) or {"start": start, "end": end, "split": start + int(0.55 * (end - start))}
+        assets[base_of(sym)] = {"ds": bt.Dataset(None, b5, None, b1h, sym), "oi": oi, "start": int(p["start"]), "end": int(p["end"]), "split": int(p["split"])}
     rep = fs.study_div(assets, progress=say, controls=a.controls)
     rep["seconds"] = int(time.time() - t0)
     out = Path(a.out)

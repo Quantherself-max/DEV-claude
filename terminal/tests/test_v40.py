@@ -63,15 +63,15 @@ class PageTests(unittest.TestCase):
         self.assertIn('data-layout="gex"', html)
         self.assertIn('<script src="gex.js"></script>', html)
         app = (WEB / "app.js").read_text(encoding="utf-8")
-        for s in ("gex: [], quant: [], pair: []", "GEXV.init(window.LT, gg)", "GEXV.show()", "GEXV.onTick(price, live.sym)", "gexView: st.gexView",
-                  "gexView: {scope: 'all', src: 'all', range: 10, bars: 'net', curve: true"):      # V44 : + cexWin, cexMin
+        for s in ("gex: [], pair: []", "GEXV.init(window.LT, gg)", "GEXV.show()", "GEXV.onTick(price, live.sym)", "gexView: st.gexView",
+                  "gexView: {scope: 'all', src: 'all', range: 10, bars: 'net', total: false}"):      # V69 : la courbe du total est une option
             self.assertIn(s, app)
         js = (WEB / "gex.js").read_text(encoding="utf-8")
-        for s in ("/api/gex?scope=", "Ce que feraient les teneurs de marché", "Selon les échéances prises en compte", "Échéances Deribit", "Bourses",
-                  "Mouvement attendu (options)", "/docs/guide_gamma.pdf"):
+        for s in ("/api/gex?scope=", "En ce moment", "Si le prix bouge", "Mouvement attendu", "Tous les niveaux", "Selon l\\'échéance", "Options ouvertes par échéance",
+                  "Bourses lues", "/docs/guide_gamma.pdf"):
             self.assertIn(s, js)
         css = (WEB / "style.css").read_text(encoding="utf-8")
-        self.assertIn("#desk.lgex{height:auto}", css)
+        self.assertIn(".gexv{display:flex;flex-direction:column;gap:6px;overflow:auto}", css)       # la vue défile dans la place du graphique
         srv = (Path(__file__).resolve().parent.parent / "server.py").read_text(encoding="utf-8")
         self.assertIn('u.path == "/api/gex"', srv)
 

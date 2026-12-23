@@ -477,12 +477,13 @@ class WiringTest(unittest.TestCase):
         for needle in ('"/api/quant"', "def default_quant", "def quant_page", "self.quant.start()", "cex.tap = hub.on_venue_trade"):
             self.assertIn(needle, src)
         html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
-        self.assertIn('data-layout="quant"', html)
+        self.assertIn('data-nav="quant"', html)                                                    # V69 : une section du terminal, plus une vue du graphique
+        self.assertIn('<section class="page" data-page="quant"', html)
         self.assertIn('<script src="qtab.js"></script>', html)
         self.assertNotIn('value="simulated"', html)                                                # plus de données simulées dans les réglages
         app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
         self.assertIn(f"const NEED_API = {server.API_LEVEL};", app)
-        self.assertIn("QUANTV.init(window.LT, qg)", app)
+        self.assertIn("quant: ['QUANTV', 'quantBox', 'qtab.js']", app)
         for f in ("qtab.js", "app.js"):
             self.assertEqual(subprocess.run(["node", "--check", str(ROOT / "web" / f)], capture_output=True).returncode, 0, f)
 

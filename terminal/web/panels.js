@@ -40,7 +40,7 @@ class FlowUnder {
 class Panel {
   constructor(host, kind) {
     this.host = host; this.kind = kind;
-    const T = {main: 'Principal', liq: 'Liquidité', vp: 'VWAP · AVWAP · Volume Profile'}[kind];
+    const T = {main: 'Graphique', liq: 'Liquidité', vp: 'VWAP et profils de volume'}[kind];
     host.classList.add('panel', 'k-' + kind);
     host.innerHTML = `<div class="phead"><span class="ptitle">${T}</span><span class="ptools">${Panel.tools(kind)}</span>` +
       `<button class="pmax" title="Agrandir / revenir à la mise en page">⤢</button></div>` +
@@ -61,8 +61,8 @@ class Panel {
       crosshair: {mode: LightweightCharts.CrosshairMode.Normal},
       localization: Panel.LOCAL,
     });
-    this.series = this.chart.addCandlestickSeries({upColor: '#26a69a', downColor: '#ef5350', borderVisible: false,
-      wickUpColor: '#26a69a', wickDownColor: '#ef5350', priceLineColor: '',
+    this.series = this.chart.addCandlestickSeries({upColor: '#14b39c', downColor: '#f2415a', borderVisible: false,
+      wickUpColor: '#14b39c', wickDownColor: '#f2415a', priceLineColor: '',
       autoscaleInfoProvider: o => this.autoscale(o)});
     if (kind === 'main' && this.series.attachPrimitive) { this.under = new FlowUnder(); this.series.attachPrimitive(this.under); }
     if (kind === 'main' && typeof PaneStack !== 'undefined' && !/[?&]secours\b/.test(location.search)) {   // V53 : fenêtres sous les bougies
@@ -92,18 +92,19 @@ class Panel {
   static get LOCAL() {
     return {locale: 'fr-FR', timeFormatter: t => typeof t === 'number' ? new Date(t * 1000).toLocaleString('fr-FR', {timeZone: 'UTC', weekday: 'short', day: '2-digit', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit'}) + ' UTC' : String(t)};
   }
+  static FONT = 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
   static TH = {
-    nuit: {bg: '#0f0f0f', text: '#8a8a8a', fontSize: 11, font: 'ui-monospace, "SF Mono", Menlo, Consolas, "Roboto Mono", monospace', grid: 'rgba(255,255,255,0.028)',
-      border: '#1d1d1d', up: '#6f9fe0', down: '#d9d9d9', ownTag: true, price: '#78adf7', priceText: '#0b0b0b', cd: '#141414', cdText: '#a0a0a0',
-      cross: '#5a5a5a', crossLabel: '#2a2a2a', vwap: '#8296c0', band: 'rgba(120,173,247,0.32)', vpGrey: [98, 98, 98], vpVA: [124, 124, 124], vpPoc: [236, 236, 236],
-      vpBuy: [120, 173, 247], vpSell: [242, 242, 242], label: '#9a9a9a', domBg: 'rgba(8,8,8,0.12)',
+    nuit: {bg: '#0b0e15', text: '#8b95a9', fontSize: 11.5, font: Panel.FONT, grid: 'rgba(148,163,196,0.055)',          // V69 : fond de la page, police unique, bleu plus vif
+      border: '#1c2433', up: '#4f93ff', down: '#e3e7f0', ownTag: true, price: '#4f93ff', priceText: '#ffffff', cd: '#171d29', cdText: '#aab4c7',
+      cross: '#6b7690', crossLabel: '#2c3547', vwap: '#8fb2ff', band: 'rgba(110,160,255,0.34)', vpGrey: [84, 92, 112], vpVA: [112, 124, 152], vpPoc: [236, 240, 250],
+      vpBuy: [79, 147, 255], vpSell: [236, 240, 250], label: '#97a2b8', domBg: 'rgba(8,10,16,0.12)',
       vpW: [86, 102, 138], vpWVA: [112, 132, 178], vpM: [134, 112, 88], vpMVA: [170, 142, 108],
       vpX: {Q: [[76, 122, 112], [100, 160, 146]], PM: [[108, 94, 78], [138, 120, 98]], Y: [[112, 92, 146], [146, 120, 188]], PY: [[92, 84, 116], [120, 108, 148]], A: [[122, 120, 74], [160, 158, 98]]},
       spFill: 'rgba(170,170,170,0.12)', spLine: 'rgba(190,190,190,0.30)', poor: 'rgba(255,179,0,0.75)'},
-    classique: {bg: 'rgba(0,0,0,0)', text: '#b2b5be', fontSize: 12, font: '-apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif',
-      grid: 'rgba(40,46,64,.35)', border: '#2a2e39', up: '#26a69a', down: '#ef5350', ownTag: false, price: '#4c8dff', priceText: '#ffffff', cd: null, cdText: '#ffffff',
-      cross: '#758696', crossLabel: '#4c525e', vwap: '#FFB300', band: 'rgba(255,179,0,0.4)', vpGrey: [90, 98, 120], vpVA: [112, 126, 160], vpPoc: [255, 179, 0],
-      vpBuy: [61, 220, 151], vpSell: [255, 107, 107], label: '#a8acb8', domBg: 'rgba(11,14,17,0.14)',
+    classique: {bg: '#0b0e15', text: '#8b95a9', fontSize: 11.5, font: Panel.FONT,
+      grid: 'rgba(148,163,196,0.055)', border: '#1c2433', up: '#14b39c', down: '#f2415a', ownTag: false, price: '#4c8dff', priceText: '#ffffff', cd: null, cdText: '#ffffff',
+      cross: '#6b7690', crossLabel: '#2c3547', vwap: '#FFB300', band: 'rgba(255,179,0,0.4)', vpGrey: [90, 98, 120], vpVA: [112, 126, 160], vpPoc: [255, 179, 0],
+      vpBuy: [20, 179, 156], vpSell: [242, 65, 90], label: '#a8acb8', domBg: 'rgba(11,14,17,0.14)',
       vpW: [70, 110, 170], vpWVA: [96, 140, 205], vpM: [150, 118, 80], vpMVA: [190, 150, 100],
       vpX: {Q: [[60, 130, 118], [84, 168, 152]], PM: [[120, 100, 76], [156, 130, 98]], Y: [[120, 90, 170], [156, 120, 214]], PY: [[100, 86, 130], [132, 114, 170]], A: [[140, 136, 70], [180, 176, 92]]},
       spFill: 'rgba(160,165,180,0.13)', spLine: 'rgba(180,184,196,0.35)', poor: 'rgba(255,179,0,0.8)'},
@@ -114,7 +115,7 @@ class Panel {
     this.chart.applyOptions({layout: {background: {type: 'solid', color: 'rgba(0,0,0,0)'}, textColor: t.text, fontFamily: t.font, fontSize: t.fontSize},
       grid: {vertLines: {color: t.grid}, horzLines: {color: t.grid}}, rightPriceScale: {borderColor: t.border}, timeScale: {borderColor: t.border},
       crosshair: {vertLine: {color: t.cross, labelBackgroundColor: t.crossLabel}, horzLine: {color: t.cross, labelBackgroundColor: t.crossLabel}}});
-    this.series.applyOptions({upColor: t.up, downColor: t.down, wickUpColor: t.up, wickDownColor: t.down, lastValueVisible: !t.ownTag});
+    this.paintType();                                                      // V69 : couleurs des bougies, selon le type de graphique
     this.host.classList.toggle('th-nuit', LT.st.theme === 'nuit');
     this.body.style.background = t.bg === 'rgba(0,0,0,0)' ? '' : t.bg;          // V28 : fond sous la heatmap du carnet
     if (this.vol) this.vol.applyOptions({priceLineVisible: false});
@@ -136,8 +137,8 @@ class Panel {
   static profKinds(o) { return ['D', 'W', 'M', 'Q', 'PM', 'Y', 'PY', 'A'].filter(k => o && o[Panel.PROF_EL[k]]); }
   static longKinds(o) { return Panel.profKinds(o).filter(k => !['D', 'W', 'M'].includes(k)); }
   static deltaMode(o) { return o && ['side', 'in', 'off'].includes(o.vpDelta) ? o.vpDelta : 'side'; }
-  static get FUND_UP() { return '#26a69a'; }         // V35 : funding positif (les acheteurs paient) / négatif (les vendeurs paient)
-  static get FUND_DN() { return '#ef5350'; }
+  static get FUND_UP() { return '#14b39c'; }         // V35 : funding positif (les acheteurs paient) / négatif (les vendeurs paient)
+  static get FUND_DN() { return '#f2415a'; }
   // V35 : texte de la sous-fenêtre funding pour la bougie idx : taux, équivalent annuel, moyenne 7 jours, prochain versement
   static fundText(I, idx, mode) {
     const F = I.funding || [], v = F[idx], an = mode === 'an' || mode === true, f = (x, d) => (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(d).replace('.', ',') + ' %';
@@ -248,7 +249,8 @@ class Panel {
         const ya = series.priceToCoordinate(a), yb = series.priceToCoordinate(b);
         if (ya == null || yb == null || ya < 0 || yb > h) return;
         ctx.fillStyle = col; ctx.fillRect(edge - 4, yb, 2, Math.max(2, ya - yb));
-        if (!small && W >= 60 && (ya - yb >= 10 || lab === 'LVN')) ctx.fillText(lab, edge - 7, (ya + yb) / 2);
+        const ym = (ya + yb) / 2, taken = k === 'D' && [s.poc, s.vah, s.val].some(px => { const y = series.priceToCoordinate(px); return y != null && Math.abs(y - ym) < 12; });   // V69 : POC, VAH et VAL gardent la place
+        if (!small && !taken && W >= 60 && (ya - yb >= 10 || lab === 'LVN')) ctx.fillText(lab, edge - 7, ym);
       }));
       // en-tête sur deux lignes, coupé à la largeur de sa colonne : nom puis forme ; au-dessus de la colonne delta, le delta de la période
       // et la part des achats
@@ -460,11 +462,7 @@ class Panel {
   // ---------- barre d'outils ----------
   // V28 : graphique à éléments : un seul bouton « ＋ Éléments » (menu de desk.js) ; les éléments choisis sont listés dans la légende du graphique
   static tools(kind) {
-    // V58.1 : « ✎ Dessin » ouvre ou replie la barre des outils de dessin (à gauche du graphique)
-    if (kind === 'main') return '<span class="viewname"></span><button type="button" class="ddb elbtn drawbtn" data-drawbtn title="Outils de dessin : lignes de tendance, lignes horizontales et verticales, rectangles, texte (barre à gauche du graphique)">✎ Dessin</button>' +
-      '<button type="button" class="ddb elbtn" data-elbtn title="Choisir ce qui est dessiné sur ce graphique">＋ Éléments</button>' +
-      '<button type="button" class="ddb elbtn" data-winbtn title="Fenêtres sous le graphique : intérêt ouvert, delta et CVD, funding, flux par taille d\'ordre (spot, perpétuel) ; les ajouter, les retirer, les ranger">▤ Fenêtres</button>' +
-      '<button class="mini" data-flowreset title="Remettre à zéro le volume échangé affiché dans le carnet">↺ volumes</button>';
+    if (kind === 'main') return '<span class="viewname"></span>';            // V69 : les boutons sont dans la barre au-dessus du graphique
     if (kind === 'liq') return `<span class="seg mini" data-hours><button data-h="24">24 h</button><button data-h="72">3 j</button><button data-h="168">7 j</button><button data-h="0">29 j</button></span>` +
       `<label><input type="checkbox" data-lq="pools"> Poches</label><label><input type="checkbox" data-lq="sweeps"> Balayages</label>` +
       `<label><input type="checkbox" data-lq="real"> Réel</label><label><input type="checkbox" data-lq="profile"> Profil</label>`;
@@ -472,12 +470,11 @@ class Panel {
       `<label><input type="checkbox" data-vp="vM"> M</label><label><input type="checkbox" data-vp="vY"> A</label>` +
       `<label title="Bandes ±2σ des VWAP affichées"><input type="checkbox" data-vp="bands"> ±2σ</label>` +
       `<label><input type="checkbox" data-vp="avwap"> AVWAP</label>` +
-      `<label title="Volume profile des fenêtres choisies (Détails ▾ → VP)"><input type="checkbox" data-vp="profiles"> VP</label>` +
-      `<label title="Volume profile de la plage visible à l'écran, à la résolution de la timeframe"><input type="checkbox" data-vp="range"> Plage visible</label>`;
+      `<label title="Profils de volume des périodes choisies"><input type="checkbox" data-vp="profiles"> Profils</label><button type="button" class="mini" data-vpedit title="Choisir les périodes des profils">Périodes…</button>` +
+      `<label title="Profil de volume de ce qui est visible à l'écran"><input type="checkbox" data-vp="range"> Plage visible</label>`;
   }
   syncTools() {
     const st = LT.st, h = this.host;
-    h.querySelectorAll('[data-flowreset]').forEach(b => b.hidden = !st.mainOpts.dom);
     h.querySelectorAll('[data-lq]').forEach(c => c.checked = !!st.liqOpts[c.dataset.lq]);
     h.querySelectorAll('[data-vp]').forEach(c => c.checked = !!st.vpOpts[c.dataset.vp]);
     h.querySelectorAll('[data-hours] button').forEach(b => b.classList.toggle('on', +b.dataset.h === st.liqOpts.hours));
@@ -485,18 +482,8 @@ class Panel {
   }
   onTool(ev) {
     const t = ev.target, st = LT.st;
-    if (ev.type === 'click' && t.closest('[data-drawbtn]')) {
-      if (this.tr) this.tr.fold(!this.tr.store.fold);
-      else if (LT.toast) LT.toast('Les outils de dessin n\'ont pas pu se charger (fichier dessins.js) : recharge la page ; si ça continue, regarde le message d\'erreur en bas de la page');
-      return;
-    }
-    if (ev.type === 'click' && t.closest('[data-winbtn]')) { Desk.toggleWin(t.closest('[data-winbtn]')); return; }
-    if (ev.type === 'click' && t.closest('[data-elbtn]')) { Desk.toggleChooser(t.closest('[data-elbtn]')); return; }
     if (ev.type === 'click' && t.closest('[data-hours] button')) {
       st.liqOpts.hours = +t.closest('button').dataset.h; LT.savePrefs(); LT.syncAllTools(); LT.pollHeat(); return;
-    }
-    if (ev.type === 'click' && t.closest('[data-flowreset]')) {
-      LT.api('/api/flow/reset', {symbol: st.symbol}).then(() => LT.pollFlow()).catch(() => {}); return;
     }
     if (ev.type !== 'change') return;
     if (t.dataset.lq) { st.liqOpts[t.dataset.lq] = t.checked; }
@@ -508,9 +495,19 @@ class Panel {
   visible() { return this.host.offsetParent !== null; }
 
   // ---------- donnees ----------
+  // V69 : les bougies gardent toujours la plus grande partie de la hauteur. Un niveau (stop, objectif, zone, poche) n'élargit l'échelle
+  // que s'il est proche : au plus 35 % de la hauteur des bougies de chaque côté ; plus loin, il est annoncé au bord du graphique (▲ ▼).
+  static AUTO_EXT = 0.35;
+  static fitRange(lo, hi, ex, ext = Panel.AUTO_EXT) {
+    const span = Math.max(hi - lo, Math.abs(hi) * 1e-4), a = lo - span * ext, b = hi + span * ext, near = (ex || []).filter(v => v != null && isFinite(v) && v >= a && v <= b);
+    return [Math.min(lo, ...near), Math.max(hi, ...near)];
+  }
+  // V69 : échelle des prix de nouveau automatique (changement de paire ou d'unité de temps, bouton ⟲) : une échelle étirée à la main sur
+  // le BTC (prix à 80 000) ne reste plus figée quand on passe sur SOL (prix à 190)
+  autoPrice() { try { this.chart.priceScale('right').applyOptions({autoScale: true}); } catch (e) { /* graphique pas encore prêt */ } }
   autoscale(orig) {
     const r = orig(), d = LT.st.data;
-    if (!r || !d) return r;
+    if (!r || !r.priceRange || !d) return r;
     let ex = [];
     if (this.kind === 'main') {                       // V53 : seulement ce qui est affiché (une poche masquée n'écrase plus les bougies)
       const st = LT.st;
@@ -519,16 +516,13 @@ class Panel {
         .forEach(pl => { ex = ex.concat([pl.entry, pl.stop, pl.tp1].concat(pl.tp2 != null ? [pl.tp2] : [])); });
     }
     else if (this.kind === 'liq') ex = d.liquidity.pools.map(p => p.price);
-    if (ex.length) {
-      r.priceRange.minValue = Math.min(r.priceRange.minValue, ...ex);
-      r.priceRange.maxValue = Math.max(r.priceRange.maxValue, ...ex);
-    }
+    [r.priceRange.minValue, r.priceRange.maxValue] = Panel.fitRange(r.priceRange.minValue, r.priceRange.maxValue, ex);
     return r;
   }
   setBars(bars, reset) {
     if (reset) {
       if (bars.length) this.series.applyOptions({priceFormat: LT.pxFormat(bars[bars.length - 1].close)});   // V42 : décimales selon le prix (PUMP)
-      this.series.setData(bars); this.n = bars.length;
+      this.series.setData(bars); this.n = bars.length; this.raw = bars.slice(); this.feedType(); this.autoPrice();
       this.chart.timeScale().setVisibleLogicalRange({from: Math.max(0, this.n - 130), to: this.n + this.rightSpace()});
       this.lastBar = this.n ? bars[this.n - 1].time : 0; this.stamp = '';
       if (this.stack) this.stack.resetWidth();
@@ -538,13 +532,52 @@ class Panel {
     }
   }
   resetView() {
+    this.autoPrice();
     if (this.n) this.chart.timeScale().setVisibleLogicalRange({from: Math.max(0, this.n - 130), to: this.n + this.rightSpace()});
   }
   updateBar(b) {
     if (b.time < this.lastBar) return;
     try { this.series.update(b); } catch (e) { return; }
     if (b.time > this.lastBar) this.n++;
-    this.lastBar = b.time;
+    this.lastBar = b.time; this.typeUpdate(b);
+  }
+  // ---------- V69 : type de graphique (bougies, creuses, barres, ligne, aire, Heikin-Ashi) ----------
+  // La série de bougies reste l'ancre de tout ce qui est dessiné (prix, croix, dessins) : pour les autres types elle devient transparente
+  // et une seconde série, nourrie par les mêmes prix, est affichée.
+  static TYPES = [['candles', 'Bougies', 'candles'], ['hollow', 'Bougies creuses', 'hollow'], ['bars', 'Barres', 'bars'], ['line', 'Ligne', 'lineK'], ['area', 'Aire', 'area'], ['ha', 'Heikin-Ashi', 'ha']];
+  static ha(prev, b) {                                                   // bougie Heikin-Ashi : moyenne de la bougie, ouverture = milieu de la précédente
+    const c = (b.open + b.high + b.low + b.close) / 4, o = prev ? (prev.open + prev.close) / 2 : (b.open + b.close) / 2;
+    return {time: b.time, open: o, high: Math.max(b.high, o, c), low: Math.min(b.low, o, c), close: c};
+  }
+  ctype() { const k = this.kind === 'main' ? LT.st.ctype : 'candles'; return Panel.TYPES.some(x => x[0] === k) ? k : 'candles'; }
+  paintType() {
+    const t = this.th(), k = this.ctype(), none = 'rgba(0,0,0,0)', own = k === 'candles' || k === 'hollow';
+    this.series.applyOptions(own ? {upColor: k === 'hollow' ? none : t.up, downColor: t.down, wickUpColor: t.up, wickDownColor: t.down, borderVisible: k === 'hollow', borderUpColor: t.up, borderDownColor: t.down, lastValueVisible: !t.ownTag}
+      : {upColor: none, downColor: none, wickUpColor: none, wickDownColor: none, borderVisible: false, lastValueVisible: !t.ownTag});
+    if (this.alt && this.altK !== k) { try { this.chart.removeSeries(this.alt); } catch (e) { /* déjà retirée */ } this.alt = null; }
+    if (!own && !this.alt) {
+      const base = {lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null};
+      this.alt = k === 'bars' ? this.chart.addBarSeries({...base, thinBars: false}) : k === 'line' ? this.chart.addLineSeries({...base, lineWidth: 2}) : k === 'area' ? this.chart.addAreaSeries({...base, lineWidth: 2}) : this.chart.addCandlestickSeries({...base, borderVisible: false});
+      this.altK = k; this.feedType();
+    }
+    if (this.alt) this.alt.applyOptions(k === 'line' ? {color: t.price} : k === 'area' ? {lineColor: t.price, topColor: Panel.hexA(t.price, 0.32), bottomColor: Panel.hexA(t.price, 0.02)} : {upColor: t.up, downColor: t.down, wickUpColor: t.up, wickDownColor: t.down});
+  }
+  altBar(b, prev) { return this.altK === 'ha' ? Panel.ha(prev, b) : this.altK === 'bars' ? b : {time: b.time, value: b.close}; }
+  feedType() {
+    if (!this.alt || !this.raw) return;
+    let prev = null;
+    this.alt.applyOptions({priceFormat: this.series.options().priceFormat});
+    const out = this.raw.map(b => { const x = this.altBar(b, prev); prev = x; return x; });
+    this.haPrev = out.length > 1 ? out[out.length - 2] : null; this.haLast = out[out.length - 1] || null;
+    this.alt.setData(out);
+  }
+  typeUpdate(b) {
+    const r = this.raw || (this.raw = []), last = r[r.length - 1];
+    if (last && last.time === b.time) r[r.length - 1] = b; else r.push(b);
+    if (!this.alt) return;
+    if (!this.haLast || b.time > this.haLast.time) this.haPrev = this.haLast;
+    this.haLast = this.altBar(b, this.haPrev);
+    try { this.alt.update(this.haLast); } catch (e) { /* bougie plus ancienne : la prochaine lecture complète corrige */ }
   }
 
   // ---------- geometrie ----------
@@ -631,7 +664,7 @@ class Panel {
       if (st.mainOpts.vwapb) (S.bands || []).filter(b => (st.mainOpts.vbK || []).includes(b.key)).forEach(b => want.push({id: 'mB' + b.key, name: 'VWAP ' + b.label,
         color: Panel.BAND_COL[b.key] || '#9e9e9e', w: b.key === 'W' || b.key === 'pW' ? 1.6 : 1.3, v: b.v, mainLabel: b.label, tagVal: true, axis: true}));
     } else if (ok) {
-      const PER = LT.PER, bandCol = {D: '#FFB30066', W: '#4CAF5066', M: '#42A5F566', Y: '#EC407A66'};
+      const PER = LT.PER, bandCol = {D: PER.d + '66', W: PER.w + '66', M: PER.m + '66', Y: PER.y + '66'};
       const NM = {D: 'VWAP J', W: 'VWAP S', M: 'VWAP M', Y: 'VWAP A'};
       for (const k of ['D', 'W', 'M', 'Y']) {
         if (!o['v' + k] || !S.vwap[k]) continue;
@@ -668,9 +701,25 @@ class Panel {
     const ts = this.chart.timeScale(), r = ts.getVisibleLogicalRange();
     const s = [this.series.priceToCoordinate(d.price) | 0, this.series.priceToCoordinate(d.price * 1.03) | 0,
       ts.timeToCoordinate(d.candles[d.candles.length - 1][0]) | 0, r ? r.from.toFixed(1) + ':' + r.to.toFixed(1) : '',
-      this.body.clientWidth, this.body.clientHeight, st.version, (LT.livePrice(d) / d.price).toFixed(4)].join();
+      this.body.clientWidth, this.body.clientHeight, st.version, (LT.livePrice(d) / d.price).toFixed(4),
+      this.side && this.side.length ? this.legendRows().map(q => Math.round(q.x1 / 12) + ':' + Math.round(q.y1)).join('.') : ''].join();   // V69 : la légende a changé de taille
     if (s !== this.sig) { this.sig = s; this.draw(); }
-    this.countdown();
+    this.countdown(); this.ohlc();
+  }
+  // V69 : ouverture, plus haut, plus bas, clôture, écart et volume de la bougie pointée (sinon de la dernière), dans la légende (comme TradingView)
+  ohlc() {
+    if (this.kind !== 'main') return;
+    if (!this.lgO || !this.lgO.isConnected) { this.lgO = this.host.querySelector('.lg-ohlc'); this.ohKey = ''; }
+    const el = this.lgO, r = this.raw || [];
+    if (!el || !r.length) return;
+    let i = r.length - 1;
+    if (this.crossT != null) { let lo = 0, hi = i; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (r[m].time <= this.crossT) lo = m; else hi = m - 1; } i = lo; }
+    const b = r[i], key = [b.time, b.high, b.low, b.close, this.host.clientWidth > 700].join('|');
+    if (key === this.ohKey) return;
+    this.ohKey = key;
+    const f = LT.fmtP, ref = i ? r[i - 1].close : b.open, ch = (b.close / ref - 1) * 100, up = b.close >= ref, cs = LT.st.data ? LT.st.data.candles : [];
+    let v = null; for (let j = Math.min(cs.length - 1, i); j >= 0 && j > i - 3; j--) if (cs[j][0] === b.time) { v = cs[j][5]; break; }
+    el.innerHTML = (this.host.clientWidth > 700 ? `<i>O</i>${f(b.open)}<i>H</i>${f(b.high)}<i>B</i>${f(b.low)}<i>C</i>` : '') + `${f(b.close)}<b class="${up ? 'up' : 'dn'}">${ch >= 0 ? '+' : '−'}${LT.num(Math.abs(ch))} %</b>` + (v != null && this.host.clientWidth > 820 ? `<i>Vol</i>${LT.fmtQty(v)}` : '');
   }
   // compte a rebours de la bougie en cours, sous l'etiquette du prix (comme TradingView) : hh:mm:ss, ou mm:ss sous une heure
   countdown() {
@@ -679,7 +728,7 @@ class Panel {
     if (y == null || !this.visible()) { if (!el.hidden) el.hidden = true; if (!tag.hidden) tag.hidden = true; return; }
     const now = LT.serverNow() / 1000, left = Math.max(0, Math.ceil(LT.barEnd(now, st.tf) - now));       // V36 : semaine du lundi, mois calendaire
     const txt = LT.leftTxt(left);
-    const w = this.chart.priceScale('right').width(), top = Math.round(y + (t.ownTag ? 9 : 11)), bg = t.cd || (lb.close >= lb.open ? '#26a69a' : '#ef5350');
+    const w = this.chart.priceScale('right').width(), top = Math.round(y + (t.ownTag ? 9 : 11)), bg = t.cd || (lb.close >= lb.open ? t.up : t.down);
     const key = [txt, w, top, bg, t.ownTag ? lb.close : ''].join('|');
     if (key === this.cdKey) return;
     this.cdKey = key;
@@ -757,8 +806,8 @@ class Panel {
     return ks.sort((a, b) => rank(a) - rank(b));
   }
   // V39 : couleurs comme l'indicateur d'Aggr (moins de 1 000 $ rouge … plus d'un million bleu) ; en 3 groupes : petits, moyens, gros
-  static get SZ_COL5() { return ['#ef5350', '#ffa726', '#ffee58', '#66bb6a', '#42a5f5']; }
-  static get SZ_COL3() { return ['#ff8a65', '#ffee58', '#42a5f5']; }
+  static get SZ_COL5() { return ['#e24d8b', '#d28e05', '#9887ef', '#00a888', '#338ced']; }       // V69 : du plus petit au plus gros
+  static get SZ_COL3() { return ['#e24d8b', '#d28e05', '#338ced']; }
   static get SZ_SHORT5() { return ['< 1 k$', '1-10 k$', '10-100 k$', '100 k-1 M$', '> 1 M$']; }
   // courbes d'un marché : [{nom, couleur, delta par bougie}] en 3 groupes ou 5 tailles
   static sizeSets(Z, m) {
@@ -779,7 +828,7 @@ class Panel {
       return v == null && run === null ? null : run;
     });
   }
-  static get POS_COL() { return {0: '#7b8394', 1: '#26c281', 2: '#ff4d6d', 3: '#6ec8ff', 4: '#ffa64d'}; }
+  static get POS_COL() { return {0: '#7c879d', 1: '#14b39c', 2: '#f2415a', 3: '#4f93ff', 4: '#e7903c'}; }
   static get POS_TXT() { return {0: 'intérêt ouvert stable', 1: 'acheteurs qui ouvrent', 2: 'vendeurs qui ouvrent', 3: 'vendeurs qui rachètent', 4: 'acheteurs qui sortent'}; }
   // montant court et signé : 1,2 k · 3,4 M · 1,25 Md
   static big(v, sign = true) {
@@ -810,13 +859,13 @@ class Panel {
   static powerLevel(x) { return x == null ? null : x < 0.5 ? 0 : x < 2 ? 1 : x < 4 ? 2 : 3; }
   static get POWER_TXT() { return ['faible', 'normal', 'fort', 'très fort']; }
   static get POWER_A() { return [0.38, 0.62, 0.9, 1]; }                   // pâle, moyen, vif ; très fort : vert ou rouge (V55 : barres plus lisibles)
-  static get SUB_UP() { return '#26a69a'; }                                // V55 : vert et rouge des fenêtres, comme TradingView (dans les deux thèmes)
-  static get SUB_DN() { return '#ef5350'; }
-  static get CVD_PERP() { return '#e8eaf0'; }
-  static get CVD_SPOT() { return '#ffb74d'; }
+  static get SUB_UP() { return '#14b39c'; }                                // V55 : vert et rouge des fenêtres, comme TradingView (dans les deux thèmes)
+  static get SUB_DN() { return '#f2415a'; }
+  static get CVD_PERP() { return '#9887ef'; }                               // V69 : perpétuels violet, comptant ambre, partout
+  static get CVD_SPOT() { return '#d28e05'; }
   static get IND_PANES() { return ['oi', 'delta', 'dspot', 'cvd', 'liq', 'fund']; }
-  static get VERY_UP() { return '#00e676'; }
-  static get VERY_DN() { return '#ff1744'; }
+  static get VERY_UP() { return '#2ee6c8'; }
+  static get VERY_DN() { return '#ff5d73'; }
   deltaInfo(I) {                                                           // mémoire : force de chaque bougie et volume par heure
     const o = LT.st.mainOpts || {}, usd = o.deltaUnit === 'usd' && Array.isArray(I.deltaUsd), DV = usd ? I.deltaUsd : I.delta, L = I.times.length - 1, d = LT.st.data;
     const key = [I.symbol, I.tf, I.times.length, I.times[L], DV[L], usd, d && d.candles.length].join('|');
@@ -1323,9 +1372,49 @@ class Panel {
     }
     return {x: this.place(x, y, w, h, limit), y};
   }
+  // V69 : étiquette fine : fond sombre, repère de couleur à gauche, texte clair (le texte ne porte jamais la couleur)
+  pill(x, y, text, col, o = {}) {
+    const ctx = this.ctx, hh = o.h || 18, rr = (a, b, w, h, r) => { ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(a, b, w, h, r); else ctx.rect(a, b, w, h); };
+    ctx.font = `${o.bold ? 600 : 500} 11px ${Panel.FONT}`;
+    const tw = Math.ceil(ctx.measureText(text).width) + 18;
+    if (o.right) x -= tw;
+    const x0 = Math.round(x), y0 = Math.round(y - hh / 2);
+    ctx.fillStyle = o.bg || 'rgba(16,20,29,.93)'; rr(x0, y0, tw, hh, 4); ctx.fill();
+    ctx.strokeStyle = Panel.hexA(col, 0.45); ctx.lineWidth = 1; rr(x0 + 0.5, y0 + 0.5, tw - 1, hh - 1, 4); ctx.stroke();
+    ctx.fillStyle = col; rr(x0 + 5, y0 + 4, 3, hh - 8, 1.5); ctx.fill();
+    ctx.fillStyle = o.fg || '#e8ebf2'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(text, x0 + 12, y0 + hh / 2 + 0.5);
+    return {x: x0, w: tw};
+  }
+  // V69 : toutes les étiquettes du bord droit (idées, zones) ensemble, écartées les unes des autres ; un prix hors de l'écran est annoncé au
+  // bord avec une flèche au lieu d'écraser les bougies
+  legendRows() {                                                            // place prise par la légende (titre, puis indicateurs), relue deux fois par seconde
+    const t = performance.now(), c = this._lgR;
+    if (c && t - c.t < 500) return c.rows;
+    const el = this.host.querySelector('.legend'), b = this.body.getBoundingClientRect();
+    const rows = el && !el.hidden ? [...el.querySelectorAll('.lg-head, .lg-item, .lg-fold')].map(e => { const r = e.getBoundingClientRect(); return {x1: r.right - b.left, y0: r.top - b.top, y1: r.bottom - b.top}; }) : [];
+    this._lgR = {t, rows}; return rows;
+  }
+  drawSide(L, h) {
+    const items = this.side || [], ctx = this.ctx, bot = this.candleBottom(h) - 13, right = (this.rightLimit || L.plotW) - 8;
+    if (!items.length) return;
+    const off = it => it.y < 2 ? '▲ ' : it.y > bot + 11 ? '▼ ' : '';
+    ctx.font = '600 11.5px ' + Panel.FONT;
+    const left = right - 26 - Math.max(...items.map(it => ctx.measureText(off(it) + it.text).width));
+    let top = 13;                                                           // V69 : les étiquettes se posent sous la légende quand elles tomberaient dessus
+    this.legendRows().forEach(r => { if (r.x1 + 6 > left && r.y0 < top + 11 && r.y1 + 12 < h * 0.45) top = Math.max(top, r.y1 + 12); });
+    LT.placeLabels(items.map(it => ({...it})), 20, top, bot).forEach(it => {
+      const o = off(it);
+      ctx.globalAlpha = it.fade || 1;
+      const b = this.pill(right, it.ly, o + it.text, it.col, {right: true, bold: it.bold});
+      if (!o && Math.abs(it.ly - it.y) > 3) { ctx.strokeStyle = Panel.hexA(it.col, 0.55); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(right, it.ly); ctx.lineTo(right + 7, it.y); ctx.stroke(); }
+      (this._occ || (this._occ = [])).push({x0: b.x, x1: b.x + b.w, y0: it.ly - 9, y1: it.ly + 9});
+      ctx.globalAlpha = 1;
+    });
+  }
+  static PLAN = {entry: '#8fb2ff', stop: '#f2415a', tp: '#14b39c', mute: '#8b95a9', zone: '#fbb315'};
   tag(x, y, text, color, bg, bold, flex) {
     const ctx = this.ctx;
-    ctx.font = (bold ? '700 ' : '500 ') + '11px sans-serif';
+    ctx.font = (bold ? '700 ' : '500 ') + '11px ' + Panel.FONT;
     const tw = ctx.measureText(text).width + 12, th = 17;
     const lim = this._L ? (this.kind === 'main' && this.rightLimit ? this.rightLimit : this._L.plotW) - 6 : null;
     if (flex) ({x, y} = this.placeXY(x, y, tw, th, lim));
@@ -1353,7 +1442,7 @@ class Panel {
       pills.push({y: r.yc, x1: r.x1, col, magnet: top, text: (p.rank && p.rank <= 2 ? 'N°' + p.rank + ' ' : '') + LT.fmtP(p.price) + '  ' + LT.fmtPct(dist) + (p.imp ? '  ·  ' + p.imp.score + '/100' : '') + (age ? '  ·  ' + age : '')});
     });
     LT.placeLabels(pills, 19, 12, h - 30).forEach(it => {
-      ctx.font = (it.magnet ? '700 ' : '500 ') + '11px sans-serif';
+      ctx.font = (it.magnet ? '700 ' : '500 ') + '11px ' + Panel.FONT;
       const x = Math.min(it.x1 + 10, (this.kind === 'main' && this.rightLimit ? this.rightLimit : plotW) - ctx.measureText(it.text).width - 14);
       if (Math.abs(it.ly - it.y) > 2) { ctx.strokeStyle = rgba(it.col, 0.6); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(it.x1, it.y); ctx.lineTo(x, it.ly); ctx.stroke(); }
       this.tag(x, it.ly, it.text, it.magnet ? '#0b0e11' : '#fff', rgba(it.col, it.magnet ? 0.92 : 0.55), it.magnet);
@@ -1378,37 +1467,35 @@ class Panel {
     });
   }
   drawGex(L, h) {
-    // V26 : gamma des options BTC. Barres de gamma par strike au bord gauche (vert : gamma positif, rouge : négatif), lignes du mur de calls,
-    // du mur de puts et de la bascule, avec les VWAP et VWAP ancrés tout proches (confluences). V38 : zones de gamma positif / négatif,
-    // strike au plus fort gamma, max pain, mouvement attendu 24 h, distance au prix, et deux lignes de lecture en bas à gauche.
+    // V26 : gamma des options BTC. Barres par prix d'exercice au bord gauche (bleu : les options freinent le prix, orange : elles l'accélèrent),
+    // plafond, plancher, bascule, aimant, et V38 : max pain, mouvement attendu 24 h, zones au bord droit. V69 : mêmes noms et mêmes couleurs que
+    // la vue Gamma, étiquettes courtes ; la lecture (freine ou accélère) est dans la légende du graphique.
     const st = LT.st, g = L.d.gex, mo = st.mainOpts;
     if (!mo.gex || st.symbol !== 'BTCUSDT' || !g || g.error || !g.levels) return;
     const ctx = this.ctx, plotW = this.kind === 'main' && this.rightLimit ? Math.max(200, this.rightLimit) : L.plotW, Y = v => this.series.priceToCoordinate(v);
-    const fade = g.stale ? 0.45 : 1, bottom = h - (L.plotW < 600 ? 110 : 64);
+    const fade = g.stale ? 0.45 : 1, bottom = h - 30;
     // V39.1 : zones en fine bande au bord droit (en fond d'écran, elles ressemblaient à une position ouverte) ; coupées par défaut
     if (mo.gexZones === true) (g.zones || []).forEach(z => {
       if (!z.sign) return;
       const yt = Y(z.hi), yb = Y(z.lo), a = yt == null ? 0 : yt, b = yb == null ? h : yb;
       if (b < 0 || a > h) return;
-      ctx.fillStyle = z.sign > 0 ? `rgba(61,220,151,${0.55 * fade})` : `rgba(255,107,107,${0.55 * fade})`;
+      ctx.fillStyle = LT.rgba(z.sign > 0 ? [67, 134, 247] : [231, 102, 36], 0.6 * fade);
       ctx.fillRect(plotW - 7, Math.max(0, a), 5, Math.min(h, b) - Math.max(0, a));
     });
     const strikes = (g.strikes || []).map(x => ({...x, y: Y(x.strike)})).filter(x => x.y != null && x.y > 0 && x.y < h - 24);
     const split = mo.gexBars === 'split', barMax = Math.min(90, plotW * 0.12);
     const mx = Math.max(1, ...strikes.map(x => split ? Math.max(Math.abs(x.calls), Math.abs(x.puts)) : Math.abs(x.net)));
-    ctx.globalAlpha = 0.55 * fade;
+    ctx.globalAlpha = 0.75 * fade;
     strikes.forEach(x => {
       if (split) {
-        ctx.fillStyle = '#3ddc97'; ctx.fillRect(0, x.y - 3, Math.max(1, barMax * Math.abs(x.calls) / mx), 3);
-        ctx.fillStyle = '#ff6b6b'; ctx.fillRect(0, x.y, Math.max(1, barMax * Math.abs(x.puts) / mx), 3);
+        ctx.fillStyle = '#4386f7'; ctx.fillRect(0, x.y - 3, Math.max(1, barMax * Math.abs(x.calls) / mx), 3);
+        ctx.fillStyle = '#e76624'; ctx.fillRect(0, x.y + 1, Math.max(1, barMax * Math.abs(x.puts) / mx), 3);
       } else {
-        ctx.fillStyle = x.net >= 0 ? '#3ddc97' : '#ff6b6b'; ctx.fillRect(0, x.y - 2, Math.max(1, barMax * Math.abs(x.net) / mx), 4);
+        ctx.fillStyle = x.net >= 0 ? '#4386f7' : '#e76624'; ctx.fillRect(0, x.y - 2, Math.max(1, barMax * Math.abs(x.net) / mx), 4);
       }
     });
     ctx.globalAlpha = fade;
     const COL = Panel.GEX_COL, ESS = ['callwall', 'putwall', 'flip', 'absgamma', 'emup', 'emdn'], all = mo.gexLevels === 'all';
-    const fmt = LT.fmtP, musd = v => v == null ? '' : ` · ${v > 0 ? '+' : '−'}${LT.num(Math.abs(v) / 1e6, 1)} M$ par 1 %`;
-    const dist = k => k.distPct == null ? '' : Math.abs(k.distPct) < 0.05 ? ' · au prix' : ` · ${k.distPct > 0 ? '+' : '−'}${LT.num(Math.abs(k.distPct), 1)} %`;
     const labels = [];
     g.levels.forEach(k => {
       if (!all && !ESS.includes(k.kind) && !(k.kind === 'strike' && k.vwap && k.vwap.length)) return;
@@ -1416,76 +1503,42 @@ class Panel {
       if (y == null || y < 0 || y > h - 24) return;
       const em = k.kind === 'emup' || k.kind === 'emdn';
       ctx.strokeStyle = COL[k.kind] || COL.strike; ctx.lineWidth = k.kind === 'strike' || em ? 1 : 1.4;
-      ctx.setLineDash(k.kind === 'flip' ? [7, 4] : k.kind === 'strike' ? [1, 4] : em ? [3, 5] : k.kind === 'maxpain' ? [2, 3] : [10, 3]);
+      ctx.setLineDash(k.kind === 'flip' ? [] : k.kind === 'strike' ? [1, 4] : em ? [2, 4] : [7, 4]);
       ctx.beginPath(); ctx.moveTo(barMax + 4, y); ctx.lineTo(plotW, y); ctx.stroke();
       if (k.kind === 'strike' && !all && !(k.vwap && k.vwap.length)) return;
-      const conf = k.vwap && k.vwap.length ? ` ≈ ${k.vwap.map(v => v.name).slice(0, 2).join(', ')}` : '';
-      const name = em ? (k.kind === 'emup' ? 'haut attendu 24 h' : 'bas attendu 24 h') : k.label.toLowerCase() + (k.alsoAbs ? ' (plus fort gamma)' : '');
-      const val = ['flip', 'maxpain'].includes(k.kind) || em ? '' : musd(k.gex);
-      labels.push({y, bg: Panel.GEX_BG[k.kind] || Panel.GEX_BG.strike, fg: em ? '#e6e8ee' : '#0b0e11', text: `Γ ${name} ${fmt(k.price)}${val}${dist(k)}${conf}`});
+      const conf = k.kind === 'strike' && k.vwap && k.vwap.length ? ` ≈ ${k.vwap[0].name}` : '';
+      labels.push({y, c: COL[k.kind] || COL.strike, t: `${Panel.GEX_NAME[k.kind] || 'Palier'} ${LT.fmtP(k.price)}${conf}`});
     });
     ctx.setLineDash([]);
     // la légende du graphique (en haut à gauche) ne doit pas cacher une étiquette : celles qui tombent à sa hauteur passent à sa droite
     const lgEl = this.host && this.host.querySelector('.legend'), cv = ctx.canvas.getBoundingClientRect();
     const lg = lgEl && !lgEl.hidden && lgEl.offsetHeight ? lgEl.getBoundingClientRect() : null;
     const lgBox = lg ? {top: lg.top - cv.top - 10, bot: lg.bottom - cv.top + 10, right: lg.right - cv.left + 8} : null;
-    LT.placeLabels(labels, 16, 12, bottom).forEach(it => {
-      const x = lgBox && it.ly >= lgBox.top && it.ly <= lgBox.bot ? Math.max(barMax + 8, lgBox.right) : barMax + 8;
-      this.tag(x, it.ly, it.text, it.fg, it.bg, true, true);
-    });
-    // deux lignes de lecture en bas à gauche : le régime et ce que feraient les teneurs de marché
-    // sur un écran étroit, chaque ligne passe à la ligne entre deux « · » plutôt que d'être écrasée
-    const x0 = Math.max(barMax + 4, 46), avail = Math.max(120, plotW - x0 - 12), rows = [];             // 46 : laisse le logo du graphique visible
-    Panel.gexLines(g).forEach((txt, i) => {
-      ctx.font = (i ? '500' : '600') + ' 11px sans-serif';
-      let cur = '';
-      txt.split(' · ').forEach(part => {
-        const next = cur ? cur + ' · ' + part : part;
-        if (cur && ctx.measureText(next).width > avail) { rows.push({t: cur, i}); cur = part; } else cur = next;
-      });
-      if (cur) rows.push({t: cur, i});
-    });
-    const tw = Math.max(...rows.map(r => { ctx.font = (r.i ? '500' : '600') + ' 11px sans-serif'; return ctx.measureText(r.t).width; })) + 14;
-    const y0 = h - 34 - 15 * (rows.length - 1);
-    ctx.fillStyle = 'rgba(11,14,17,.8)'; ctx.fillRect(x0, y0 - 10, tw, 15 * rows.length + 4);
-    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-    rows.forEach((r, j) => {
-      ctx.font = (r.i ? '500' : '600') + ' 11px sans-serif';
-      ctx.fillStyle = r.i ? '#c9ccd6' : g.sign > 0 ? '#3ddc97' : g.sign < 0 ? '#ff8a8a' : '#e6e8ee';
-      ctx.fillText(r.t, x0 + 7, y0 - 1 + 15 * j);
-    });
-    if (g.stale) this.tag(barMax + 8, 14, 'Γ gamma : données de plus de 30 minutes', '#fff', 'rgba(90,96,112,.85)', false, true);
+    VIZ.spread(labels, 20, 12, bottom).forEach(it => { it.x = lgBox && it.ly >= lgBox.top && it.ly <= lgBox.bot ? Math.max(barMax + 8, lgBox.right) : barMax + 8; });
+    VIZ.pills(ctx, labels, 0, '600 11px ' + Panel.FONT, true);
+    if (g.stale) this.tag(barMax + 8, 14, 'Options : lecture de plus de 30 minutes', '#fff', 'rgba(90,96,112,.85)', false, true);
     ctx.globalAlpha = 1;
   }
-  static get GEX_COL() { return {callwall: '#e879f9', putwall: '#22d3ee', flip: '#facc15', strike: '#a78bfa', absgamma: '#f8fafc', maxpain: '#fb923c', emup: '#94a3b8', emdn: '#94a3b8'}; }
-  static get GEX_BG() {
-    return {callwall: 'rgba(232,121,249,.88)', putwall: 'rgba(34,211,238,.88)', flip: 'rgba(250,204,21,.9)', strike: 'rgba(167,139,250,.88)',
-      absgamma: 'rgba(248,250,252,.9)', maxpain: 'rgba(251,146,60,.9)', emup: 'rgba(71,85,105,.85)', emdn: 'rgba(71,85,105,.85)'};
-  }
-  static gexLines(g) {
-    // ligne 1 : régime au prix et position face à la bascule ; ligne 2 : couverture estimée à ±2 %, mouvement attendu, calcul utilisé
-    const n = (v, d = 1) => LT.num(Math.abs(v), d), m = v => `${n(v / 1e6, 0)} M$`;
-    const reg = g.sign > 0 ? 'gamma positif : marché plutôt amorti' : g.sign < 0 ? 'gamma négatif : marché plutôt amplifié' : 'gamma neutre';
-    const fl = g.flip != null && g.flipDistPct != null ? ` · prix ${g.flipDistPct >= 0 ? 'au-dessus' : 'en dessous'} de la bascule (${g.flipDistPct >= 0 ? '+' : '−'}${n(g.flipDistPct)} %)` : '';
-    const f2 = (g.flows || []).find(f => f.pct === 2), flow = v => `${v > 0 ? 'achat' : 'vente'} ${m(v)}`;
-    const em = g.em && g.em.day ? ` · attendu 24 h ±${n(g.em.day.pct)} %` : '';
-    const src = (g.sources || []).map(s => s.ex).join(' + ');
-    const scope = {all: 'toutes échéances', week: '7 jours', front: 'prochaine échéance'}[g.scope] || '';
-    return [`Γ ${reg} · ${g.total >= 0 ? '+' : '−'}${n(g.total / 1e6)} M$ par 1 %${fl}`,
-      `${f2 ? `si +2 % : ${flow(f2.up)} · si −2 % : ${flow(f2.down)}` : ''}${em} · ${scope}, ${src}`];
+  static get GEX_COL() { return {callwall: '#22b8cf', putwall: '#22b8cf', flip: '#fbb315', strike: '#7c879d', absgamma: '#9887ef', maxpain: '#9887ef', emup: '#7c879d', emdn: '#7c879d'}; }
+  static get GEX_NAME() { return {callwall: 'Plafond', putwall: 'Plancher', flip: 'Bascule', strike: 'Palier', absgamma: 'Aimant', maxpain: 'Max pain', emup: 'Haut attendu 24 h', emdn: 'Bas attendu 24 h'}; }
+  static gexLines(g) {                                                    // pour la légende du graphique : la lecture, puis le détail (au survol)
+    const n = (v, d = 1) => LT.num(Math.abs(v), d), m = v => `${n(v / 1e6, 0)} M$`, s = g.sign;
+    const f2 = (g.flows || []).find(f => f.pct === 2), flow = v => `${v > 0 ? 'achètent' : 'vendent'} ${m(v)}`;
+    const src = (g.sources || []).map(x => x.ex).join(', '), scope = {all: 'toutes les échéances', week: 'les 7 prochains jours', front: 'la prochaine échéance'}[g.scope] || '';
+    return [s > 0 ? 'freinent le prix' : s < 0 ? 'accélèrent le prix' : 'effet neutre',
+      [g.flip != null && g.flipDistPct != null ? `Le prix est ${g.flipDistPct >= 0 ? 'au-dessus' : 'en dessous'} de la bascule (${n(g.flipDistPct)} %).` : '', f2 ? `S'il monte de 2 %, les vendeurs d'options ${flow(f2.up)} ; s'il baisse de 2 %, ils ${flow(f2.down)}.` : '',
+        g.em && g.em.day ? `Mouvement attendu en 24 h : ± ${n(g.em.day.pct)} %.` : '', src ? `Calcul : ${scope}, ${src}.` : ''].filter(Boolean).join(' ')];
   }
   drawPlan(L, h) {
-    // V25.3 : les idées ENVOYÉES, à leurs niveaux figés, à partir de la bougie où elles sont parties (trait vertical et date) ; terminées
-    // depuis moins de 48 h : estompées avec leur résultat. La configuration du moment (pas envoyée, recalculée sans cesse) n'est dessinée
-    // que si tu la demandes, en gris, collée au bord droit.
+    // V25.3 : les idées ENVOYÉES, à leurs niveaux figés, à partir de la bougie où elles sont parties ; terminées depuis moins de 48 h :
+    // estompées avec leur résultat. La configuration du moment (pas envoyée) n'est dessinée que si tu la demandes, en gris, au bord droit.
+    // V69 : deux zones très claires, trois traits fins, trois étiquettes courtes au bord droit ; le détail est dans le panneau « Idées ».
     const st = LT.st, plans = (st.plans || []).filter(p => p.symbol === st.symbol);
     if (!plans.length) return;
-    const ctx = this.ctx, plotW = this.kind === 'main' && this.rightLimit ? Math.max(200, this.rightLimit) : L.plotW, Y = v => this.series.priceToCoordinate(v);
-    const fmt = LT.fmtP, sp = (v, e) => { const x = (v / e - 1) * 100; return (x > 0 ? '+' : '') + LT.num(x) + ' %'; };
-    const STATUS = {pending: 'ordre en attente', active: 'en position', tp1: 'objectif 1 atteint'};
-    const RES = {stop: 'stop touché', tp: 'objectif atteint', timeout: 'fin de la durée prévue', late: 'partie trop tard', nodata: 'fin non suivie', tp1_be: 'objectif 1 puis sortie à l\'entrée', tp2: 'objectif 2 atteint', missed: 'objectif atteint sans exécution',
-      expired: 'expirée sans exécution', expired_active: 'suivi arrêté', switch: 'fermée', switch_cancel: 'annulée'};
-    const labels = [];
+    const ctx = this.ctx, C = Panel.PLAN, plotW = this.kind === 'main' && this.rightLimit ? Math.max(200, this.rightLimit) : L.plotW, Y = v => this.series.priceToCoordinate(v);
+    const fmt = LT.fmtP, pc = (v, e) => { const x = (v / e - 1) * 100; return (x > 0 ? '+' : '−') + LT.num(Math.abs(x), 1) + ' %'; };
+    const RES = {stop: 'stop touché', tp: 'objectif atteint', timeout: 'fin de la durée prévue', late: 'partie trop tard', nodata: 'fin non suivie', tp1_be: 'objectif 1 puis entrée', tp2: 'objectif 2 atteint', missed: 'objectif sans exécution',
+      expired: 'expirée', expired_active: 'suivi arrêté', switch: 'fermée', switch_cancel: 'annulée'};
     plans.forEach(p => {
       const ye = Y(p.entry), ys = Y(p.stop), y1 = Y(p.tp1), y2 = p.tp2 != null ? Y(p.tp2) : null;
       if (ye == null || ys == null || y1 == null) return;
@@ -1498,44 +1551,27 @@ class Panel {
         if (done && p.end) { const xe = this.timeX(p.end / 1000, L); if (xe != null) x1 = Math.max(x0 + 6, Math.min(plotW, xe)); }
       }
       if (x1 <= 0) return;                                            // terminée avant le début de la fenêtre affichée
-      const fade = done ? 0.45 : 1, a = done || live ? 0.05 : 0.10;
-      ctx.fillStyle = `rgba(255,107,107,${a})`; ctx.fillRect(x0, Math.min(ye, ys), x1 - x0, Math.abs(ys - ye));
-      ctx.fillStyle = `rgba(61,220,151,${a})`; ctx.fillRect(x0, Math.min(ye, y1), x1 - x0, Math.abs(y1 - ye));
-      ctx.globalAlpha = fade;
-      [[ye, '#5ab0ff', [6, 4]], [ys, '#ff6b6b', [3, 3]], [y1, '#3ddc97', [3, 3]]].concat(y2 != null ? [[y2, '#3ddc97', [2, 5]]] : []).forEach(([y, col, dash]) => {
-        ctx.strokeStyle = live ? '#aeb4c2' : col; ctx.lineWidth = live ? 1 : 1.3; ctx.setLineDash(live ? [2, 4] : dash);
-        ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke();
+      const a = done || live ? 0.035 : 0.07, who = buy ? 'Achat' : 'Vente';
+      ctx.fillStyle = Panel.hexA(C.stop, a); ctx.fillRect(x0, Math.min(ye, ys), x1 - x0, Math.abs(ys - ye));
+      ctx.fillStyle = Panel.hexA(C.tp, a); ctx.fillRect(x0, Math.min(ye, y1), x1 - x0, Math.abs(y1 - ye));
+      ctx.globalAlpha = done ? 0.45 : 1;
+      [[ye, C.entry, p.status === 'pending' ? [5, 4] : []], [ys, C.stop, [4, 4]], [y1, C.tp, [4, 4]]].concat(y2 != null ? [[y2, C.tp, [2, 5]]] : []).forEach(([y, col, dash]) => {
+        ctx.strokeStyle = Panel.hexA(live ? C.mute : col, 0.8); ctx.lineWidth = 1; ctx.setLineDash(live ? [2, 4] : dash);
+        ctx.beginPath(); ctx.moveTo(x0, Math.round(y) + 0.5); ctx.lineTo(x1, Math.round(y) + 0.5); ctx.stroke();
       });
       ctx.setLineDash([]);
-      if (!live && x0 > 0) {                                          // repère d'envoi : trait vertical à l'heure où l'idée est partie
-        const top = Math.min(ye, ys, y1, y2 ?? ye) - 12, bot = Math.max(ye, ys, y1, y2 ?? ye) + 12, col = buy ? 'rgba(61,220,151,.95)' : 'rgba(255,107,107,.95)';
-        ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.setLineDash([4, 3]);
-        ctx.beginPath(); ctx.moveTo(x0, top); ctx.lineTo(x0, bot); ctx.stroke(); ctx.setLineDash([]);
-        ctx.fillStyle = col; ctx.beginPath();                          // triangle sur l'entrée, dans le sens de l'idée
-        if (buy) { ctx.moveTo(x0, ye - 7); ctx.lineTo(x0 - 6, ye + 4); ctx.lineTo(x0 + 6, ye + 4); } else { ctx.moveTo(x0, ye + 7); ctx.lineTo(x0 - 6, ye - 4); ctx.lineTo(x0 + 6, ye - 4); }
-        ctx.fill();
-        ctx.font = '700 10px sans-serif';
-        this.tag(x0 + 4, buy ? bot + 9 : top - 9, `${buy ? 'achat' : 'vente'} envoyé${buy ? '' : 'e'} ici · ${LT.parisAt(p.created)}`, '#fff', buy ? 'rgba(30,150,100,.9)' : 'rgba(200,60,60,.9)', true, true);
+      if (!live && x0 > 0) {                                          // repère d'envoi : triangle sur l'entrée, dans le sens de l'idée
+        ctx.fillStyle = buy ? C.tp : C.stop; ctx.beginPath();
+        if (buy) { ctx.moveTo(x0, ye - 6); ctx.lineTo(x0 - 6, ye + 4); ctx.lineTo(x0 + 6, ye + 4); } else { ctx.moveTo(x0, ye + 6); ctx.lineTo(x0 - 6, ye - 4); ctx.lineTo(x0 + 6, ye - 4); }
+        ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = this.th().bg; ctx.stroke();
       }
       ctx.globalAlpha = 1;
-      const who = buy ? 'ACHAT' : 'VENTE', when = live ? '' : LT.parisAt(p.created);
-      const head = live ? `${who} DU MOMENT · pas envoyée, bouge` :
-        done ? `${who} ${when} · terminée : ${RES[p.result] || p.result}` :
-        `${who} ${when} · ${STATUS[p.status] || p.status}${p.until ? ` jusqu'au ${LT.parisAt(p.until)} au plus` : ''}${p.sentOk ? '' : ' · Telegram non confirmé'}`;
-      const c = col => live ? '#8a90a0' : col;
-      labels.push({y: ye, col: c('#5ab0ff'), text: `${head} · entrée ${fmt(p.entry)}`, fade, live});
-      if (!done) {
-        labels.push({y: ys, col: c('#ff6b6b'), text: `Stop ${fmt(p.stop)} (${sp(p.stop, p.entry)})`, fade, live});
-        labels.push({y: y1, col: c('#3ddc97'), text: `${p.solo ? 'Objectif' : 'Objectif 1'} ${fmt(p.tp1)} (${sp(p.tp1, p.entry)})`, fade, live});
-        if (y2 != null) labels.push({y: y2, col: c('#3ddc97'), text: `Objectif 2 ${fmt(p.tp2)} (${sp(p.tp2, p.entry)})`, fade, live});
-      }
-    });
-    LT.placeLabels(labels.map(it => ({...it})), 18, 12, h - 30).forEach(it => {
-      ctx.font = '600 11px sans-serif';
-      const tw = ctx.measureText(it.text).width + 14, x = Math.max(8, plotW - tw - 10);
-      ctx.globalAlpha = it.fade;
-      this.tag(x, it.ly, it.text, '#fff', it.live ? 'rgba(90,96,112,.88)' : it.col === '#5ab0ff' ? 'rgba(52,120,200,.85)' : it.col === '#ff6b6b' ? 'rgba(200,60,60,.85)' : 'rgba(30,150,100,.85)', true);
-      ctx.globalAlpha = 1;
+      const put = (y, col, text, bold) => this.side.push({y, col: live ? C.mute : col, text, bold, fade: done ? 0.6 : 1});
+      if (done) { put(ye, ['tp', 'tp1', 'tp2'].includes(p.result) ? C.tp : p.result === 'stop' ? C.stop : C.mute, `${who} du ${LT.parisAt(p.created).slice(0, 5)} : ${RES[p.result] || p.result}`); return; }
+      put(ye, C.entry, live ? `${who} du moment ${fmt(p.entry)} · pas envoyé` : `${who} ${fmt(p.entry)}${p.status === 'pending' ? ' · en attente' : ''}${p.sentOk ? '' : ' · Telegram non confirmé'}`, true);
+      put(ys, C.stop, `Stop ${fmt(p.stop)} · ${pc(p.stop, p.entry)}`);
+      put(y1, C.tp, `${p.solo || p.tp2 == null ? 'Objectif' : 'Objectif 1'} ${fmt(p.tp1)} · ${pc(p.tp1, p.entry)}`);
+      if (y2 != null) put(y2, C.tp, `Objectif 2 ${fmt(p.tp2)} · ${pc(p.tp2, p.entry)}`);
     });
   }
   drawMain(L, w, h) {
@@ -1550,39 +1586,29 @@ class Panel {
     const selZ = st.sel && st.sel.type === 'zone' ? st.sel.id : null;
     const zset = new Map(LT.shownZones(d).map(z => [z.id, z]));
     if (selZ && !zset.has(selZ)) { const z = byId(d.zones)[selZ]; if (z) zset.set(selZ, z); }
-    const zl = [];
+    this.side = [];
     zset.forEach(z => {
       const yt = this.series.priceToCoordinate(z.hi), yb = this.series.priceToCoordinate(z.lo);
       if (yt == null || yb == null) return;
       const span = Math.abs(yb - yt), hh = Math.max(6, span), y = Math.min(yt, yb) - (hh - span) / 2, sel = z.id === selZ;
-      ctx.fillStyle = `rgba(255,179,0,${sel ? 0.14 : 0.045 + 0.015 * Math.min(4, z.score)})`;
-      ctx.fillRect(0, y, plotW, hh);
-      // V19 : coeur de la zone (plus marque), prix cle (trait) et prix le plus echange (petit losange blanc au bord droit)
+      // V69 : bande très claire (le graphique reste lisible), cœur à peine plus marqué, trait du prix clé en pointillé
+      const g = z.grade != null ? z.grade : z.score, gold = a => Panel.hexA(Panel.PLAN.zone, a);
+      ctx.fillStyle = gold(sel ? 0.13 : 0.035 + 0.006 * Math.max(0, g - 6)); ctx.fillRect(0, y, plotW, hh);
+      const yk = z.key != null ? this.series.priceToCoordinate(z.key) : null;
       if (z.core && z.key != null) {
-        const ca = this.series.priceToCoordinate(z.core[1]), cb = this.series.priceToCoordinate(z.core[0]), yk = this.series.priceToCoordinate(z.key);
-        if (ca != null && cb != null && Math.abs(cb - ca) >= 2 && Math.abs(cb - ca) < hh - 1) { ctx.fillStyle = `rgba(255,179,0,${sel ? 0.16 : 0.08 + 0.015 * Math.min(4, z.score)})`; ctx.fillRect(0, Math.min(ca, cb), plotW, Math.abs(cb - ca)); }
-        if (yk != null) { ctx.strokeStyle = `rgba(255,179,0,${sel ? 0.95 : 0.6})`; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(0, Math.round(yk) + 0.5); ctx.lineTo(plotW, Math.round(yk) + 0.5); ctx.stroke(); }
-        const yv = z.vpoc ? this.series.priceToCoordinate(z.vpoc) : null, xv = (this.rightLimit || plotW) - 10;
-        if (yv != null) { ctx.fillStyle = 'rgba(236,236,236,0.85)'; ctx.beginPath(); ctx.moveTo(xv, yv - 4); ctx.lineTo(xv + 4, yv); ctx.lineTo(xv, yv + 4); ctx.lineTo(xv - 4, yv); ctx.fill(); }
+        const ca = this.series.priceToCoordinate(z.core[1]), cb = this.series.priceToCoordinate(z.core[0]);
+        if (ca != null && cb != null && Math.abs(cb - ca) >= 2 && Math.abs(cb - ca) < hh - 1) { ctx.fillStyle = gold(sel ? 0.14 : 0.05); ctx.fillRect(0, Math.min(ca, cb), plotW, Math.abs(cb - ca)); }
+        if (yk != null) { ctx.strokeStyle = gold(sel ? 0.95 : 0.55); ctx.lineWidth = 1; ctx.setLineDash(sel ? [] : [6, 4]); ctx.beginPath(); ctx.moveTo(0, Math.round(yk) + 0.5); ctx.lineTo(plotW, Math.round(yk) + 0.5); ctx.stroke(); ctx.setLineDash([]); }
       }
-      if (sel) { ctx.strokeStyle = 'rgba(255,179,0,.85)'; ctx.lineWidth = 1; ctx.strokeRect(0.5, y + 0.5, plotW - 1, hh - 1); }
-      zl.push({y: (z.key != null ? (this.series.priceToCoordinate(z.key) ?? y + hh / 2) : y + hh / 2), z});
+      if (sel) { ctx.strokeStyle = gold(0.85); ctx.lineWidth = 1; ctx.strokeRect(0.5, y + 0.5, plotW - 1, hh - 1); }
+      const ly = yk != null ? yk : y + hh / 2;
+      if (ly > 2 && ly < this.candleBottom(h) - 2) this.side.push({y: ly, col: Panel.PLAN.zone, text: `Zone ${fmtP(z.key != null ? z.key : z.mid)} · ${g}/14`, bold: sel});
     });
     this.drawPools(L, h);
     this.drawGex(L, h);
     this.drawPlan(L, h);
     const lv = byId(d.levels);
-    LT.placeLabels(zl, 17, 12, h - 30).forEach(it => {
-      const z = it.z, ar = z.side === 'above' ? '▲' : z.side === 'below' ? '▼' : '◆', col = z.side === 'above' ? '#3ddc97' : z.side === 'below' ? '#ff6b6b' : '#ffb300';
-      const reach = z.prob && z.side !== 'in' ? ' · ' + pr(z.prob.reach['24']) + ' en 24 h' : '';
-      const txt = `${ar} ${fmtP(z.key != null ? z.key : z.mid)} · ${z.grade != null ? z.grade : z.score}/14${reach}`;
-      ctx.font = '600 11px sans-serif';
-      const tw = ctx.measureText(txt).width + 18;
-      const zx = this.place(10, it.ly, tw, 18, (this.rightLimit || plotW) - 6);
-      ctx.fillStyle = 'rgba(11,14,17,.9)'; ctx.fillRect(zx, it.ly - 9, tw, 18);
-      ctx.fillStyle = col; ctx.fillRect(zx, it.ly - 9, 3, 18);
-      ctx.fillStyle = '#e1e3ea'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(txt, zx + 9, it.ly + 0.5);
-    });
+    this.drawSide(L, h);
     this.drawPricePools(L, h);                                              // apres les zones : celles-ci gardent la place, les plus hauts / bas se decalent
     const names = new Map();
     if (selZ) (byId(d.zones)[selZ]?.members || []).forEach(i => lv[i] && lv[i].kind !== 'liq' && names.set(i, lv[i]));
@@ -1592,7 +1618,7 @@ class Panel {
     LT.placeLabels(lab, 15, 12, h - 30).forEach(it => {
       const c = LT.levelColor(it.l);
       if (Math.abs(it.ly - it.y) > 2) { ctx.strokeStyle = 'rgba(180,184,196,.5)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(0, it.y); ctx.lineTo(10, it.ly); ctx.stroke(); }
-      ctx.font = '500 11px sans-serif';
+      ctx.font = '500 11px ' + Panel.FONT;
       const txt = it.l.name + '  ' + fmtP(it.l.price), tw = ctx.measureText(txt).width + 22, xx = this.place(190, it.ly, tw, 16, (this.rightLimit || plotW) - 6);
       ctx.fillStyle = 'rgba(11,14,17,.88)'; ctx.fillRect(xx, it.ly - 8, tw, 16);
       ctx.fillStyle = c; ctx.fillRect(xx, it.ly - 8, 3, 16);
@@ -1636,8 +1662,8 @@ class Panel {
         ctx.fillStyle = dv > 0 ? rgba(t.vpBuy, 1) : rgba(t.vpSell, 0.95); ctx.textAlign = 'right';
         ctx.fillText((dv > 0 ? '+' : '−') + LT.fmtQty(Math.abs(dv)), d.x - (k != null ? len[k] : W) - 4, y);
       });
-      const items = [[s.poc, 'POC', true], [s.vah, 'VAH'], [s.val, 'VAL'], [s.high, 'HAUT SÉANCE ' + fmtP(s.high)], [s.low, 'BAS SÉANCE ' + fmtP(s.low)]];
-      if (s.prevClose) items.push([s.prevClose, 'CLÔTURE VEILLE ' + fmtP(s.prevClose)]);
+      const items = [[s.poc, 'POC', true], [s.vah, 'VAH'], [s.val, 'VAL'], [s.high, 'Haut du jour ' + fmtP(s.high)], [s.low, 'Bas du jour ' + fmtP(s.low)]];
+      if (s.prevClose) items.push([s.prevClose, 'Clôture d\'hier ' + fmtP(s.prevClose)]);
       const lab = items.map(([px, text, strong]) => ({y: this.series.priceToCoordinate(px), text, strong})).filter(it => it.y != null && it.y > 8 && it.y < h - 32);
       LT.placeLabels(lab, 13, 10, h - 32).forEach(it => {
         ctx.strokeStyle = it.strong ? 'rgba(236,236,236,.85)' : 'rgba(150,150,150,.5)'; ctx.lineWidth = 1;
@@ -1649,8 +1675,10 @@ class Panel {
         ctx.fillStyle = t.label; ctx.fillText(it.text, d.x - 6, it.ly);
       });
       if (s.exact != null) {                                   // V23 : precision du profil (chaque transaction ou bougies)
-        const ex = s.exact, tag = ex >= 0.995 ? '◆ au prix près' : ex > 0.005 ? `◆ ${Math.round(ex * 100)} % au prix près` : 'profil estimé (bougies)';
-        ctx.font = `500 9px ${t.font}`; ctx.textAlign = 'right'; ctx.textBaseline = 'top';
+        const ex = s.exact, tags = ex >= 0.995 ? ['◆ au prix près', '◆ exact'] : ex > 0.005 ? [`◆ ${Math.round(ex * 100)} % au prix près`, `◆ ${Math.round(ex * 100)} %`] : ['profil estimé (bougies)', 'estimé'];
+        ctx.font = `500 9px ${t.font}`;
+        ctx.textAlign = 'right'; ctx.textBaseline = 'top';
+        const tag = tags.find(x => ctx.measureText(x).width <= W + 2) || '';       // V69 : jamais par-dessus l'échelle des prix
         ctx.fillStyle = ex >= 0.995 ? rgba(t.vpBuy, 0.9) : t.label;
         ctx.textAlign = 'left';
         if (W >= 60) ctx.fillText(tag, d.x - W, 26);           // sous l'en-tete de la colonne (« jour », puis « forme »)
@@ -1708,7 +1736,7 @@ class Panel {
   drawVwapTags(L, h) {
     const ctx = this.ctx, t = this.th(), fmtP = LT.fmtP, tags = [];
     for (const k in this.layers) {
-      const m = this.layers[k].meta; if (!m || !m.mainLabel) continue;
+      const m = this.layers[k].meta; if (!m || !m.mainLabel || (L.plotW < 420 && !m.tagVal)) continue;          // téléphone : pas de nom par-dessus les bougies (il est dans la légende)
       let v = null; for (let i = m.v.length - 1; i >= 0; i--) if (m.v[i] != null) { v = m.v[i]; break; }
       const y = v == null ? null : this.series.priceToCoordinate(v);
       if (y == null || y < 8 || y > h - 30) continue;
@@ -1843,7 +1871,7 @@ class Panel {
     const st = LT.st, ctx = this.ctx, t = this.th(), rgba = LT.rgba, d = L.d, xr = (this.rightLimit || L.plotW) - 2;
     this.absHits = [];
     if (!st.mainOpts.absorb) return;
-    const UP = [61, 220, 151], DN = [255, 107, 107], a = d.absorb || {}, sd = a.study, unit = (d.symbol || '').replace(/USDT$/, '');
+    const UP = [20, 179, 156], DN = [242, 65, 90], a = d.absorb || {}, sd = a.study, unit = (d.symbol || '').replace(/USDT$/, '');
     const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
     const pct = v => v == null ? '—' : Math.round(v * 100) + ' %', n1 = v => v == null ? '—' : v.toFixed(1).replace('.', ',');
     const VERD = {net: 'effet net et stable', contraire: 'effet contraire', instable: 'écart non confirmé', hasard: 'pas d\'écart démontré', insuffisant: 'trop peu de cas'};
@@ -1909,7 +1937,7 @@ class Panel {
   }
   // V21 : triangles d'absorption sur les bougies (graphique principal et grille multi-unites). Renvoie leurs positions.
   static absMarks(ctx, series, xOf, events, xr, h, t, small) {
-    const rgba = LT.rgba, out = [], UP = [61, 220, 151], DN = [255, 107, 107];
+    const rgba = LT.rgba, out = [], UP = [20, 179, 156], DN = [242, 65, 90];
     (events || []).forEach(e => {
       const x = xOf(e.t), yp = series.priceToCoordinate(e.price);
       if (x == null || yp == null || x < 0 || x > xr) return;
@@ -1970,7 +1998,7 @@ class Panel {
       if (ask > 0) { const w = ask / mxS * X.askS[1]; ctx.fillStyle = rgba(t.vpSell, 0.09); ctx.fillRect(X.askS[0], yt + 1, w, Math.max(1, rh - 2)); }
       if (cur) { ctx.fillStyle = t.price; ctx.fillRect(X.px[0] + 2, yt + 1, X.px[1] - 4, Math.max(1, rh - 2)); }
       if (ab) {                                                                      // apres le prix courant : toujours visible
-        const ac = ab.side === 'bull' ? [61, 220, 151] : [255, 107, 107];
+        const ac = ab.side === 'bull' ? [20, 179, 156] : [242, 65, 90];
         if (!cur) { ctx.fillStyle = rgba(ac, 0.2); ctx.fillRect(X.px[0] + 2, yt + 1, X.px[1] - 4, Math.max(1, rh - 2)); }
         ctx.fillStyle = rgba(ac, 0.95); ctx.fillRect(X.px[0] - 2, yt + 1, 4, Math.max(1, rh - 2));
         ctx.font = `700 8px ${t.font}`; ctx.textAlign = 'left'; ctx.fillText('A', X.px[0] + 4, y);
@@ -1993,12 +2021,15 @@ class Panel {
   drawFooter(L, h) {
     const st = LT.st, f = st.flow, t = this.th(), ctx = this.ctx;
     if (!f || f.symbol !== L.d.symbol || !(st.mainOpts.dom || st.mainOpts.big)) return;
-    const ms = v => v == null ? '-' : Math.max(0, Math.round(v)) + ' ms';
-    const parts = [`flux ${ms(f.latency && f.latency.trades)}`, `carnet ${ms(f.latency && f.latency.book)}`,
-      `${f.tape ? String(f.tape.perSec).replace('.', ',') : '-'} transactions/s`, `gros ordre ≥ ${LT.fmtUsdShort(f.threshold || 0)} $`];
-    if (f.simulated) parts.push('données simulées');
-    ctx.font = `500 10px ${t.font}`; ctx.fillStyle = t.label; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-    ctx.fillText(parts.join('  ·  '), 8, h - 36);
+    // V69 : la taille à partir de laquelle un ordre est « gros », et le retard du flux seulement quand il compte (à droite du logo)
+    const lag = Math.max(f.latency && f.latency.trades || 0, f.latency && f.latency.book || 0), parts = [];
+    if (st.mainOpts.big && f.threshold) parts.push(`gros ordres : ${LT.fmtUsdShort(f.threshold)} $ et plus`);
+    if (lag > 1500) parts.push(`données en retard de ${LT.num(lag / 1000, 1)} s`);
+    if (!parts.length) return;
+    ctx.font = `500 10.5px ${t.font}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    const txt = parts.join('  ·  ');
+    ctx.fillStyle = 'rgba(10,13,20,.7)'; ctx.fillRect(56, h - 45, ctx.measureText(txt).width + 12, 18);
+    ctx.fillStyle = lag > 1500 ? '#fbb315' : t.label; ctx.fillText(txt, 62, h - 36);
   }
 
   // ---- V28 : heatmap du carnet d'ordres (couche SOUS les bougies) : une colonne par tranche de temps, une ligne par tranche de prix ----
@@ -2034,7 +2065,7 @@ class Panel {
       let j = i; while (j < n && H.cover[j] !== '1') j++;
       const a = x0 + i * cw, b = x0 + j * cw;
       hctx.fillStyle = 'rgba(148,163,184,.045)'; hctx.fillRect(a, 0, b - a, bot);
-      if (b - a > 120) { hctx.font = '500 10.5px sans-serif'; hctx.fillStyle = 'rgba(160,170,190,.55)'; hctx.textAlign = 'center'; hctx.textBaseline = 'bottom';
+      if (b - a > 120) { hctx.font = '500 10.5px ' + Panel.FONT; hctx.fillStyle = 'rgba(160,170,190,.55)'; hctx.textAlign = 'center'; hctx.textBaseline = 'bottom';
         hctx.fillText('carnet non photographié (terminal éteint)', (a + Math.min(b, xr)) / 2, bot - 6); }
       i = j;
     }
@@ -2162,7 +2193,7 @@ class Panel {
       if (y != null) labels.push({y, x: plotW - 4, text: `${m.name} ${fmtP(v)}`, col: m.color, right: true});
     }
     LT.placeLabels(labels.filter(l => l.y > 6 && l.y < h - 34), 16, 12, h - 30).forEach(it => {
-      ctx.font = '600 11px sans-serif';
+      ctx.font = '600 11px ' + Panel.FONT;
       const tw = ctx.measureText(it.text).width + 14, x = it.right ? Math.max(4, it.x - tw - 60) : Math.min(plotW - tw - 4, Math.max(4, it.x));
       if (Math.abs(it.ly - it.y) > 2) { ctx.strokeStyle = 'rgba(180,184,196,.4)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x + tw / 2, it.y); ctx.lineTo(x + tw / 2, it.ly); ctx.stroke(); }
       ctx.fillStyle = 'rgba(11,14,17,.88)'; ctx.fillRect(x, it.ly - 8, tw, 16);

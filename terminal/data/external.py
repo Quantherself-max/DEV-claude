@@ -352,7 +352,7 @@ class ExternalHub:
         if not fed_mod.next_meeting(meetings, now):
             known = {m["start"] for m in meetings}
             meetings = sorted(meetings + [m for m in fed_mod.fallback_meetings() if m["start"] not in known], key=lambda m: m["start"])
-            cal_src = cal_src or "liste intégrée (2026)"
+            cal_src = cal_src or "liste intégrée (2026 et 2027)"
         merged = fed_mod.merge_items(old.get("items"), items, now)
         stm = dict(old.get("statements") or {})
         for it in [x for x in merged if x["kind"] == "statement"][:3]:
@@ -674,8 +674,9 @@ class SimProviders(SimDerivMixin):
 
     def _sim_meetings(self):
         y = datetime.fromtimestamp(self.now_ms() / 1000, timezone.utc).year
-        extra = [fed_mod.meeting(y + 1, 1, 26, 27, False), fed_mod.meeting(y + 1, 3, 16, 17, True)] if y >= 2026 else []
-        return fed_mod.fallback_meetings() + extra
+        known = fed_mod.fallback_meetings()
+        extra = [m for m in (fed_mod.meeting(y + 1, 1, 26, 27, False), fed_mod.meeting(y + 1, 3, 16, 17, True)) if m["start"] > known[-1]["start"]]
+        return known + extra
 
     def fed_text(self, path_or_url):
         """Pages de la Fed fictives, au meme format que les vraies (memes analyseurs)."""

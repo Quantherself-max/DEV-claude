@@ -142,7 +142,7 @@ class PageTests(unittest.TestCase):
         self.assertIn("utabs: st.utabs", self.APP)                              # gardés d'une session à l'autre
         self.assertIn("Array.isArray(p.utabs)", self.APP)
         self.assertIn("Desk.userTab(st.layout)", self.APP)
-        self.assertIn("button.utab", self.CSS)
+        self.assertIn(".views .uadd{", self.CSS)                              # V69 : les vues sont dans la barre du graphique
 
     @unittest.skipUnless(shutil.which("node"), "node absent : texte du funding non vérifié")
     def test_funding_text(self):

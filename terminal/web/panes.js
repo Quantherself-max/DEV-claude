@@ -51,11 +51,11 @@ class PaneStack {
   make(k) {
     const el = document.createElement('div'); el.className = 'pwin'; el.dataset.pk = k;
     el.innerHTML = '<div class="pchart"></div><div class="phd"><div class="phl"></div><span class="phb">' +
-      '<button type="button" data-pa="opts" data-elbtn title="Réglages de cette fenêtre (ouvre « ＋ Éléments » à sa ligne)">⚙</button>' +
+      '<button type="button" data-pa="opts" data-elbtn title="Réglages de cette fenêtre">⚙</button>' +
       '<button type="button" data-pa="up" title="Monter la fenêtre">▲</button><button type="button" data-pa="down" title="Descendre la fenêtre">▼</button>' +
       '<button type="button" data-pa="read" title="Lecture chiffrée : deux lignes, une ligne, ou le nom seul">≡</button>' +
       '<button type="button" data-pa="min" title="Réduire la fenêtre à sa barre / la rouvrir">−</button>' +
-      '<button type="button" data-pa="x" title="Retirer la fenêtre (« ▤ Fenêtres » ou « ＋ Éléments » pour la remettre)">✕</button></span></div>';
+      '<button type="button" data-pa="x" title="Retirer la fenêtre (bouton « Indicateurs » pour la remettre)">✕</button></span></div>';
     const sep = document.createElement('div'); sep.className = 'psep'; sep.dataset.sep = k;
     sep.title = 'Glisser pour changer la hauteur · double-clic : hauteurs d\'origine';
     const chart = LightweightCharts.createChart(el.querySelector('.pchart'), {

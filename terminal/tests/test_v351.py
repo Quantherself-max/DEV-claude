@@ -15,13 +15,13 @@ class TabBarTests(unittest.TestCase):
 
     def test_move_and_remove(self):
         for k in ("function moveTab(", "function hideTab(", "function restoreTab(", "function resetBar(", "function showTabMenu(",
-                  "'dragstart'", "'drop'", "'contextmenu'", "data-urest", "data-ureset", "data-tm=\"left\"", "Garde au moins un onglet"):
+                  "'dragstart'", "'drop'", "'contextmenu'", "data-urest", "data-ureset", "data-tm=\"left\"", "Garde au moins une vue dans la barre."):
             self.assertIn(k, self.DESK)
         self.assertIn("hiddenTabs().includes(w.layout)", self.DESK)            # un onglet retiré n'est jamais rouvert
         self.assertIn("tabOrder: st.tabOrder, tabHide: st.tabHide", self.APP)     # gardés avec les réglages
         self.assertIn("Array.isArray(p.tabOrder)", self.APP)
         self.assertIn("Desk.firstTab()", self.APP)
-        self.assertIn("button.dropl", self.CSS)
+        self.assertIn(".views .dropl{", self.CSS)
 
     def test_version(self):
         self.assertGreaterEqual(float(VERSION), 35.1)

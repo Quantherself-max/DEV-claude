@@ -106,6 +106,8 @@ class DeskCase(unittest.TestCase):
 
 
 # ---------------------------------------------------------------- défaut 1 : le journal suit la règle mesurée
+
+
 class MeasuredRuleTests(DeskCase):
     def test_whole_position_exits_at_the_target(self):
         tr, i = self.send()
@@ -221,11 +223,14 @@ class MeasuredRuleTests(DeskCase):
         self.assertIsNone(reports_mod.div_expect([ROOT / "nope"], "SOLUSDT"))
 
     def test_pages_describe_the_measured_rule(self):
-        hist, sig = (WEB / "history.js").read_text(encoding="utf-8"), (WEB / "signals.js").read_text(encoding="utf-8")
-        self.assertIn("Toute la position sort à l'objectif, ou au stop", hist)
-        self.assertNotIn("terminées (objectif 1 atteint avant le stop)", hist)
-        for k in ("tp:", "timeout:", "late:", "nodata:", "telegram:", "stale:"):
-            self.assertIn(k, sig)
+        ideas, page = (WEB / "ideas.js").read_text(encoding="utf-8"), (WEB / "index.html").read_text(encoding="utf-8")                         # V69 : le journal est dans la page Idées
+        self.assertIn("Entrée au prix du marché, stop derrière la bougie, objectif à 3 fois le risque, sortie au bout de 10 jours au plus.", ideas)
+        self.assertIn("sortie de toute la position à 3 fois le risque ou au bout de 10 jours", page)
+        viz = (WEB / "viz.js").read_text(encoding="utf-8")
+        for k in ("tp:", "timeout:", "late:", "nodata:"):
+            self.assertIn(k, viz)
+        for k in ("late:", "stale:", "telegram:"):
+            self.assertIn(k, ideas)
 
 
 class OldRecordTests(DeskCase):
@@ -320,6 +325,8 @@ class OldRecordTests(DeskCase):
 
 
 # ---------------------------------------------------------------- défaut 2 : idée en retard
+
+
 class LateIdeaTests(DeskCase):
     def test_sent_at_the_price_of_the_moment(self):
         tr, i = self.send(late=9 * H + 1, price=101.5)
@@ -367,6 +374,8 @@ class LateIdeaTests(DeskCase):
 
 
 # ---------------------------------------------------------------- défaut 3 : Telegram injoignable
+
+
 class TelegramTests(DeskCase):
     def test_idea_counts_only_once_received_and_is_retried(self):
         i = signal()
@@ -468,6 +477,8 @@ class TelegramTests(DeskCase):
 
 
 # ---------------------------------------------------------------- défauts 4 et 5 : l'intérêt ouvert arrive en retard, ou plus du tout
+
+
 class LiveSource(SimulatedSource):
     """Le marché simulé vu en direct : rien de futur, chaque relevé d'intérêt ouvert publié `delay` ms après la fin de sa bougie ; `broken` : panne."""
 
@@ -728,7 +739,7 @@ class UpdateTests(unittest.TestCase):
         app, page = (WEB / "app.js").read_text(encoding="utf-8"), (WEB / "index.html").read_text(encoding="utf-8")
         self.assertIn("esc(u.note)", app)
         self.assertIn("Une version plus ancienne que la tienne n'est jamais installée.", page)
-        self.assertIn("la version la plus haute du terminal", page)
+        self.assertIn("la branche qui porte la version la plus haute", page)
 
 
 if __name__ == "__main__":

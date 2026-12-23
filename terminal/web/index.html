@@ -3,211 +3,124 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
 <title>Liq Terminal</title>
-<link rel="icon" href="data:,">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%2310141d'/%3E%3Cpath d='M6 17V9M10 17v-5M14 17V7M18 17v-7' stroke='%2319c37d' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
-<aside id="sidebar" aria-label="Workspace">
-  <div class="sbrand"><span class="logo">▥</span><div class="stxt"><b>LIQ TERMINAL</b><small>Desk / personnel</small></div>
-    <button id="sbToggle" title="Réduire / agrandir le menu" aria-label="Réduire le menu">«</button></div>
-  <nav>
-    <div class="sgroup">WORKSPACE</div>
-    <a href="#/desk" data-nav="desk"><i>▥</i><span>Desk</span></a>
-    <a href="#/overview" data-nav="overview"><i>▦</i><span>Overview</span></a>
-    <a href="#/signals" data-nav="signals" title="Idées de trade : la semaine, les configurations du moment, les idées envoyées sur Telegram"><i>◎</i><span>Idées de trade</span></a>
-    <a href="#/history" data-nav="history" title="Toutes les idées et alertes envoyées avec leur résultat, et la lecture du terminal jour après jour"><i>⧗</i><span>Historique</span></a>
-    <a href="#/backtest" data-nav="backtest"><i>⌁</i><span>Backtest</span></a>
-    <div class="sgroup">ANALYSE</div>
-    <a href="#/analysis/macro" data-nav="analysis" data-sub="macro" title="Toute la macro sur une page : l'essentiel (vent de la semaine, moyen terme, Fed, régime, marchés), les annonces, puis le détail par thème"><i>▲</i><span>Macro</span></a>
-    <a href="#/analysis/synth" data-nav="analysis" data-sub="synth" data-expert hidden><i>◆</i><span>Biais &amp; probabilités</span></a>
-    <a href="#/analysis/dom" data-nav="analysis" data-sub="dom" data-expert hidden><i>◧</i><span>Dominance BTC / alts</span></a>
-    <div class="sgroup">TERMINAL</div>
-    <a href="#" id="navExpert" title="Affiche les onglets et pages de détail (contexte, statistiques, liquidité, profils, biais statistique, dominance)"><i>⋯</i><span id="navExpertTxt">Mode détaillé : non</span></a>
-    <a href="#" id="navSettings"><i>⚙</i><span>Réglages</span></a>
-  </nav>
-  <div class="sfoot"><span id="sbLive" class="badge" hidden>● DIFFÉRÉ</span></div>
-</aside>
-<div id="content">
+<body class="theme-nuit">
+<!-- V69 : une seule barre en haut (5 sections, paires avec leur prix, prochaine annonce, état), plus de menu à gauche -->
 <header id="top">
-  <b id="crumb" hidden>Desk</b>
-  <nav id="instTabs" class="itabs" aria-label="Instruments"></nav>
-  <select id="symbol" aria-label="Symbole" hidden></select>
-  <div id="tfs" class="seg" role="group" aria-label="Timeframe"></div>
-  <div class="price"><b id="price" title="Dernier prix échangé sur le perpétuel Binance">-</b><small id="atr"></small>
-    <span id="cbPrice" class="cb" hidden title="Prix Coinbase (spot USD) : le marché de ton graphique TradingView"></span></div>
-  <button id="riskChip" class="badge risk" hidden></button>
-  <button id="sigChip" class="badge sig" hidden></button>
+  <a class="brand" href="#/desk" title="Liq Terminal"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M5 18V9.5M9.7 18v-5M14.3 18V6M19 18v-7.5" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" fill="none"/></svg><b>LIQ</b></a>
+  <nav id="nav" aria-label="Sections">
+    <a href="#/desk" data-nav="desk" data-ic="chart"><span>Graphique</span></a>
+    <a href="#/quant" data-nav="quant" data-ic="quant"><span>Quant</span></a>
+    <a href="#/macro" data-nav="macro" data-ic="macro"><span>Macro</span></a>
+    <a href="#/ideas" data-nav="ideas" data-ic="ideas"><span>Idées</span></a>
+    <a href="#/backtest" data-nav="backtest" data-ic="test"><span>Backtest</span></a>
+  </nav>
+  <div id="instTabs" class="pairs" role="group" aria-label="Paires"></div>
+  <select id="symbol" aria-label="Paire" hidden></select>
   <div class="spacer"></div>
+  <button id="sigChip" class="chipb" hidden></button>
+  <button id="riskChip" class="chipb" hidden></button>
   <div class="hstat">
-    <button id="hStatus" class="hsbtn" title="État du terminal : source des données, flux en direct, Telegram, mise à jour des niveaux"><i id="hDot"></i><span id="hStatusTxt">chargement…</span></button>
+    <button id="hStatus" class="hsbtn" title="État du terminal"><i id="hDot"></i><span id="hStatusTxt">chargement…</span></button>
     <div id="hStatusPop" class="hpop" hidden>
-      <div class="hrow"><span class="muted small">Données</span><button id="srcBadge" class="badge" title="Changer la source dans les réglages">-</button></div>
-      <div class="hrow"><span class="muted small">Prix en direct</span><span id="liveBadge" class="badge" hidden>● DIFFÉRÉ</span></div>
-      <div class="hrow"><span class="muted small">Telegram</span><button id="tgBadge" class="badge" title="Configurer Telegram dans les réglages">-</button></div>
-      <div class="hrow"><span class="muted small">Niveaux</span><span id="status" class="muted">chargement...</span></div>
-      <div class="hrow"><span class="muted small">Prix et intérêt ouvert</span><span id="regime" class="regime" hidden></span></div>
+      <div class="hrow"><span>Données</span><button id="srcBadge" class="badge" title="Changer la source dans les réglages">-</button></div>
+      <div class="hrow"><span>Prix en direct</span><span id="liveBadge" class="badge" hidden>● DIFFÉRÉ</span></div>
+      <div class="hrow"><span>Telegram</span><button id="tgBadge" class="badge" title="Configurer Telegram dans les réglages">-</button></div>
+      <div class="hrow"><span>Calculs</span><span id="status" class="muted">chargement...</span></div>
+      <div class="hrow"><span>Version</span><span id="verTag" class="muted">-</span></div>
     </div>
   </div>
-  <button id="themeBtn" class="badge" title="Style des graphiques : nuit (fond noir, bougies bleues et blanches, comme les terminaux d'order flow) ou classique">☾ nuit</button>
-  <button id="openSettings" class="primary" title="Réglages">⚙</button>
+  <button id="openSettings" class="icb" title="Réglages" aria-label="Réglages" data-ic="gear"></button>
 </header>
 <div id="banner" hidden></div>
 
+<main id="content">
 <section class="page" data-page="desk">
   <div id="deskbar">
-    <span class="seg" id="layouts" role="group" aria-label="Vue">
-      <button data-layout="main" title="Le graphique épuré : confluences notées 9/14 et plus, profil du jour, VWAP, volume, idées envoyées">Graphique</button>
-      <button data-layout="blank" title="Un graphique vide : ajoute ce que tu veux avec « ＋ Éléments » (TPO, profils, VWAP, carnet…)">Vierge</button>
-      <button data-layout="heat" title="Heatmap du carnet d'ordres (Binance, OKX, Bybit, Coinbase) sous les bougies, carnet à droite, gros ordres">Heatmap</button>
-      <button data-layout="3" title="Trois graphiques : principal, poches de liquidation, VWAP et profils">Grille</button>
-      <button data-layout="mtf" title="Le même instrument sur plusieurs unités de temps à la fois">Multi-unités</button>
-      <button data-layout="tpo" title="TPO (profil de marché) des séances du mois, de la semaine, du jour, de 4 heures et d'1 heure">TPO</button>
-      <button data-layout="gex" title="Le gamma des options BTC en entier : profil par strike, murs, bascule, régime, flux de couverture, mouvement attendu, échéances">GEX</button>
-      <button data-layout="quant" title="Moteur exact sur données réelles : CVD transaction par transaction contrôlé contre les bougies officielles, régime de marché, carnet (déséquilibre, murs), profil de volume exact, achats du comptant contre ceux des perpétuels sur 24 et 48 heures, options, réseau Bitcoin">Quant</button>
-    </span>
-    <span id="pairHint" class="muted small" hidden>Les deux instruments côte à côte, avec les setups qui vont ensemble. Chaque instrument a aussi son propre onglet.</span>
+    <div id="tfs" class="tfs" role="group" aria-label="Unité de temps"></div>
+    <i class="vsep" data-sep="tf"></i>
+    <button id="ctypeBtn" class="tbb" title="Type de graphique et couleurs des bougies" data-ic="candles"></button>
+    <button id="indBtn" class="tbb txt" data-elbtn title="Indicateurs : ajouter ou retirer ce qui est dessiné (raccourci : /)" data-ic="fx"><span>Indicateurs</span><i class="cnt"></i></button>
+    <i class="vsep" data-sep="ind"></i>
+    <button id="undoBtn" class="tbb" title="Annuler le dernier dessin (Ctrl + Z)" data-ic="undo" disabled></button>
+    <button id="redoBtn" class="tbb" title="Rétablir (Ctrl + Maj + Z)" data-ic="redo" disabled></button>
+    <i class="vsep" data-sep="draw"></i>
+    <div class="views" id="layouts" role="group" aria-label="Vue">
+      <button data-layout="main" title="Le graphique : zones importantes, volume, idées envoyées. Tout s'ajoute avec « Indicateurs »">Graphique</button>
+      <button data-layout="heat" title="Carnet d'ordres en couleurs sous les bougies (Binance, OKX, Bybit, Coinbase) et gros ordres">Heatmap</button>
+      <button data-layout="mtf" title="La même paire sur plusieurs unités de temps à la fois">Multi-unités</button>
+      <button data-layout="tpo" title="TPO (profil de marché) : le temps passé à chaque prix">TPO</button>
+      <button data-layout="gex" title="Gamma des options BTC : murs, bascule, mouvement attendu">Gamma</button>
+      <button data-layout="pair" title="Deux paires côte à côte, avec leurs idées">BTC + SOL</button>
+      <button data-layout="blank" title="Un graphique vide, à construire toi-même">Vierge</button>
+      <button data-layout="3" title="Trois graphiques : principal, liquidations, VWAP et profils">Grille</button>
+    </div>
     <div class="spacer"></div>
-    <button id="sideToggle" class="seg-like" title="Afficher / masquer le panneau de droite">Panneau ▸</button>
+    <button id="snapBtn" class="tbb" title="Enregistrer une image du graphique" data-ic="camera"></button>
+    <button id="fullBtn" class="tbb" title="Plein écran" data-ic="full"></button>
   </div>
   <div id="deskwrap">
     <div id="desk"></div>
-    <aside id="side">
-      <div class="sidehead"><b>Idées de trade</b><a class="small" href="#/signals">page complète →</a></div>
-      <div id="sideIdeas" class="sideideas"><section class="card"><div class="muted">Chargement…</div></section></div>
-      <div class="sidelegacy" hidden>                <!-- V30 : l'ancien contenu du panneau (lecture, niveaux, stratégie, discussion…) n'est plus affiché -->
-      <nav id="tabs" class="tabs" role="tablist">
-        <button data-tab="lecture" class="on">Lecture</button>
-        <button data-tab="levels">Niveaux</button>
-        <button data-tab="mine">Stratégie</button>
-        <button data-tab="context" data-expert hidden>Contexte</button>
-        <button data-tab="stats" data-expert hidden>Stats</button>
-        <button data-tab="liquidity" data-expert hidden>Liquidité</button>
-        <button data-tab="vp" data-expert hidden>VP</button>
-        <button data-tab="alerts" data-expert hidden>Alertes</button>
-        <button id="tabMore" class="more" title="Afficher / masquer les onglets détaillés (contexte, statistiques, liquidité, profils, alertes)">Détails ▾</button>
-      </nav>
-      <div class="pane" data-pane="lecture">
-        <div id="lectureBox" class="sigbox"><section class="card"><div class="muted">Chargement…</div></section></div>
-      </div>
-      <div class="pane" data-pane="levels" hidden>
-        <section class="card">
-          <h2>Confluences <small id="confHint"></small></h2>
-          <div id="ladder"></div>
-        </section>
-        <section class="card" id="detailCard">
-          <h2>Détail <small>clique une zone, un niveau ou une poche</small></h2>
-          <div id="detail" class="muted">Rien de sélectionné.</div>
-        </section>
-        <section class="card">
-          <h2>Poches de liquidation <small>estimées (OI)</small></h2>
-          <div id="pools"></div>
-        </section>
-        <section class="card">
-          <h2>Plus hauts / plus bas <small>ordres d'arrêt visibles dans le prix</small></h2>
-          <div id="pricePools"></div>
-          <div class="note">Plus haut et plus bas de la veille, de la semaine, du mois ; creux et sommets récents ; deux niveaux presque égaux comptent comme une seule poche plus forte. Contrairement aux poches estimées par l'Open Interest (29 jours d'historique), ceux-ci se testent sur toute l'histoire : voir la page Backtest.</div>
-        </section>
-      </div>
-      <div class="pane" data-pane="mine" hidden>
-        <div id="mineBox" class="sigbox"><section class="card"><div class="muted">Chargement…</div></section></div>
-      </div>
-      <div class="pane" data-pane="context" hidden>
-        <section class="card"><h2>Contexte marché <small id="ctxHint"></small></h2><div id="context" class="muted">-</div></section>
-      </div>
-      <div class="pane" data-pane="stats" hidden>
-        <section class="card"><h2>Réaction du prix aux niveaux <small id="statsHint"></small></h2><div id="stats" class="muted">-</div></section>
-      </div>
-      <div class="pane" data-pane="liquidity" hidden>
-        <section class="card"><h2>Comment lire la carte</h2><div id="lqLegend"></div></section>
-        <section class="card"><h2>Poches actuelles <small>triées par importance (taille + confluences + fraîcheur)</small></h2><div id="pools2"></div></section>
-        <section class="card" id="detailCard2"><h2>Détail</h2><div id="detail2" class="muted">Clique une poche.</div></section>
-        <section class="card"><h2>Liquidations réelles <small id="realHint"></small></h2><div id="real" class="muted">-</div></section>
-        <section class="card"><h2>Poches balayées <small>journal</small></h2><div id="sweeps" class="muted">-</div></section>
-      </div>
-      <div class="pane" data-pane="vp" hidden>
-        <section class="card"><h2>Volume profiles <small>niveaux ajoutés à l'analyse</small></h2>
-          <div id="vpList" class="muted">Chargement…</div>
-          <div class="note">Chaque profil donne POC, VAH, VAL et HVN : ces niveaux entrent dans les confluences (sources « VP ») et les alertes. Clique un profil pour afficher son histogramme sur le graphique VWAP · VP.</div></section>
-        <section class="card"><h2>Ajouter un profil</h2>
-          <label class="field chk"><input id="vpAuto" type="checkbox"> Automatique selon la timeframe (3 fenêtres : <span id="vpAutoTxt"></span>)</label>
-          <div class="frm">
-            <label>Type<select id="vpKind"><option value="rolling">Glissant (N derniers jours)</option><option value="since">Depuis une date</option><option value="period">Période calendaire</option></select></label>
-            <label data-for="rolling">Jours<input id="vpDays" type="number" min="1" max="2500" value="45"></label>
-            <label data-for="since" hidden>Depuis le<input id="vpDate" type="date"></label>
-            <label data-for="period" hidden>Période<select id="vpPeriod"><option value="day">Jour</option><option value="week">Semaine</option><option value="month" selected>Mois</option><option value="quarter">Trimestre</option><option value="year">Année</option></select></label>
-            <label data-for="period" hidden>Il y a<select id="vpBack"><option value="0">En cours</option><option value="1">1 précédent</option><option value="2">2 précédents</option><option value="3">3 précédents</option><option value="6">6 précédents</option></select></label>
-          </div>
-          <div class="line"><button id="vpAdd" class="primary">Ajouter</button><span id="vpRes" class="muted small"></span></div>
-          <div id="vpSpecs"></div></section>
-        <section class="card"><h2>VWAP ancrées <small>en plus de celle des réglages</small></h2>
-          <div class="line"><input id="vpAnchorDate" type="date"><button id="anchorAdd">Ancrer ici</button></div>
-          <div id="vpAnchors"></div>
-          <div class="note">Les AVWAP du début de l'année et du mois précédents sont ajoutées automatiquement.</div></section>
-      </div>
-      <div class="pane" data-pane="alerts" hidden>
-        <section class="card"><h2>Alertes <small id="alertHint"></small></h2><div id="alerts" class="muted">-</div></section>
-      </div>
-      </div>
-    </aside>
+    <aside id="side" aria-label="Panneau"><div id="railBox"></div></aside>
+    <nav id="rail" aria-label="Panneaux du graphique">
+      <button data-rail="market" data-ic="market" title="Marché : l'essentiel de la paire"><span>Marché</span></button>
+      <button data-rail="ideas" data-ic="ideas" title="Idées de trade en cours"><span>Idées</span></button>
+      <button data-rail="levels" data-ic="levels" title="Niveaux importants au-dessus et en dessous du prix"><span>Niveaux</span></button>
+      <button data-rail="agenda" data-ic="agenda" title="Prochaines annonces économiques"><span>Agenda</span></button>
+      <button data-rail="objects" data-ic="objects" title="Tes dessins : masquer, verrouiller, supprimer"><span>Objets</span></button>
+    </nav>
   </div>
 </section>
+<section class="page" data-page="quant" hidden><div id="quantBox" class="pg"></div></section>
+<section class="page" data-page="macro" hidden><div id="macroBox" class="pg"></div></section>
+<section class="page" data-page="ideas" hidden><div id="ideasBox" class="pg"></div></section>
+<section class="page" data-page="backtest" hidden><div id="btBox" class="pg"></div></section>
+</main>
 
-<section class="page" data-page="overview" hidden>
-  <div id="overview" class="ovwrap"><div class="muted">Chargement…</div></div>
-</section>
-
-<section class="page" data-page="signals" hidden>
-  <div id="sigBox" class="sigpage"><section class="card"><div class="muted">Chargement…</div></section></div>
-</section>
-
-<section class="page" data-page="history" hidden>
-  <div id="histBox" class="btwrap"></div>
-</section>
-
-<section class="page" data-page="backtest" hidden>
-  <div id="btBox" class="btwrap"><div class="muted">Chargement…</div></div>
-</section>
-
-<section class="page" data-page="analysis" hidden>
-<section id="analysis">
-  <nav id="anTabs" class="antabs" role="tablist">
-    <h2 id="anTitle">Macro</h2>
-    <button data-an="macro" class="on">Macro</button>
-    <button data-an="synth" data-expert hidden>Biais &amp; probabilités</button>
-    <button data-an="dom" data-expert hidden>Dominance BTC / alts</button>
-    <span class="spacer"></span><span id="anStatus" class="muted small"></span>
-  </nav>
-  <div class="anpane" data-anpane="macro"><div id="anMacro"></div></div>
-  <div class="anpane" data-anpane="synth" hidden><div id="anSynth" class="muted">Analyse en cours…</div></div>
-  <div class="anpane" data-anpane="dom" hidden><div id="anDom" class="muted">Analyse en cours…</div></div>
-</section>
-</section>
-
-<footer>Estimations et statistiques historiques à titre informatif, pas un conseil financier. La règle « aimant » (zone attirant le prix) est une hypothèse non validée.
-  Graphiques : <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a> (Apache-2.0).<span id="verTag"></span></footer>
-</div>
+<nav id="botnav" aria-label="Sections (mobile)">
+  <a href="#/desk" data-nav="desk" data-ic="chart"><span>Graphique</span></a>
+  <a href="#/quant" data-nav="quant" data-ic="quant"><span>Quant</span></a>
+  <a href="#/macro" data-nav="macro" data-ic="macro"><span>Macro</span></a>
+  <a href="#/ideas" data-nav="ideas" data-ic="ideas"><span>Idées</span></a>
+  <a href="#/backtest" data-nav="backtest" data-ic="test"><span>Backtest</span></a>
+</nav>
 
 <div id="modal" class="modal" hidden>
-  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="mTitle">
+  <div class="dialog setdlg" role="dialog" aria-modal="true" aria-labelledby="mTitle">
     <div class="mhead"><h3 id="mTitle">Réglages</h3><button id="closeSettings" class="x" aria-label="Fermer">×</button></div>
+    <div class="setwrap">
+    <nav class="setnav" aria-label="Rubriques">
+      <button type="button" data-setnav="data" class="on">Données</button>
+      <button type="button" data-setnav="tg">Telegram</button>
+      <button type="button" data-setnav="recv">Ce que tu reçois</button>
+      <button type="button" data-setnav="ideas">Idées de trade</button>
+      <button type="button" data-setnav="chat">Discussion Claude</button>
+      <button type="button" data-setnav="etf">Flux des ETF</button>
+      <button type="button" data-setnav="x">Avis sur X</button>
+      <button type="button" data-setnav="sync">Mes ordinateurs</button>
+      <button type="button" data-setnav="upd">Mises à jour</button>
+    </nav>
     <div class="mbody">
-      <section>
-        <h4><span class="step">1</span> Source des données</h4>
-        <label class="opt"><input type="radio" name="source" value="binance"> <b>Binance (réel)</b> <span class="muted">— vrais prix, volumes et Open Interest (gratuit, sans compte)</span></label>
-        <div class="line"><button id="testBinance">Tester la connexion Binance</button><span id="binanceRes" class="muted"></span></div>
+      <section data-set="data">
+        <h4>Source des données</h4>
+        <label class="opt"><input type="radio" name="source" value="binance"> <b>Binance (réel)</b> <span class="muted">vrais prix, volumes et intérêt ouvert, gratuit et sans compte</span></label>
+        <div class="line"><button id="testBinance">Tester la connexion</button><span id="binanceRes" class="muted"></span></div>
         <div id="binanceList" class="checks"></div>
         <label class="field">Paires <input id="symbols" placeholder="BTCUSDT,SOLUSDT" autocomplete="off"></label>
-        <label class="field">Historique d'analyse (probabilités, biais, volume profiles)
+        <label class="field">Historique d'analyse
           <select id="histYears"><option value="0">Le plus long possible (depuis 2019)</option><option value="5">5 ans</option><option value="3">3 ans</option><option value="2">2 ans</option><option value="1">1 an</option></select></label>
-        <label class="field" title="Chaque transaction de Binance (archives quotidiennes publiques, puis le flux en direct) : profils de volume, POC, VAH, VAL, profil de séance, TPO et zones calculés sur ce qui s'est vraiment échangé, au prix près, au lieu d'être déduits des bougies">Transactions exactes (profils au prix près)
-          <select id="fpDays"><option value="0">Désactivé (profils déduits des bougies)</option><option value="7">7 jours</option><option value="31">31 jours (mois en cours)</option><option value="62">62 jours (mois en cours et précédent, conseillé)</option><option value="120">120 jours</option><option value="400">400 jours (année entière : plusieurs Go à télécharger)</option></select></label>
-        <label class="field" title="Le flux par taille d'ordre demande chaque transaction : pour les grandes unités de temps, le terminal relit une fois les archives quotidiennes de Binance (perpétuel et spot) et n'en garde qu'un résumé par heure (quelques Ko par jour). Tout le volume des archives est téléchargé (estimation : plusieurs dizaines de Mo par jour pour le BTC, beaucoup moins pour le SOL), en tâche de fond.">Historique du flux par taille d'ordre (grandes unités de temps)
+        <label class="field" title="Chaque transaction de Binance : profils de volume calculés sur ce qui s'est vraiment échangé, au prix près">Transactions exactes (profils au prix près)
+          <select id="fpDays"><option value="0">Désactivé (profils déduits des bougies)</option><option value="7">7 jours</option><option value="31">31 jours (mois en cours)</option><option value="62">62 jours (conseillé)</option><option value="120">120 jours</option><option value="400">400 jours (plusieurs Go à télécharger)</option></select></label>
+        <label class="field" title="Archives quotidiennes de Binance lues une fois, en tâche de fond : plusieurs dizaines de Mo par jour pour le BTC">Historique du flux par taille d'ordre
           <select id="sizeHistDays"><option value="0">Désactivé (14 derniers jours seulement)</option><option value="90">90 jours</option><option value="180">180 jours (conseillé)</option><option value="365">1 an (gros téléchargement)</option><option value="730">2 ans (très gros téléchargement)</option></select></label>
         <div id="fpState" class="muted small"></div>
       </section>
-      <section>
-        <h4><span class="step">2</span> Alertes Telegram <small id="tgState"></small></h4>
+      <section data-set="tg" hidden>
+        <h4>Alertes Telegram <small id="tgState"></small></h4>
         <ol class="howto">
           <li>Dans Telegram, ouvre <b>@BotFather</b>, envoie <code>/newbot</code>, choisis un nom : il te donne un <b>token</b>.</li>
           <li>Colle le token ici :
@@ -222,64 +135,66 @@
           <span id="tgFile" class="muted small"></span></div>
         <ul id="tgDiag" class="tgdiag"></ul>
       </section>
-      <section>
-        <h4><span class="step">3</span> Ce que tu reçois sur Telegram</h4>
+      <section data-set="recv" hidden>
+        <h4>Ce que tu reçois sur Telegram</h4>
         <label class="field">Alertes
           <select id="aMode"><option value="ideas">Seulement les idées de trade (recommandé)</option><option value="all">Idées de trade + alertes de zones, de poches et d'annonces</option></select></label>
         <div id="aExtra" class="grid2" hidden>
-          <label class="field">Score minimum <select id="aScore"><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
-          <label class="field">Timeframe <select id="aTf"></select></label>
+          <label class="field">Score minimum d'une zone <select id="aScore"><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
+          <label class="field">Unité de temps <select id="aTf"></select></label>
           <label class="field">Pause entre 2 alertes d'une zone (h) <input id="aCool" type="number" min="0.5" max="48" step="0.5"></label>
-          <label class="field chk"><input id="aZones" type="checkbox"> Alertes « nouvelle confluence » et « le prix approche »</label>
-          <label class="field chk"><input id="aSweep" type="checkbox"> Alerte quand une grosse poche est balayée</label>
-          <label class="field chk"><input id="aMacro" type="checkbox"> Alerte avant une annonce majeure (CPI, Fed...) et bilan de la réaction</label>
+          <label class="field chk"><input id="aZones" type="checkbox"> Nouvelle zone et approche du prix</label>
+          <label class="field chk"><input id="aSweep" type="checkbox"> Grosse poche de liquidation balayée</label>
+          <label class="field chk"><input id="aMacro" type="checkbox"> Annonce majeure (inflation, Fed…) et bilan de la réaction</label>
         </div>
-        <label class="field chk"><input id="mwTg" type="checkbox"> Macro de la semaine, le samedi matin (vision d'ensemble, chiffres publiés, ce que cela engendre, semaine prochaine)</label>
-        <label class="field chk"><input id="mmTg" type="checkbox"> Analyse macro du mois, le 1er du mois suivant (Fed, projections, moyen terme, scénarios)</label>
-        <p class="muted small">Par défaut, tu ne reçois que les idées de trade (avec leur suivi : ordre exécuté, objectifs, stop). Les alertes de zones, de poches et d'annonces ne sont envoyées qu'en mode « Idées de trade + alertes ». Score = nombre de sources différentes dans la zone (+1 si la plus grosse poche de liquidation d'un côté en fait partie).</p>
+        <h4>Bilans macro en image</h4>
+        <label class="field chk"><input id="mwTg" type="checkbox"> Chaque semaine, le samedi matin : une image avec le vent de la semaine, la Fed, l'impact à moyen terme et les dates à venir</label>
+        <label class="field chk"><input id="mmTg" type="checkbox"> Chaque mois, le 1er : la même synthèse sur le mois écoulé, avec le régime économique et les scénarios</label>
+        <div class="line"><button id="mwPreview" type="button">Voir l'image de la semaine</button><button id="mmPreview" type="button">Voir l'image du mois</button></div>
       </section>
-      <section>
-        <h4><span class="step">4</span> Idées de trade</h4>
+      <section data-set="ideas" hidden>
+        <h4>Idées de trade</h4>
+        <p class="muted small">Une idée part quand une divergence se confirme en journalier : entrée au prix du marché, stop fixé d'avance, sortie de toute la position à 3 fois le risque ou au bout de 10 jours. C'est exactement la règle mesurée dans la page Backtest.</p>
         <div class="grid2">
-          <label class="field chk"><input id="sOn" type="checkbox"> Envoyer des idées de trade sur Telegram</label>
-          <label class="field">Qualité minimale (sur 100) <input id="sMin" type="number" min="40" max="95" step="1"></label>
+          <label class="field chk"><input id="sOn" type="checkbox"> Envoyer les idées de trade sur Telegram</label>
           <label class="field">Idées par semaine au maximum <input id="sMax" type="number" min="1" max="10" step="1"></label>
           <label class="field">… dont au maximum pour une même paire <input id="sMaxSym" type="number" min="1" max="10" step="1"></label>
           <label class="field">Ton levier habituel (calcul de liquidation) <input id="sLev" type="number" min="1" max="125" step="1"></label>
           <label class="field">Sens de mes trades <select id="sDir"><option value="both">Achats et ventes (recommandé)</option><option value="long">Achat seulement (les ventes deviennent des alertes)</option><option value="short">Vente seulement</option></select></label>
-          <label class="field">Idée dans l'autre sens pendant une idée en cours <select id="sOpp"><option value="hedge">L'envoyer en couverture : la première reste ouverte</option><option value="never">Jamais : attendre que la première soit terminée</option></select></label>
-          <label class="field chk"><input id="sTrend" type="checkbox"> Ne garder que les idées dans le sens de la tendance de fond (recommandé : c'est le seul filtre validé par le backtest)</label>
+          <label class="field">Idée dans l'autre sens pendant une idée en cours <select id="sOpp"><option value="hedge">L'envoyer aussi, en couverture</option><option value="never">Attendre la fin de la première</option></select></label>
         </div>
-        <p class="muted small">Seules les configurations rares où plusieurs niveaux importants se superposent sont envoyées, avec stop, objectifs et explication complète. 65 est un bon point de départ ; baisse le seuil si tu reçois trop peu d'idées, monte-le pour être plus sélectif.</p>
+        <details class="mo"><summary data-ic="right">Anciens filtres (sans effet sur les divergences)</summary><div class="grid2">
+          <label class="field">Qualité minimale (sur 100) <input id="sMin" type="number" min="40" max="95" step="1"></label>
+          <label class="field chk"><input id="sTrend" type="checkbox"> Seulement dans le sens de la tendance de fond</label>
+        </div></details>
       </section>
-      <section>
-        <h4><span class="step">5</span> Avis d'influenceurs sur X <small>facultatif</small></h4>
-        <label class="field chk"><input id="xOn" type="checkbox"> Ajouter, après chaque idée, l'avis de comptes X que tu suis (d'accord / en désaccord)</label>
+      <section data-set="x" hidden>
+        <h4>Avis d'influenceurs sur X <small>facultatif</small></h4>
+        <label class="field chk"><input id="xOn" type="checkbox"> Ajouter, après chaque idée, l'avis de comptes X que tu suis (d'accord ou non)</label>
         <label class="field">Comptes à suivre (10 au maximum, séparés par des virgules) <input id="xAccounts" placeholder="compte1, compte2, compte3" autocomplete="off" spellcheck="false"></label>
         <label class="field">Jeton d'accès X (API officielle) <input id="xToken" type="password" placeholder="Bearer token X (laisse vide pour garder l'actuel)" autocomplete="off" spellcheck="false"></label>
         <div class="grid2">
           <label class="field">Posts lus par compte <select id="xPosts"><option>5</option><option>10</option><option>15</option><option>20</option></select></label>
           <div class="line"><button id="testX">Tester le jeton</button><span id="xRes" class="muted"></span></div>
         </div>
-        <p class="muted small">Indicatif seulement : <b>n'entre jamais dans le score</b> et n'influence aucune idée. Lecture automatique par mots-clés des posts récents (48 h) qui parlent de la paire. La lecture se paie à l'API de X (environ 0,005 $ par post lu selon les tarifs publiés, à vérifier sur ton compte développeur) ; elle n'a lieu qu'au moment d'envoyer une idée ou quand tu cliques sur « Voir l'avis », puis elle est gardée 30 minutes. Le jeton reste dans ton fichier <code>.env</code>.</p>
+        <p class="muted small">Indicatif seulement : <b>n'influence aucune idée</b>. La lecture se paie à l'API de X (environ 0,005 $ par post lu, à vérifier sur ton compte développeur) et n'a lieu qu'au moment d'envoyer une idée ou quand tu cliques sur « Voir l'avis ».</p>
       </section>
-      <section>
-        <h4><span class="step">6</span> Mises à jour automatiques <small id="updState"></small></h4>
+      <section data-set="upd" hidden>
+        <h4>Mises à jour automatiques <small id="updState"></small></h4>
         <div id="updInfo" class="muted small">-</div>
         <label class="field chk"><input id="updAuto" type="checkbox"> Installer automatiquement les nouvelles versions (le terminal redémarre tout seul, la page se recharge)</label>
-        <ol class="howto">
-          <li>Le dépôt est <b>public</b> : rien à configurer, le terminal vérifie et installe tout seul. Le jeton GitHub est <b>facultatif</b> : il ne sert que si le dépôt redevient privé (GitHub → <b>Settings</b> → <b>Developer settings</b> → <b>Fine-grained tokens</b>, dépôt <code>DEV-claude</code>, <b>Contents : Read-only</b>).
-            <input id="updToken" type="password" placeholder="facultatif : github_pat_..." autocomplete="off" spellcheck="false"></li>
-          <li><button id="updCheck">Vérifier maintenant</button> <button id="updApply">Installer maintenant</button> <span id="updRes" class="muted"></span></li>
-        </ol>
-        <label class="field">Branche suivie <input id="updBranch" placeholder="auto" autocomplete="off" spellcheck="false"></label>
-        <p class="muted small">« auto » = la branche du dépôt qui porte la version la plus haute du terminal (chaque nouvelle session de travail publie sur sa propre branche). Une version plus ancienne que la tienne n'est jamais installée. Avant d'installer, le terminal vérifie que la nouvelle version est complète et démarre, et sauvegarde l'actuelle ; si elle plante au démarrage, l'ancienne revient toute seule et la version fautive n'est plus réinstallée. Tes données (<code>data_local</code>) et tes réglages (<code>.env</code>) ne sont jamais touchés. Vérification toutes les 30 minutes. Le jeton reste dans ton fichier <code>.env</code>.</p>
+        <div class="line"><button id="updCheck">Vérifier maintenant</button> <button id="updApply">Installer maintenant</button> <span id="updRes" class="muted"></span></div>
+        <details class="mo"><summary data-ic="right">Options avancées</summary><div>
+          <label class="field">Branche suivie <input id="updBranch" placeholder="auto" autocomplete="off" spellcheck="false"></label>
+          <label class="field">Jeton GitHub (facultatif, seulement si le dépôt redevient privé) <input id="updToken" type="password" placeholder="facultatif : github_pat_..." autocomplete="off" spellcheck="false"></label>
+          <p class="muted small">« auto » = la branche qui porte la version la plus haute. Une version plus ancienne que la tienne n'est jamais installée. Si une version plante au démarrage, l'ancienne revient toute seule. Tes données (<code>data_local</code>) et tes réglages (<code>.env</code>) ne sont jamais touchés. Vérification toutes les 30 minutes.</p>
+        </div></details>
       </section>
-      <section>
-        <h4><span class="step">7</span> Discussion avec Claude <small id="chatState"></small></h4>
-        <p class="muted small">Pose tes questions sur Telegram (au même bot que les idées) : « pourquoi le BTC a perdu 2 % ? », « les shorts s'accumulent sur SOL ? ». Claude répond avec toutes les données du terminal à cet instant (mouvements et liquidations, intérêt ouvert, flux, financement, options, macro, autres marchés) et cherche l'actualité sur le web si besoin. Seuls <b>tes</b> messages (ton chat id) reçoivent une réponse.</p>
+      <section data-set="chat" hidden>
+        <h4>Discussion avec Claude <small id="chatState"></small></h4>
+        <p class="muted small">Pose tes questions sur Telegram, au même bot que les idées : « pourquoi le BTC a perdu 2 % ? ». Claude répond avec les données du terminal à cet instant et cherche l'actualité sur le web si besoin. Seuls <b>tes</b> messages reçoivent une réponse.</p>
         <ol class="howto">
-          <li>Crée une clé API sur <b>console.anthropic.com</b> → <b>API Keys</b> → <b>Create Key</b>, et ajoute du crédit (<b>Billing</b>) : c'est payant à l'usage et séparé de l'abonnement Claude (environ 5 à 15 centimes par question avec Claude Opus 5.5, moins avec Sonnet ou Haiku).</li>
+          <li>Crée une clé API sur <b>console.anthropic.com</b> → <b>API Keys</b> → <b>Create Key</b>, et ajoute du crédit (<b>Billing</b>) : payant à l'usage, séparé de l'abonnement Claude.</li>
           <li>Colle-la ici : <input id="chatKey" type="password" placeholder="sk-ant-..." autocomplete="off" spellcheck="false"></li>
           <li><button id="chatInstall" type="button">Installer le module Claude</button> <span id="chatInstallRes" class="muted"></span></li>
         </ol>
@@ -289,29 +204,25 @@
           <label class="field chk"><input id="chatWeb" type="checkbox"> Chercher l'actualité sur le web quand c'est utile (environ 1 centime par recherche)</label>
           <label class="field chk"><input id="chatTg" type="checkbox"> Répondre à mes messages sur Telegram</label>
         </div>
-        <p class="muted small">La clé reste dans ton fichier <code>.env</code>. Les données du terminal ne partent vers Claude qu'au moment où tu poses une question.</p>
       </section>
-      <section id="syncSec">
-        <h4><span class="step">8</span> Mêmes réglages sur tous tes ordinateurs <small id="syncState"></small></h4>
-        <p class="muted small">Tes onglets et leur ordre, les éléments de chaque graphique, les unités de temps, les TPO fusionnés, la grille multi-unités et les réglages de cette fenêtre sont <b>gardés sur ce disque</b> à chaque changement. Choisis un <b>dossier synchronisé par ton cloud</b> (iCloud Drive, Google Drive, OneDrive ou Dropbox) et le même sur ton autre ordinateur : le terminal y recopie tout, et chaque ordinateur reprend la version la plus récente. Les secrets (Telegram, clés, jetons) ne partent jamais dans le cloud.</p>
+      <section data-set="sync" id="syncSec" hidden>
+        <h4>Mêmes réglages sur tous tes ordinateurs <small id="syncState"></small></h4>
+        <p class="muted small">Tes vues, tes indicateurs, tes dessins et cette fenêtre sont gardés sur ce disque. Choisis le même <b>dossier synchronisé</b> (iCloud Drive, Google Drive, OneDrive, Dropbox) sur chaque ordinateur : la version la plus récente est reprise partout. Les secrets (Telegram, clés, jetons) ne partent jamais dans le cloud.</p>
         <label class="field">Dossier synchronisé <select id="syncPick"></select></label>
         <label class="field" id="syncOtherBox" hidden>Chemin du dossier <input id="syncOther" placeholder="ex. C:\Users\toi\Dropbox ou /Users/toi/Dropbox" autocomplete="off" spellcheck="false"></label>
         <div class="line"><button id="syncUse" type="button">Utiliser ce dossier</button><span id="syncRes" class="muted small"></span></div>
         <div id="syncInfo" class="muted small"></div>
-        <div class="line"><button id="syncExport" type="button" title="Un fichier avec tous tes réglages (sans les secrets), à ouvrir sur l'autre ordinateur avec « Importer »">Exporter mes réglages</button>
+        <div class="line"><button id="syncExport" type="button" title="Un fichier avec tous tes réglages (sans les secrets)">Exporter mes réglages</button>
           <button id="syncImportBtn" type="button">Importer un fichier</button><input id="syncImport" type="file" accept=".json,application/json" hidden></div>
       </section>
-      <section id="etfSec">
-        <h4><span class="step">9</span> Flux des ETF <small id="etfState"></small></h4>
-        <p class="muted small">Onglet <b>Quant → ETF institutionnels</b> : entrées et sorties des ETF bitcoin, ether et solana (24 h, 48 h, semaine, mois, détail par fonds). Le terminal lit d'abord le tableau de <b>Farside Investors</b>, sans clé. Si Farside refuse les lectures automatiques depuis ton réseau (protection du site), il passe à <b>SoSoValue</b>, qui demande une clé personnelle :</p>
-        <ol class="howto">
-          <li>Crée un compte sur <b>sosovalue.com/developer</b> et demande une clé API (vérifie l'offre et ses limites sur leur site).</li>
-          <li>Colle-la ici : <input id="etfKey" type="password" placeholder="facultatif : clé SoSoValue" autocomplete="off" spellcheck="false"></li>
-        </ol>
-        <p class="muted small">La clé reste dans ton fichier <code>.env</code> et ne part jamais dans le cloud. Sans clé, seul Farside est lu.</p>
+      <section data-set="etf" id="etfSec" hidden>
+        <h4>Flux des ETF <small id="etfState"></small></h4>
+        <p class="muted small">Les entrées et sorties des ETF bitcoin, ether et solana de la page <b>Quant</b> viennent de <b>Farside Investors</b>, sans clé. Si Farside refuse ton réseau, le terminal passe à <b>SoSoValue</b>, qui demande une clé personnelle (compte sur <b>sosovalue.com/developer</b>).</p>
+        <label class="field">Clé SoSoValue <input id="etfKey" type="password" placeholder="facultatif : clé SoSoValue" autocomplete="off" spellcheck="false"></label>
       </section>
     </div>
-    <div class="mfoot"><span id="saveRes" class="muted"></span><button id="cancelSettings">Annuler</button><button id="saveSettings" class="primary">Enregistrer</button></div>
+    </div>
+    <div class="mfoot"><span class="muted small lead">Informations et statistiques, pas un conseil financier. Graphiques : <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a> (Apache-2.0).</span><span id="saveRes" class="muted"></span><button id="cancelSettings">Annuler</button><button id="saveSettings" class="primary">Enregistrer</button></div>
   </div>
 </div>
 <div id="toast" hidden></div>
@@ -323,25 +234,22 @@ window.addEventListener('error', function (e) {
   else window.__early.push({file: f(e.filename), line: e.lineno, msg: String(e.message || 'erreur')});
 }, true);</script>
 <script src="vendor/lightweight-charts.standalone.production.js"></script>
-<script src="charts.js"></script>
-<script src="analysis.js"></script>
-<script src="overview.js"></script>
-<script src="signals.js"></script>
-<script src="backtest.js"></script>
-<script src="history.js"></script>
-<script src="strategy.js"></script>
-<script src="lecture.js"></script>
+<script src="viz.js"></script>
 <script src="panes.js"></script>
 <script src="panels.js"></script>
+<script src="formes.js"></script>
 <script src="dessins.js"></script>
 <script src="desk.js"></script>
 <script src="mtf.js"></script>
 <script src="tpo.js"></script>
 <script src="gex.js"></script>
+<script src="rail.js"></script>
 <!-- V54.3 : la page Quant s'appelle qtab.js : le nom « quant.js » est bloqué par la liste anti-pistage EasyPrivacy (règle « /quant.js »,
      faite pour le script de Quantcast), active par défaut dans uBlock Origin, Brave, AdGuard, Ghostery… -->
 <script src="qtab.js"></script>
 <script src="macro.js"></script>
+<script src="ideas.js"></script>
+<script src="backtest.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -1,26 +1,24 @@
-// Vue TPO. V59 : refaite comme le TPO de TradingView, sur UN graphique : le prix en ligne, un profil TPO par séance posé à son début (une
-// case grise par tranche de temps à chaque prix touché, plus claire dans la zone de valeur), le POC en rouge prolongé vers la droite (les
-// POC vierges, ou tous, ou aucun), la zone de valeur (VAH, VAL en pointillés jusqu'au profil suivant), la première heure (barre blanche
-// au bord gauche), l'ouverture et la clôture, les VWAP glissants 7, 30, 90, 180 et 365 jours en escalier, le plus haut et le plus bas de
-// ce qui est affiché. Séances d'1 jour (tranches de 30 minutes), d'1 semaine (4 heures), d'1 mois (1 jour), de 4 heures et d'1 heure
-// (5 minutes). Molette : zoom ; glisser : déplacer (le temps et les prix, comme le graphique principal) ; double-clic : recadrer.
-// Clic sur un profil : le choisir (Maj + clic : tous ceux entre deux, Ctrl + clic : un de plus), puis « Fusionner » : un seul profil pour
-// plusieurs séances de suite (POC, zone de valeur et volume recalculés), comme sur TradingView ; clic droit : menu (fusionner avec la
-// précédente, la suivante, jusqu'à la séance en cours, séparer). Fusions gardées par paire et type de séance. Les outils de dessin
+// Vue TPO (profil de marché) : sur UN graphique, le prix en ligne et un profil par séance posé à son début (une case par tranche de temps
+// à chaque prix touché, plus claire dans la zone de valeur), le POC en rouge, la zone de valeur en pointillés jusqu'au profil suivant, la
+// première heure (barre blanche au bord gauche), les VWAP glissants 7 à 365 jours en escalier. Séances d'1 heure et de 4 heures (tranches
+// de 5 minutes), d'1 jour (30 minutes), d'1 semaine (4 heures), d'1 mois (1 jour). V59 : comme le TPO de TradingView.
+// Molette : zoom ; glisser : déplacer (le temps et les prix, comme le graphique principal) ; double-clic : recadrer. Clic sur un profil :
+// le choisir (Maj + clic : tous ceux entre deux, Ctrl + clic : un de plus), puis « Fusionner » : un seul profil pour plusieurs séances de
+// suite (POC, zone de valeur et volume recalculés) ; clic droit : menu. Fusions gardées par paire et type de séance. Les outils de dessin
 // (dessins.js) sont aussi là, avec les mêmes dessins que le graphique principal.
-// Avant (V17 à V58) : une colonne par type de séance, profils serrés côte à côte sans échelle du temps, lettres. Les mesures sur
-// l'historique (type de journée, ouverture, règle des 80 %…) restent sous le graphique.
+// V69 : une seule rangée de réglages (la durée, puis le menu « Affichage ») ; la séance en cours en bleu ; les noms seulement sur elle (au
+// bord droit, avec le prix) et sur le profil choisi ou survolé ; sous le graphique, la séance en quelques cases ; les taux mesurés sur
+// l'historique en barres, repliés.
 const TPO = (() => {
   'use strict';
-  const KINDS = [['D', '1 jour', '30 minutes'], ['W', '1 semaine', '4 heures'], ['M', '1 mois', '1 jour'], ['4h', '4 heures', '5 minutes'], ['1h', '1 heure', '5 minutes']];
+  const KINDS = [['1h', '1 heure', '5 minutes'], ['4h', '4 heures', '5 minutes'], ['D', '1 jour', '30 minutes'], ['W', '1 semaine', '4 heures'], ['M', '1 mois', '1 jour']];
   const N = {M: 24, W: 26, D: 30, '4h': 42, '1h': 48};
   const SHOW = {D: 12, W: 10, M: 8, '4h': 10, '1h': 14};                 // séances visibles à l'ouverture
   const BPS = {D: 48, W: 42, M: 30, '4h': 48, '1h': 12};                 // tranches par séance (largeur d'une séance)
-  const BR = Object.fromEntries(KINDS.map(([k, , b]) => [k, b]));
-  const RV = [[7, '#5bd16a'], [30, '#3a9f52'], [90, '#e2c25a'], [180, '#e08a3c'], [365, '#c26be0']];
-  const COL = {line: '#2b95a3', va: '#8d8d8d', out: '#5d5d5d', selVa: '#c9a64e', selOut: '#8a7238', poc: '#d23c3c', pocExt: 'rgba(210,60,60,0.42)',
-    vaLine: 'rgba(230,230,230,0.72)', lab: '#cfcfcf', ib: '#f2f2f2', hl: 'rgba(150,165,190,0.6)', hlTag: '#25344f'};
-  let LT = null, root = null, on = false, timer = null, raf = 0, lastTick = 0, tc = null, fitKey = '';
+  const RV = [[7, '#d28e05'], [30, '#9887ef'], [90, '#00a888'], [180, '#338ced'], [365, '#e24d8b']];
+  const COL = {line: '#22b8cf', va: '#7f8ba3', out: '#434d63', nowVa: '#4f86e8', nowOut: '#2a4577', selVa: '#e0a93a', selOut: '#7d6128', poc: '#f2415a', pocExt: 'rgba(242,65,90,.5)',
+    vaLine: 'rgba(170,180,199,.55)', nowLine: 'rgba(134,179,255,.8)', lab: '#dfe5f1', ib: '#f4f6fb', hl: 'rgba(124,135,157,.6)', hlTag: '#2c3547'};
+  let LT = null, root = null, on = false, timer = null, raf = 0, lastTick = 0, tc = null, fitKey = '', lgKey = '';
   const data = {}, sel = {ids: []};
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
   const th = () => Panel.TH[LT.st.theme] || Panel.TH.nuit;
@@ -31,60 +29,67 @@ const TPO = (() => {
   const DM = new Intl.DateTimeFormat('fr-FR', {timeZone: 'UTC', day: '2-digit', month: '2-digit'});
   const MONTH = new Intl.DateTimeFormat('fr-FR', {timeZone: 'UTC', month: 'long', year: 'numeric'});
   const when = (k, t) => k === 'D' ? PARIS.format(new Date(t)) : k === 'W' ? 'semaine du ' + DM.format(new Date(t)) : k === 'M' ? MONTH.format(new Date(t)) : PARIS.format(new Date(t)) + ' ' + HOUR.format(new Date(t));
-  const units = st => (st && st.units) || {next: 'la séance suivante', mid: '5 séances'};
-  const ibRange = d => ((d && d.ibRange) || 'la fourchette de la première heure').replace(/^la /, '');
+  // nom court d'une séance, pour l'étiquette de son POC
+  const brief = (k, t) => k === 'M' ? 'de ' + MONTH.format(new Date(t)).split(' ')[0] : k === '4h' || k === '1h' ? 'de ' + HOUR.format(new Date(t)) : (k === 'W' ? 'sem. du ' : 'du ') + DM.format(new Date(t));
+  // V69 : les mots du TPO en clair (le nom d'origine et l'explication complète sont dans la bulle)
+  const SEANCE = {D: 'journée', W: 'semaine', M: 'mois', '4h': 'séance', '1h': 'séance'};
+  const IBN = {D: ['Première heure', 'la première heure'], W: ['Lundi', 'le lundi'], M: ['Première semaine', 'la première semaine'], '4h': ['30 premières minutes', 'les 30 premières minutes'], '1h': ['10 premières minutes', 'les 10 premières minutes']};
+  const TYPE = {nontrend: ['Calme', 'peu d\'activité, le marché attend'], normal: ['Bornée', 'les bornes sont fixées dès le début'], normalvar: ['Élargie d\'un côté', 'un camp pousse un peu'],
+    trend: ['Tendance', 'un camp domine'], neutral: ['Indécise', 'sorties des deux côtés'], double: ['Deux zones', 'le marché a changé de niveau']};
+  const OPEN = {aboveRange: 'Au-dessus de tout', belowRange: 'En dessous de tout', aboveValue: 'Au-dessus de la valeur', belowValue: 'Sous la valeur', inValue: 'Dans la valeur'};
   const opts = () => LT.st.tpoOpts;
   const kindNow = () => (KINDS.some(x => x[0] === opts().kind) ? opts().kind : 'D');
-  const kinds = () => KINDS.filter(([k]) => k === kindNow());
   const cur = () => { const d = data[kindNow()]; return d && d.symbol === LT.st.symbol ? d : null; };
-  const SHAPE_SHORT = {P: 'P', b: 'b', D: 'D', I: 'I', B: 'B'};
+  const frDay = x => String(x || '').slice(0, 10).split('-').reverse().join('/');
   const VERD = {net: ['ok', 'mesuré'], contraire: ['warn', 'effet contraire'], instable: ['warn', 'instable'], faible: ['warn', 'faible'], description: ['', 'fréquence'], hasard: ['', '≈ hasard'], insuffisant: ['', '—']};
 
+  const HELP = 'Molette : zoom. Glisser : déplacer. Double-clic : recadrer. Clic sur un profil : le choisir, puis le fusionner avec ses voisins (Maj + clic pour en prendre plusieurs, clic droit pour le menu).';
+  // menu « Affichage » : tout ce qui se montre ou se cache, par famille ; un clic coche ou décoche, le menu reste ouvert
+  const MENU = [
+    ['Prix moyen (VWAP) des derniers jours', RV.map(([n, c]) => ['rv' + n, `${n} jours`, `Prix moyen des ${n} derniers jours, pondéré par le volume, recalculé chaque jour`, c])],
+    ['Sur les profils', [['va', 'Zone de valeur', 'Entre VAH et VAL : 70 % du temps passé, autour du POC'], ['ib', 'Première heure', 'Barre blanche au bord gauche : la fourchette de la première heure (le lundi pour la semaine, la première semaine pour le mois)'],
+      ['oc', 'Ouverture et clôture', 'Où la séance a commencé et fini'], ['hl', 'Plus haut et plus bas affichés', 'Extrêmes de ce qui est à l\'écran'], ['fine', 'Lignes plus fines', 'Plus de détails ; les taux mesurés correspondent aux lignes normales']]],
+    ['POC prolongés vers la droite', [['poc:naked', 'Ceux jamais revisités', 'Prix centraux que le marché n\'a pas retraversés depuis'], ['poc:all', 'Tous', ''], ['poc:none', 'Aucun', '']]],
+  ];
+  function menuHtml() {
+    const o = opts();
+    return MENU.map(([h, L]) => `<h5>${h}</h5>` + L.map(([key, lab, title, col]) => {
+      const [k, v] = key.split(':'), act = v ? o[k] === v : !!o[k];
+      return `<button type="button" data-tpo-o="${key}" class="${act ? 'on' : ''}" aria-pressed="${act}" title="${esc(title)}">${act ? VIZ.icon('check', 15) : v ? '<i class="nochk"></i>' : VIZ.icon('plus', 15)}${col ? `<i class="tpodot" style="background:${col}"></i>` : ''}${lab}</button>`;
+    }).join('')).join('');
+  }
+  function setOpt(key) {
+    const [k, v] = key.split(':'), o = opts();
+    o[k] = v || !o[k];
+    LT.savePrefs();
+    if (k === 'fine') { delete data[kindNow()]; load(); return; }
+    if (/^rv/.test(k) && cur()) tc.syncRv(cur());
+    tc.sig = ''; renderLg();
+  }
   function init(lt, host) {
     LT = lt; root = host;
-    const o = opts(), cb = (key, lab, title) => `<label class="small" title="${esc(title)}"><input type="checkbox" data-tpo-o="${key}"> ${lab}</label>`;
-    root.innerHTML = `<div class="tpobar"><span class="seg mini tpokinds">${KINDS.map(([k, lab, br]) => `<button type="button" data-tk="${k}" title="Une séance de ${lab}, tranches de ${br}">${lab}</button>`).join('')}</span>` +
-      `<span class="tpsep"></span><span class="muted small">VWAP glissants</span>` +
-      RV.map(([n, c]) => `<label class="small" title="VWAP des ${n} derniers jours (prix moyen pondéré par le volume), recalculé chaque jour"><input type="checkbox" data-tpo-o="rv${n}"><i class="tpodot" style="background:${c}"></i>${n} j</label>`).join('') +
-      `<span class="tpsep"></span>` + cb('va', 'zone de valeur', 'VAH et VAL (70 % des tranches autour du POC), en pointillés jusqu\'au profil suivant') +
-      cb('ib', 'première heure', 'Barre blanche au bord gauche du profil : la fourchette de la première heure (le lundi pour la semaine, la première semaine pour le mois)') +
-      cb('oc', 'ouverture et clôture', 'Prix d\'ouverture (à gauche du profil) et de clôture (à droite de sa ligne)') +
-      `<label class="small" title="POC prolongés vers la droite : ceux que le prix n'a jamais retraversés (vierges), tous, ou aucun">POC prolongés <select data-tpo-o="poc"><option value="naked">vierges</option><option value="all">tous</option><option value="none">aucun</option></select></label>` +
-      cb('hl', 'plus haut et plus bas', 'Plus haut et plus bas de ce qui est affiché, en pointillés, avec leur prix sur l\'échelle') +
-      cb('fine', 'lignes fines', 'Lignes de prix plus fines : plus de détails, mais les taux mesurés correspondent aux lignes normales') +
-      `<span class="spacer"></span><span class="muted small">clic : choisir un profil · Maj + clic : plusieurs · clic droit : fusionner · molette : zoom · double-clic : recadrer</span></div>` +
-      `<section class="panel k-tpo tpochart"><div class="phead"><span class="ptitle" data-title>TPO</span><span class="ptools">` +
-      `<button type="button" class="ddb elbtn drawbtn" data-drawbtn title="Outils de dessin : lignes de tendance, lignes horizontales et verticales, rectangles, texte (les mêmes dessins que sur le graphique principal)">✎ Dessin</button></span></div>` +
-      `<div class="pbody"><canvas class="heat"></canvas><div class="chart"></div><canvas class="ov"></canvas><div class="tpoact" data-act></div><div class="tip" hidden></div><div class="tpomsg" hidden></div></div></section>` +
-      `<div class="tpoinfo"><div class="tpoctx" data-ctx></div><div class="tpofoot muted small" data-foot></div></div>` +
-      `<details class="tpostudy"><summary>Ce que dit l'historique sur ces repères</summary><div class="tpostudybody muted small">Chargement…</div></details>`;
-    root.querySelectorAll('[data-tpo-o]').forEach(el => { const key = el.dataset.tpoO; if (el.type === 'checkbox') el.checked = !!o[key]; else el.value = o[key]; });
+    root.innerHTML = `<div class="vbar"><div class="pk tpokinds" role="group" aria-label="Durée d'une séance">${KINDS.map(([k, lab, br]) => `<button type="button" data-tk="${k}" title="Un profil par séance de ${lab}, une case par tranche de ${br}">${lab}</button>`).join('')}</div>` +
+      `<button type="button" class="tbb txt" data-tpomenu title="Choisir ce qui est dessiné">${VIZ.icon('market', 17)}<span>Affichage</span></button><div class="lg" data-lg></div><span class="spacer"></span>${VIZ.help(HELP)}</div>` +
+      `<section class="panel k-tpo tpochart"><div class="pbody"><canvas class="heat"></canvas><div class="chart"></div><canvas class="ov"></canvas><div class="tpoact" data-act></div><div class="tpomsg" hidden></div></div></section>` +
+      `<div class="sts tpoctx" data-ctx></div>` +
+      `<details class="mo tpostudy"><summary>${VIZ.icon('right', 14)}Ce que valent ces repères, mesuré sur l'historique</summary><div class="tpostudybody"></div></details>`;
     syncKinds();
-    root.addEventListener('change', e => {
-      const t = e.target.closest('[data-tpo-o]');
-      if (!t) return;
-      const key = t.dataset.tpoO;
-      opts()[key] = t.type === 'checkbox' ? t.checked : t.value;
-      LT.savePrefs();
-      if (key === 'fine') { delete data[kindNow()]; load(); }
-      else { if (/^rv/.test(key) && cur()) tc.syncRv(cur()); tc.sig = ''; }
-    });
+    root.querySelector('[data-tpomenu]').addEventListener('click', e => LT.popMenu(e.currentTarget, menuHtml(), b => { const el = b.closest('.umenu'); setOpt(b.dataset.tpoO); el.innerHTML = menuHtml(); return false; }));
     root.querySelector('.tpokinds').addEventListener('click', e => {
       const b = e.target.closest('[data-tk]'); if (!b || b.dataset.tk === kindNow()) return;
       opts().kind = b.dataset.tk; LT.savePrefs(); syncKinds(); sel.ids = []; renderAct();
       if (cur()) { tc.setData(cur(), kindNow()); renderCtx(kindNow()); renderStudy(); } else tc.clear();
       load();
     });
-    root.querySelector('[data-drawbtn]').addEventListener('click', () => {
-      if (tc && tc.tr) tc.tr.fold(!tc.tr.store.fold);
-      else if (LT.toast) LT.toast('Les outils de dessin n\'ont pas pu se charger (fichier dessins.js) : recharge la page');
-    });
     tc = new TChart(root.querySelector('.tpochart'));
   }
   function syncKinds() {
-    root.querySelectorAll('[data-tk]').forEach(b => b.classList.toggle('on', b.dataset.tk === kindNow()));
-    const k = KINDS.find(x => x[0] === kindNow());
-    root.querySelector('[data-title]').textContent = `TPO · séances de ${k[1]} · tranches de ${k[2]}`;
+    root.querySelectorAll('[data-tk]').forEach(b => { const act = b.dataset.tk === kindNow(); b.classList.toggle('on', act); b.setAttribute('aria-pressed', act); });
+  }
+  // valeur des VWAP affichés, à côté du menu (avant : une légende posée sur les profils)
+  function renderLg() {
+    const el = root && root.querySelector('[data-lg]'), h = !cur() || !tc.n ? '' : RV.map(([n, col]) => { const v = tc.rvLast(n); return v == null ? '' : `<span><i class="li" style="background:${col}"></i>VWAP ${n} j <b>${LT.fmtP(v)}</b></span>`; }).join('');
+    if (el && h !== lgKey) { lgKey = h; el.innerHTML = h; }
   }
 
   // ---------- le graphique : prix en ligne, profils, VWAP glissants (bibliothèque du graphique principal) ----------
@@ -93,9 +98,8 @@ const TPO = (() => {
       this.host = host; this.body = host.querySelector('.pbody');
       this.under = host.querySelector('canvas.heat'); this.uctx = this.under.getContext('2d');
       this.over = host.querySelector('canvas.ov'); this.octx = this.over.getContext('2d');
-      this.tip = host.querySelector('.tip');
-      this.leg = document.createElement('div'); this.leg.className = 'legend tpoleg'; this.body.appendChild(this.leg); this.legKey = '';
-      this.times = []; this.n = 0; this.lastBar = 0; this.perS = 1800; this.bars = new Map(); this.rv = {}; this.geo = []; this.sig = ''; this.hlKey = ''; this.hl = null;
+      this.hov = null; this.tipOn = false;
+      this.times = []; this.n = 0; this.lastBar = 0; this.perS = 1800; this.bars = new Map(); this.rv = {}; this.rvV = {}; this.geo = []; this.sig = ''; this.hlKey = ''; this.hl = null;
       const t = th();
       this.chart = LightweightCharts.createChart(host.querySelector('.chart'), {
         autoSize: true,
@@ -179,9 +183,10 @@ const TPO = (() => {
       if (fk !== fitKey && this.n) { fitKey = fk; this.fit(k); }
       this.hlKey = ''; this.sig = '';
     }
+    // vue de départ : autant de séances que la largeur en laisse lire, et la place des noms à droite
     fit(k) {
-      const b = BPS[k] || 48;
-      this.chart.timeScale().setVisibleLogicalRange({from: Math.max(0, this.n - SHOW[k] * b), to: this.n + Math.round(b * 1.6)});
+      const b = BPS[k] || 48, w = this.plotWidth() || 900, bars = Math.max(4, Math.round(SHOW[k] * Math.min(1, w / 900))) * b, free = Math.min(0.42, 132 / w);
+      this.chart.timeScale().setVisibleLogicalRange({from: Math.max(0, this.n - bars), to: this.n + Math.round(bars * free / (1 - free))});
       this.chart.priceScale('right').applyOptions({autoScale: true});
     }
     // VWAP glissants : un point par jour, en escalier, prolongé jusqu'à la dernière tranche
@@ -190,7 +195,7 @@ const TPO = (() => {
       RV.forEach(([n, col]) => {
         const src = R[n] || R[String(n)] || [];
         let s = this.rv[n];
-        if (!o['rv' + n] || !src.length || !this.n) { if (s) { this.chart.removeSeries(s); delete this.rv[n]; } return; }
+        if (!o['rv' + n] || !src.length || !this.n) { if (s) { this.chart.removeSeries(s); delete this.rv[n]; } delete this.rvV[n]; return; }
         if (!s) s = this.rv[n] = this.chart.addLineSeries({color: col, lineWidth: 2, lineType: 1, priceLineVisible: false, lastValueVisible: true,
           crosshairMarkerVisible: false, autoscaleInfoProvider: () => null});
         s.applyOptions({priceFormat: this.series.options().priceFormat});
@@ -201,9 +206,10 @@ const TPO = (() => {
           if (pts.length && pts[pts.length - 1].time >= t) pts[pts.length - 1] = {time: pts[pts.length - 1].time, value: v}; else pts.push({time: t, value: v});
         });
         if (pts.length && pts[pts.length - 1].time < last) pts.push({time: last, value: pts[pts.length - 1].value});
-        s.setData(pts);
+        s.setData(pts); this.rvV[n] = pts.length ? pts[pts.length - 1].value : null;
       });
     }
+    rvLast(n) { return this.rv[n] && this.rvV[n] != null ? this.rvV[n] : null; }
     // échelle des prix : la ligne, mais aussi les profils (mèches comprises) de ce qui est affiché
     visHL() {
       const r = this.chart.timeScale().getVisibleLogicalRange();
@@ -233,7 +239,7 @@ const TPO = (() => {
       b.addEventListener('contextmenu', e => { if (!e.target.closest('.chart')) return; e.preventDefault(); const p = this.rel(e); menu(p.x, p.y, e.clientX, e.clientY); });
       b.addEventListener('dblclick', e => { if (!e.target.closest('.chart') || this.rel(e).x > this.plotWidth()) return; this.fit(kindNow()); });
       b.addEventListener('mousemove', e => this.hover(e));
-      b.addEventListener('mouseleave', () => { this.tip.hidden = true; });
+      b.addEventListener('mouseleave', () => this.out());
     }
     rel(e) { const r = this.body.getBoundingClientRect(); return {x: e.clientX - r.left, y: e.clientY - r.top}; }
     // profil sous le pointeur : entre son début et la fin de sa séance (ou de ses cases si elles vont plus loin)
@@ -242,27 +248,25 @@ const TPO = (() => {
       if (!c.length) return null;
       return c.find(g => y >= g.top - 4 && y <= g.bot + 4) || c[c.length - 1];
     }
+    out() { if (this.hov != null) { this.hov = null; this.sig = ''; } if (this.tipOn) { this.tipOn = false; VIZ.tip(null); } }
     hover(e) {
-      const tip = this.tip;
-      if (e.buttons || !e.target.closest('.chart')) { tip.hidden = true; return; }
+      if (e.buttons || menuEl || !e.target.closest('.chart')) { this.out(); return; }      // menu du clic droit ouvert : pas de bulle par-dessus
       const p = this.rel(e), g = p.x <= this.plotWidth() ? this.hit(p.x, p.y) : null;
-      if (!g || p.y < g.top - 4 || p.y > g.bot + 4) { tip.hidden = true; return; }
-      const s = g.s, k = kindNow(), f = LT.fmtP, c = s.ctx || {};
-      tip.innerHTML = `<b>${esc(g.it.merged ? `${g.it.n} séances fusionnées, depuis ${when(k, s.start)}` : when(k, s.start))}</b>${s.marks && s.marks.current ? ' · en cours' : ''}<br>` +
-        `POC <b>${f(s.poc)}</b>${s.marks && s.marks.poc && s.marks.poc.naked ? ' (vierge)' : ''} · zone de valeur ${f(s.val)} – ${f(s.vah)}<br>` +
-        `ouverture ${f(s.open)} · clôture ${f(s.close)} · ${f(s.low)} – ${f(s.high)}<br>` +
-        (g.ib ? `première heure ${f(g.ib[0])} – ${f(g.ib[1])}<br>` : '') +
-        (c.dayType ? `<span class="muted">${esc(c.dayType.label)}${c.dayType.provisional ? ' (en cours)' : ''}${s.shape ? ' · forme ' + esc(SHAPE_SHORT[s.shape] || s.shape) : ''}</span><br>` : '') +
-        '<span class="muted">clic : choisir · clic droit : fusionner</span>';
-      tip.hidden = false;
-      const r = this.body.getBoundingClientRect();
-      tip.style.left = Math.max(4, Math.min(r.width - 270, p.x + 16)) + 'px'; tip.style.top = Math.max(4, Math.min(r.height - 130, p.y - 20)) + 'px';
+      if (!g || p.y < g.top - 4 || p.y > g.bot + 4) { this.out(); return; }
+      if (this.hov !== g.it.id) { this.hov = g.it.id; this.sig = ''; }
+      const s = g.s, k = kindNow(), f = LT.fmtP, c = s.ctx || {}, live = !!(s.marks && s.marks.current), row = (col, n, v) => `<div class="r">${col ? `<i style="background:${col}"></i>` : ''}<span>${n}</span><b>${v}</b></div>`;
+      const ty = c.dayType ? TYPE[c.dayType.code] : null;
+      VIZ.tip(`<div class="hd">${esc(g.it.merged ? `${g.it.n} séances, depuis ${when(k, s.start)}` : when(k, s.start))}${live ? ' · en cours' : ''}</div>` +
+        row(COL.poc, s.marks && s.marks.poc && s.marks.poc.naked ? 'POC, jamais revisité' : 'POC', f(s.poc)) + row(COL.va, 'zone de valeur', `${f(s.val)} – ${f(s.vah)}`) +
+        row('', 'plus bas – plus haut', `${f(s.low)} – ${f(s.high)}`) + row('', live ? 'ouverture' : 'ouverture → clôture', live ? f(s.open) : `${f(s.open)} → ${f(s.close)}`) +
+        (g.ib ? row('', esc(IBN[k][0].toLowerCase()), `${f(g.ib[0])} – ${f(g.ib[1])}`) : '') + (ty ? `<div class="nt">${esc(ty[0])} : ${esc(ty[1])}</div>` : ''), e.clientX, e.clientY);
+      this.tipOn = true;
     }
     tick() {
       if (!this.visible()) return;
       const ts = this.chart.timeScale(), r = ts.getVisibleLogicalRange(), d = cur(), pr = d && d.price > 0 ? d.price : 1;
       const s = [r ? r.from.toFixed(2) + ':' + r.to.toFixed(2) : '', this.series.priceToCoordinate(pr), this.series.priceToCoordinate(pr * 1.01), this.body.clientWidth, this.body.clientHeight,
-        this.n, sel.ids.join(), LT.st.theme, JSON.stringify(opts())].join('|');
+        this.n, sel.ids.join(), this.hov, LT.st.theme, JSON.stringify(opts())].join('|');
       if (s !== this.sig) { this.sig = s; this.draw(); }
     }
     draw() {
@@ -273,21 +277,8 @@ const TPO = (() => {
       this.geo = [];
       const d = cur();
       if (d && this.n && d.step) this.paint(d, w, h);
-      this.legend(d);
+      renderLg();
       if (this.tr) { try { this.tr.render(); } catch (e) { if (LT.showErr) LT.showErr(e, 'outils de dessin (TPO)'); } }
-    }
-    // légende en haut à gauche : le symbole, le prix et la valeur de chaque VWAP glissant affiché (comme TradingView)
-    legend(d) {
-      const f = LT.fmtP, k = KINDS.find(x => x[0] === kindNow()), parts = [];
-      if (d) {
-        parts.push(`<b>${esc(LT.st.symbol.replace(/USDT$/, ''))}</b> <span class="muted">TPO ${esc(k[1])} · ${esc(k[2])}</span> <b class="tpolp">${f(d.price)}</b>`);
-        RV.forEach(([n, col]) => {
-          const s = this.rv[n], pts = s && s.data ? s.data() : null, v = pts && pts.length ? pts[pts.length - 1].value : null;
-          if (v != null) parts.push(`<span style="color:${col}">VWAP ${n} j ${f(v)}</span>`);
-        });
-      }
-      const html = parts.join('');
-      if (html !== this.legKey) { this.legKey = html; this.leg.innerHTML = html; this.leg.hidden = !html; }
     }
     paint(d, w, h) {
       const U = this.uctx, O = this.octx, o = opts(), k = kindNow(), step = d.step, pw = this.plotWidth(), cb = this.candleBottom(h), f = LT.fmtP;
@@ -310,20 +301,20 @@ const TPO = (() => {
       geo.forEach(g => { g.w = g.maxC * bw; });
       geo.forEach((g, i) => { g.xn = i + 1 < geo.length ? geo[i + 1].x0 : pw; });
       this.geo = geo;
-      const font = `500 10px ${th().font}`;
+      const last = geo[geo.length - 1], live = last && last.s.marks && last.s.marks.current ? last : null, font = `500 11px ${th().font}`, R = [];
+      const naked = g => !!(g.s.marks && g.s.marks.poc && g.s.marks.poc.naked), line = (y, a, b, col, dash) => { U.setLineDash(dash || []); U.strokeStyle = col; U.lineWidth = 1; U.beginPath(); U.moveTo(a, Math.round(y) + 0.5); U.lineTo(b, Math.round(y) + 0.5); U.stroke(); U.setLineDash([]); };
       U.save(); U.beginPath(); U.rect(0, 0, pw, cb); U.clip();
       O.save(); O.beginPath(); O.rect(0, 0, pw, cb); O.clip();
       O.font = font; O.textBaseline = 'middle';
-      // 1. POC prolongés vers la droite (sous les profils)
+      // 1. POC prolongés vers la droite (sous les profils) ; celui de la séance en cours l'est toujours
       geo.forEach(g => {
-        const s = g.s, naked = !!(s.marks && s.marks.poc && s.marks.poc.naked);
-        if (!(o.poc === 'all' || (o.poc === 'naked' && naked))) return;
-        const y = Y(s.poc); if (y == null || y < 0 || y > cb) return;
-        U.strokeStyle = COL.pocExt; U.lineWidth = 1; U.beginPath(); U.moveTo(Math.max(0, g.x0 + g.w), Math.round(y) + 0.5); U.lineTo(pw, Math.round(y) + 0.5); U.stroke();
+        if (g !== live && !(o.poc === 'all' || (o.poc === 'naked' && naked(g)))) return;
+        const y = Y(g.s.poc); if (y == null || y < 0 || y > cb) return;
+        line(y, Math.max(0, g.x0 + g.w), pw, COL.pocExt, g === live ? null : [6, 4]);
       });
-      // 2. les profils : une case par tranche à chaque prix (plus claire dans la zone de valeur)
+      // 2. les profils : une case par tranche à chaque prix (plus claire dans la zone de valeur) ; la séance en cours en bleu
       geo.forEach(g => {
-        const s = g.s;
+        const s = g.s, cA = g.sel ? COL.selVa : g === live ? COL.nowVa : COL.va, cB = g.sel ? COL.selOut : g === live ? COL.nowOut : COL.out;
         if (g.x0 > pw || g.x0 + g.w < 0) return;
         const gap = bw >= 4;
         s.rows.forEach(r => {
@@ -331,70 +322,49 @@ const TPO = (() => {
           const yt = Math.round(Y(r[0] + step)), yb2 = Math.round(Y(r[0]));
           if (yb2 < 0 || yt > cb) return;
           const inVA = r[0] >= s.val - eps && r[0] + step <= s.vah + eps, hh = Math.max(1, yb2 - yt);
-          U.fillStyle = g.sel ? (inVA ? COL.selVa : COL.selOut) : inVA ? COL.va : COL.out;
+          U.fillStyle = inVA ? cA : cB;
           if (gap && hh >= 3) for (let c = 0; c < r[1]; c++) U.fillRect(g.x0 + c * bw, yt, bw - 1, hh - 1);
           else U.fillRect(g.x0, yt, r[1] * bw, hh >= 3 ? hh - 1 : hh);
         });
-        // POC : trait rouge sur toute la ligne du profil
         const y = Y(s.poc);
         if (y != null) { const row = s.rows.find(r => r[0] <= s.poc + eps && s.poc < r[0] + step - eps); U.fillStyle = COL.poc; U.fillRect(g.x0, Math.round(y) - 1, Math.max(bw, (row ? row[1] : 1) * bw), 2); }
-        // première heure : barre blanche au bord gauche
         if (o.ib && g.ib) { const a = Y(g.ib[1]), b = Y(g.ib[0]); if (a != null && b != null) { U.fillStyle = COL.ib; U.fillRect(g.x0 - 2, Math.round(a), 2, Math.max(2, Math.round(b - a))); } }
-        if (g.sel) { U.setLineDash([4, 3]); U.strokeStyle = 'rgba(255,196,64,0.9)'; U.lineWidth = 1; U.strokeRect(g.x0 - 3.5, Math.round(g.top) - 3.5, Math.max(g.w, g.xe - g.x0) + 7, Math.round(g.bot - g.top) + 7); U.setLineDash([]); }
+        if (g.sel) { U.setLineDash([4, 3]); U.strokeStyle = 'rgba(251,179,21,.9)'; U.lineWidth = 1; U.strokeRect(g.x0 - 3.5, Math.round(g.top) - 3.5, Math.max(g.w, g.xe - g.x0) + 7, Math.round(g.bot - g.top) + 7); U.setLineDash([]); }
       });
-      // 3. zone de valeur : pointillés jusqu'au profil suivant ; étiquettes à gauche de chaque profil, clôture à droite de sa ligne
+      // 3. zone de valeur : pointillés jusqu'au profil suivant ; noms à gauche du profil choisi ou survolé seulement
       geo.forEach(g => {
         const s = g.s;
         if (g.xn < 0 || g.x0 > pw) return;
-        if (o.va) {
-          U.setLineDash([2, 3]); U.strokeStyle = COL.vaLine; U.lineWidth = 1;
-          [s.vah, s.val].forEach(p => { const y = Y(p); if (y == null) return; U.beginPath(); U.moveTo(g.x0, Math.round(y) + 0.5); U.lineTo(g.xn, Math.round(y) + 0.5); U.stroke(); });
-          U.setLineDash([]);
-        }
-        if (g.x0 < 8 || g.x0 > pw) return;
-        const labs = [[Y(s.poc), 'POC ▸', COL.poc]];
-        if (o.va) labs.push([Y(s.vah), 'VAH ▸', COL.lab], [Y(s.val), 'VAL ▸', COL.lab]);
-        if (o.oc) labs.push([Y(s.open), 'Ouverture ▸', COL.lab]);
-        const L = labs.filter(l => l[0] != null && l[0] > 0 && l[0] < cb).sort((a, b) => a[0] - b[0]);
-        for (let i = 1; i < L.length; i++) if (L[i][0] - L[i - 1][0] < 11) L[i][0] = L[i - 1][0] + 11;   // jamais l'une sur l'autre
+        if (o.va) [s.vah, s.val].forEach(p => { const y = Y(p); if (y != null) line(y, g.x0, g.xn, g === live ? COL.nowLine : COL.vaLine, [2, 3]); });
+        const full = g.sel || (g.it.id === this.hov && g !== live);
+        if (g.x0 < 8 || (!full && !(g === live && o.oc && g.x0 < pw - 120))) return;
+        const nm = (t, p) => g.sel ? `${t} ${f(p)}` : t, L = [];
+        if (full) { L.push({y: Y(s.poc), t: nm('POC ▸', s.poc), c: '#ff7a8a'}); if (o.va) L.push({y: Y(s.vah), t: nm('VAH ▸', s.vah), c: COL.lab}, {y: Y(s.val), t: nm('VAL ▸', s.val), c: COL.lab}); }
+        if (o.oc) L.push({y: Y(s.open), t: nm('Ouverture ▸', s.open), c: COL.lab});
         O.textAlign = 'right';
-        L.forEach(([y, txt, col]) => { O.fillStyle = 'rgba(10,10,10,0.55)'; const tw = O.measureText(txt).width; O.fillRect(g.x0 - 6 - tw, y - 6, tw + 3, 12); O.fillStyle = col; O.fillText(txt, g.x0 - 5, y + 0.5); });
-        if (o.oc) {
+        VIZ.spread(L.filter(l => l.y != null && l.y > 0 && l.y < cb), 14, 2, cb - 2).forEach(l => { const tw = O.measureText(l.t).width; O.fillStyle = 'rgba(10,13,20,.72)'; O.fillRect(g.x0 - 8 - tw, l.ly - 7, tw + 5, 14); O.fillStyle = l.c; O.fillText(l.t, g.x0 - 6, l.ly + 0.5); });
+        if (o.oc && full && g !== live) {
           const y = Y(s.close), row = s.rows.find(r => r[0] <= s.close + eps && s.close < r[0] + step - eps);
-          if (y != null && y > 0 && y < cb) { O.textAlign = 'left'; O.fillStyle = COL.lab; O.fillText('◂ Clôture', g.x0 + (row ? row[1] : 1) * bw + 4, y + 0.5); }
+          if (y != null && y > 0 && y < cb) { const x = g.x0 + (row ? row[1] : 1) * bw + 5, t = g.sel ? `◂ Clôture ${f(s.close)}` : '◂ Clôture'; O.textAlign = 'left'; O.fillStyle = 'rgba(10,13,20,.72)'; O.fillRect(x - 2, y - 7, O.measureText(t).width + 5, 14); O.fillStyle = COL.lab; O.fillText(t, x, y + 0.5); }
         }
       });
-      U.restore();
       // 4. plus haut et plus bas de ce qui est affiché
       const hl = o.hl ? this.visHL() : null;
-      if (hl) {
-        U.save(); U.beginPath(); U.rect(0, 0, pw, cb); U.clip();
-        U.setLineDash([1, 3]); U.strokeStyle = COL.hl; U.lineWidth = 1;
-        hl.forEach(p => { const y = Y(p); if (y == null) return; U.beginPath(); U.moveTo(0, Math.round(y) + 0.5); U.lineTo(pw, Math.round(y) + 0.5); U.stroke(); });
-        U.setLineDash([]); U.restore();
-      }
-      // 5. noms des VWAP glissants au bout de leur ligne
-      const xr = this.xOf(this.lastBar), tags = [];
-      RV.forEach(([n, col]) => {
-        const s = this.rv[n]; if (!s) return;
-        const pts = s.data ? s.data() : null, last = pts && pts.length ? pts[pts.length - 1] : null;
-        const v = last && last.value != null ? last.value : null, y = v == null ? null : Y(v);
-        if (y != null && y > 6 && y < cb - 6) tags.push([y, `VWAP ${n} j`, col]);
-      });
-      tags.sort((a, b) => a[0] - b[0]);
-      for (let i = 1; i < tags.length; i++) if (tags[i][0] - tags[i - 1][0] < 12) tags[i][0] = tags[i - 1][0] + 12;
-      O.textAlign = 'left'; O.font = `600 10px ${th().font}`;
-      tags.forEach(([y, txt, col]) => { if (xr == null) return; const x = Math.min(pw - O.measureText(txt).width - 4, xr + 10); O.fillStyle = col; O.fillText(txt, x, y - 7); });
+      if (hl) hl.forEach((p, i) => { const y = Y(p); if (y == null) return; line(y, 0, pw, COL.hl, [1, 3]); R.push({y, t: i ? 'Plus haut' : 'Plus bas', c: COL.hl}); });
+      U.restore();
+      // 5. noms au bord droit : la séance en cours et les VWAP, écartés les uns des autres ; les POC jamais revisités s'il reste de la place
+      if (live) { R.push({y: Y(live.s.poc), t: `POC ${f(live.s.poc)}`, c: COL.poc}); if (o.va) R.push({y: Y(live.s.vah), t: `VAH ${f(live.s.vah)}`, c: COL.nowVa}, {y: Y(live.s.val), t: `VAL ${f(live.s.val)}`, c: COL.nowVa}); }
+      RV.forEach(([n, col]) => { const v = this.rvLast(n); if (v != null) R.push({y: Y(v), t: `VWAP ${n} j`, c: col}); });
+      const seen = r => r.y != null && r.y > 4 && r.y < cb - 4, A = VIZ.spread(R.filter(seen), 19, 2, cb - 2);
+      if (o.poc !== 'none') geo.filter(g => g !== live && naked(g)).map(g => ({y: Y(g.s.poc), t: `POC ${g.it.merged ? g.it.n + ' séances' : brief(k, g.s.start)}`, c: COL.poc})).filter(seen).reverse()
+        .forEach(r => { if (r.y > 11 && r.y < cb - 11 && A.every(a => Math.abs(a.ly - r.y) >= 19)) { r.ly = r.y; A.push(r); } });
+      VIZ.pills(O, A, pw - 6, `600 11px ${th().font}`);
       O.restore();
-      // étiquettes du plus haut et du plus bas sur l'échelle des prix
-      if (hl) {
-        const aw = w - pw;
-        O.font = `600 10px ${th().font}`; O.textBaseline = 'middle';
-        [[hl[1], 'Haut'], [hl[0], 'Bas']].forEach(([p, nm]) => {
-          const y = Y(p); if (y == null || y < 0 || y > cb) return;
-          if (aw > 30) { O.fillStyle = COL.hlTag; O.fillRect(pw, Math.round(y) - 8, aw, 16); O.fillStyle = '#dfe6f5'; O.textAlign = 'center'; O.fillText(f(p), pw + aw / 2, Math.round(y) + 0.5); }
-          O.textAlign = 'right'; const tw = O.measureText(nm).width; O.fillStyle = COL.hlTag; O.fillRect(pw - tw - 8, Math.round(y) - 8, tw + 8, 16); O.fillStyle = '#dfe6f5'; O.fillText(nm, pw - 4, Math.round(y) + 0.5);
-        });
+      // prix du plus haut et du plus bas sur l'échelle
+      const aw = w - pw;
+      if (hl && aw > 30) {
+        O.font = `600 11px ${th().font}`; O.textBaseline = 'middle'; O.textAlign = 'center';
+        hl.forEach(p => { const y = Y(p); if (y == null || y < 0 || y > cb) return; O.fillStyle = COL.hlTag; O.fillRect(pw + 1, Math.round(y) - 9, aw - 1, 18); O.fillStyle = COL.lab; O.fillText(f(p), pw + aw / 2, Math.round(y) + 1); });
       }
     }
   }
@@ -419,11 +389,15 @@ const TPO = (() => {
   function renderAct() {
     const box = root && root.querySelector('[data-act]');
     if (!box) return;
-    const k = kindNow(), ch = chosen(), gr = groups(k), btn = (act, lab, title) => `<button class="tpobtn" data-a="${act}" title="${esc(title)}">${lab}</button>`;
+    const k = kindNow(), ch = chosen(), gr = groups(k), btn = (act, lab, title) => `<button type="button" class="tpobtn" data-a="${act}" title="${esc(title)}">${lab}</button>`;
     const b = [];
     if (ch.length) {
-      const n = ch.reduce((a, c) => a + c.n, 0);
+      const n = ch.reduce((a, c) => a + c.n, 0), all = placed(), i = all.findIndex(c => c.id === ch[0].id);
       if (ch.length > 1) b.push(btn('merge', `Fusionner (${n})`, 'Un seul profil pour ces séances et toutes celles entre elles : POC, zone de valeur et volume recalculés'));
+      else {                                                             // V69 : aussi au doigt, sans clavier ni clic droit
+        if (i > 0) b.push(btn('prev', '← Fusionner avec la précédente', 'Un seul profil pour les deux séances'));
+        if (i >= 0 && i < all.length - 1) b.push(btn('next', 'avec la suivante →', 'Un seul profil pour les deux séances'));
+      }
       if (ch.some(c => c.merged)) b.push(btn('split', 'Séparer', 'Revenir aux séances une par une'));
       b.push(btn('clear', '✕', 'Ne plus rien choisir'));
     } else if (gr.merge.length) b.push(btn('splitall', 'Tout séparer', 'Défaire toutes les fusions de ce type de séance'));
@@ -433,6 +407,11 @@ const TPO = (() => {
   }
   function act(a, list) {
     const k = kindNow(), gr = groups(k), ch = list || chosen();
+    if ((a === 'prev' || a === 'next') && ch.length) {
+      const all = placed(), o = all[all.findIndex(c => c.id === ch[0].id) + (a === 'prev' ? -1 : 1)];
+      if (o) act('merge', [ch[0], o]);
+      return;
+    }
     if (a === 'merge' && ch.length) {
       const lo = Math.min(...ch.map(c => c.first)), hi = Math.max(...ch.map(c => c.last));
       gr.merge = gr.merge.filter(([x, y]) => y < lo || x > hi);
@@ -472,10 +451,11 @@ const TPO = (() => {
     }
     if (gr.merge.length) { if (rows.length) rows.push(null); add('Tout séparer', () => act('splitall')); }
     if (!rows.length) return;
+    if (tc) tc.out();
     const el = menuEl = document.createElement('div');
-    el.className = 'tpomenu';
-    el.innerHTML = rows.map((r, j) => r ? `<button data-m="${j}" title="${esc(r.title)}">${esc(r.lab)}</button>` : '<hr>').join('') +
-      '<div class="muted small">Maj + clic : choisir plusieurs séances</div>';
+    el.className = 'umenu tpomenu';
+    el.innerHTML = rows.map((r, j) => r ? `<button type="button" data-m="${j}" title="${esc(r.title)}">${esc(r.lab)}</button>` : '<hr>').join('') +
+      '<h5>Maj + clic : choisir plusieurs séances</h5>';
     el.addEventListener('click', ev => { const b = ev.target.closest('[data-m]'); if (!b) return; const r = rows[+b.dataset.m]; closeMenu(); r.fn(); });
     el.addEventListener('contextmenu', ev => ev.preventDefault());
     document.body.appendChild(el);
@@ -556,63 +536,55 @@ const TPO = (() => {
       marks: {current: cur, singles: singles.map(([a, b]) => [a, b, !cur && alo <= a && ahi >= b]),
         poc: {price: poP, naked: !cur && after.length > 0 && !(alo <= poP && poP <= ahi)}}};
   }
-  // ---------- contexte de la seance en cours et chiffres mesures (HTML) ----------
+  // ---------- V69 : la séance en cours en quelques cases, et ce que valent les repères du TPO (mesuré), en barres ----------
   function renderCtx(k) {
-    const sec = root, d = data[k];
-    if (!sec || !d || !d.sessions || !d.sessions.length) return;
-    const s = d.sessions[d.sessions.length - 1], c = s.ctx || {}, st = d.study, chips = [];
-    const chip = (txt, title, cls = '') => chips.push(`<span class="tpochip ${cls}" title="${esc(title)}">${esc(txt)}</span>`);
+    const d = data[k], el = root && root.querySelector('[data-ctx]');
+    if (!el || !d || !d.sessions || !d.sessions.length) return;
+    const s = d.sessions[d.sessions.length - 1], c = s.ctx || {}, st = d.study || {}, T = [], part = (o, ks) => o ? ks.reduce((a, q) => a + (o[q] || 0), 0) : null, w = SEANCE[k];
     if (c.dayType) {
-      const f = st && st.dayTypes ? Object.entries(st.dayTypes).filter(([g]) => g.split('_')[0] === c.dayType.code).reduce((a, [, v]) => a + v, 0) : null;
-      chip(c.dayType.label + (c.dayType.provisional ? ' (en cours)' : ''), c.dayType.text + (f ? ` Fréquence sur l'historique : ${pct(f)} des séances.` : ''), 'type');
+      const [nm, sub] = TYPE[c.dayType.code] || [c.dayType.label, ''], f = st.dayTypes ? part(st.dayTypes, Object.keys(st.dayTypes).filter(g => g.split('_')[0] === c.dayType.code)) : null;
+      T.push(VIZ.stat({label: `Type de ${w}${c.dayType.provisional ? ', pour l\'instant' : ''}`, value: esc(nm), sub: esc(sub) + (f ? ` · ${pct(f)} des cas` : ''),
+        help: `${c.dayType.label} : ${c.dayType.text}${s.shapeText ? ' Profil : ' + s.shapeText + '.' : ''}`}));
     }
-    if (s.shape) chip('forme ' + SHAPE_SHORT[s.shape], s.shapeText || '');
-    if (c.va) chip({higher: 'valeur ↑', lower: 'valeur ↓', inside: 'valeur intérieure', outside: 'valeur extérieure', overlapHigher: 'valeur ↗', overlapLower: 'valeur ↘'}[c.va.code] || c.va.code, c.va.text);
-    const e8 = c.eighty, rate8 = st && st.eighty && st.eighty.rate != null ? ` Mesuré sur l'historique : objectif atteint ${pct(st.eighty.rate)} du temps (${st.eighty.n} cas), pas 80 %.` : '';
-    const has80 = ['D', 'W', 'M'].includes(k), u = units(st), ibr = ibRange(d);
     if (c.open) {
-      const og = st && st.openSame && st.openSame.groups ? st.openSame.groups[c.open.code] : null;
-      chip({aboveRange: 'ouverture hors fourchette ↑', belowRange: 'ouverture hors fourchette ↓', aboveValue: 'ouverture au-dessus de la valeur', belowValue: 'ouverture sous la valeur', inValue: 'ouverture dans la valeur'}[c.open.code] || c.open.code,
-        c.open.text + (og ? ` Mesuré : ces séances finissent en hausse ${pct(og.up)} du temps (moyenne ${pct(st.openSame.base)}), amplitude ×${num(og.rangeX, 2)}.` : '') +
-        (has80 && e8 && !e8.trigger ? ` Si deux tranches de ${BR[k]} clôturent dans la valeur précédente, la « règle des 80 % » visera ${LT.fmtP(e8.target)}.` + rate8 : ''),
-        c.open.code === 'belowValue' || c.open.code === 'belowRange' ? 'up' : c.open.code === 'aboveValue' || c.open.code === 'aboveRange' ? 'dn' : '');
+      const og = st.openSame && st.openSame.groups ? st.openSame.groups[c.open.code] : null, okN = og && og.n >= 20;
+      T.push(VIZ.stat({label: 'Ouverture', value: OPEN[c.open.code] || esc(c.open.code), sub: okN ? `${pct(og.up)} de hausses ensuite, ${pct(st.openSame.base)} d'habitude` : 'par rapport à la séance d\'avant',
+        help: `${c.open.text}${c.va ? ' ' + c.va.text : ''}${okN ? ` Mesuré sur ${og.n} séances semblables.` : ''}`}));
     }
-    if (has80 && e8 && e8.trigger) chip(`règle des 80 % : ${e8.reached ? 'objectif atteint' : 'objectif ' + LT.fmtP(e8.target)}`,
-      `Ouverture hors de la valeur précédente puis deux tranches clôturées dedans : objectif l'autre bord (${LT.fmtP(e8.target)}).` + rate8, e8.reached ? 'ok' : 'warn');
-    if (s.ibStats && s.ibStats.complete) chip(`${ibr} ${s.ibStats.extUp > 0 && s.ibStats.extDn > 0 ? 'cassée des deux côtés' : s.ibStats.extUp > 0 ? 'cassée par le haut' : s.ibStats.extDn > 0 ? 'cassée par le bas' : 'intacte'}`,
-      `« Première heure » de la séance (initial balance) : ${d.ibName || 'première heure'}. Hauteur : ${LT.fmtP(s.ibStats.range)}. Extensions : haut ×${num(1 + s.ibStats.extUp, 2)}, bas ×${num(1 + s.ibStats.extDn, 2)}.` +
-      (st && st.ib ? ` Mesuré : une cassure atteint ×1,5 ${pct(st.ib.ext15)} du temps et ×2 ${pct(st.ib.ext2)}.` : ''));
-    chip(`rotation ${s.rotation > 0 ? '+' : ''}${s.rotation}`, 'Facteur de rotation : +1 / −1 par plus haut et plus bas plus hauts / plus bas que la tranche précédente. Positif : les acheteurs mènent la séance.', s.rotation > 3 ? 'up' : s.rotation < -3 ? 'dn' : '');
-    const tA = s.tpoAbove || 0, tB = s.tpoBelow || 0;
-    if (tA + tB) chip(`lettres ${Math.round(tA / (tA + tB) * 100)} % au-dessus du POC`, 'Répartition des lettres de part et d\'autre du POC : beaucoup au-dessus = la séance a surtout échangé plus haut que son prix central.');
-    sec.querySelector('[data-ctx]').innerHTML = chips.join('');
-    const foot = [];
-    if (st) {
-      foot.push(`<span title="Mesuré sur ${esc(st.symbol)} (${esc(st.from)} → ${esc(st.to)}, ${st.n} séances)${st.proxy ? ' : mesure du bitcoin, pas de cette paire' : ''}">Mesuré :</span>`);
-      foot.push(`<span class="pr">━</span> poor high / low dépassé dès ${u.next} ${pct(st.poor.rate)} (extrême avec queue : ${pct(st.poor.excess)})`);
-      foot.push(`POC retraversé ${pct(st.poc.rate)} (témoin ${pct(st.poc.control)})`);
-      const sg = st.singles, rc = sg.reaction;
-      foot.push(`<span class="tsp">▭</span> <span title="Témoin : la même bande au même endroit de séances semblables où ces prix ont été échangés. Au premier retour du prix, la zone tient (rebond d'au moins sa hauteur avant d'être traversée)${rc && rc.rate != null ? ` ${pct(rc.rate)} du temps, contre ${pct(rc.control)} pour les témoins` : ''}.">single prints comblés dès ${u.next} ${pct(sg.rate)} (témoin ${pct(sg.control)})${sg.verdict === 'contraire' ? ' : pas un aimant' : ''}</span>`);
+    if (s.ibStats && s.ibStats.complete) {
+      const up = s.ibStats.extUp > 0, dn = s.ibStats.extDn > 0, key = up && dn ? 'both' : up ? 'upOnly' : dn ? 'downOnly' : 'none', f = st.ib ? st.ib[key] : null;
+      T.push(VIZ.stat({label: IBN[k][0], value: up && dn ? 'Cassée des 2 côtés' : up ? 'Cassée par le haut' : dn ? 'Cassée par le bas' : 'Pas encore cassée', sub: f ? `comme ${pct(f)} des ${k === 'M' ? 'mois' : w + 's'}` : 'fourchette du début de séance',
+        help: `La fourchette tracée pendant ${IBN[k][1]} (barre blanche) : ${LT.fmtP(s.ibStats.low)} – ${LT.fmtP(s.ibStats.high)}.${st.ib ? ` Après une cassure, le prix va jusqu'à 1,5 fois sa hauteur ${pct(st.ib.ext15)} du temps, et 2 fois ${pct(st.ib.ext2)}. La cassure ne dit presque rien du sens de la clôture.` : ''}`}));
     }
-    sec.querySelector('[data-foot]').innerHTML = foot.join(' · ');
+    const n = Math.max(2, s.brackets || 2), rot = s.rotation || 0, tA = s.tpoAbove || 0, tB = s.tpoBelow || 0;
+    T.push(VIZ.stat({label: 'Qui mène ?', value: rot > 3 ? 'Les acheteurs' : rot < -3 ? 'Les vendeurs' : 'Personne', tone: rot > 3 ? 'up' : rot < -3 ? 'dn' : '',
+      sub: rot > 3 ? 'le prix monte par paliers' : rot < -3 ? 'le prix descend par paliers' : 'va-et-vient sans direction', spark: VIZ.scale(50 + rot / (2 * (n - 1)) * 50, {cls: 'who'}),
+      help: `Rotation ${rot > 0 ? '+' : ''}${rot} : à chaque tranche, +1 si le plus haut (ou le plus bas) monte, −1 s'il descend.${tA + tB ? ` Le prix a passé ${Math.round(tA / (tA + tB) * 100)} % du temps au-dessus du POC.` : ''}`}));
+    const e8 = c.eighty;
+    if (['D', 'W', 'M'].includes(k) && e8 && e8.trigger) T.push(VIZ.stat({label: 'Retour dans la valeur', value: LT.fmtP(e8.target), sub: e8.reached ? 'objectif atteint' : st.eighty && st.eighty.rate != null ? `objectif, atteint ${pct(st.eighty.rate)} du temps` : 'objectif',
+      help: `« Règle des 80 % » : ouverture hors de la valeur précédente, puis deux tranches clôturées dedans ; le prix viserait l'autre bord.${st.eighty && st.eighty.rate != null ? ` Mesuré : ${pct(st.eighty.rate)} du temps sur ${st.eighty.n} cas, pas 80 %.` : ''}`}));
+    el.innerHTML = T.join('');
+  }
+  // chaque repère : ce qu'il donne (barre) et ce que donne un prix ordinaire au même endroit (repère blanc)
+  function studyRows(st) {
+    const R = [], add = (label, v, m, sub) => { if (v != null) R.push({label, sub, v: v * 100, mark: m == null ? null : m * 100, txt: `${pct(v)}${m == null ? '' : `<small>contre ${pct(m)}</small>`}`, color: VIZ.C.acc}); };
+    const og = st.openSame && st.openSame.groups, bv = og && og.belowValue, av = og && og.aboveValue;
+    if (st.poc) add('POC retraversé', st.poc.rate, st.poc.control, 'dès la séance suivante');
+    if (st.poor) add('Extrême plat dépassé', st.poor.rate, st.poor.excess, 'contre un extrême pointu');
+    if (st.singles) add('Trou de profil comblé', st.singles.rate, st.singles.control, 'dès la séance suivante');
+    if (bv && bv.n >= 20) add('Hausse après une ouverture sous la valeur', bv.up, st.openSame.base);
+    if (av && av.n >= 20) add('Hausse après une ouverture au-dessus', av.up, st.openSame.base);
+    if (st.eighty) add('« Règle des 80 % »', st.eighty.rate, st.eighty.control, 'autre bord de la valeur atteint');
+    return R;
   }
   function renderStudy() {
-    const body = root.querySelector('.tpostudybody');
-    const items = [], seen = new Set();
-    let src = null, from = null, to = null;
-    kinds().forEach(([k]) => {
-      const st = data[k] && data[k].study;
-      if (!st) return;
-      src = st;
-      if (!from || st.from < from) from = st.from;
-      if (!to || st.to > to) to = st.to;
-      (st.summary || []).forEach(x => { if (!seen.has(x.text)) { seen.add(x.text); items.push(x); } });
-    });
-    if (!src) { body.innerHTML = 'Pas encore de mesure disponible pour cette paire.'; return; }
-    body.innerHTML = `<p>Mesure faite avec exactement le moteur du terminal sur ${esc(src.symbol)} (${esc(src.source || '')}), ${esc(from)} → ${esc(to)}` +
-      `${src.proxy ? ' — mesure du bitcoin, pas encore de rapport pour cette paire (outil : tools/run_tpo_study.py)' : ''}. Les single prints sont comparées à la même bande placée au même endroit ` +
-      `de séances semblables ; les autres repères à un témoin placé à la même distance du prix. « Mesuré » = écart net et de même sens sur les deux moitiés de la période.</p><ul>` +
-      items.map(x => { const v = VERD[x.verdict] || VERD.insuffisant; return `<li><span class="pill ${v[0]}">${v[1]}</span> ${esc(x.text)}</li>`; }).join('') + '</ul>';
+    const body = root.querySelector('.tpostudybody'), st = data[kindNow()] && data[kindNow()].study;
+    if (!st) { body.innerHTML = VIZ.empty('Pas encore de mesure pour cette paire'); return; }
+    const R = studyRows(st), gap = R.filter(r => r.mark != null).reduce((a, r) => Math.max(a, Math.abs(r.v - r.mark)), 0), L = st.summary || [];
+    body.innerHTML = `<p class="rd">${gap ? `Au mieux ${num(gap, 0)} point${gap >= 1.5 ? 's' : ''} d'écart avec un prix ordinaire : ces repères aident à lire la séance, ils ne donnent pas d'entrée à eux seuls.` : 'Ces repères aident à lire la séance, ils ne donnent pas d\'entrée à eux seuls.'}</p>` +
+      `${VIZ.hbars(R, {max: 100, markText: 'un prix ordinaire', cls: 'slim'})}<div class="lg"><span><i style="background:${VIZ.C.acc}"></i>le repère</span><span><i class="wm"></i>un prix ordinaire au même endroit</span></div>` +
+      `<p class="muted small">Mesuré sur ${esc(st.symbol)}${st.proxy ? ' (pas encore de mesure propre à cette paire)' : ''}, du ${esc(frDay(st.from))} au ${esc(frDay(st.to))}, ${VIZ.num(st.n)} séances.</p>` +
+      (L.length ? VIZ.more('Chaque mesure en détail', `<ul>${L.map(x => { const v = VERD[x.verdict] || VERD.insuffisant; return `<li><span class="pill ${v[0]}">${v[1]}</span> ${esc(x.text)}</li>`; }).join('')}</ul>`) : '');
   }
   // ---------- donnees ----------
   function message(html) {
@@ -656,7 +628,7 @@ const TPO = (() => {
     if (!was) { load(); clearInterval(timer); timer = setInterval(load, 20000); }
     if (!raf) raf = requestAnimationFrame(loop);
   }
-  function hide() { closeMenu(); on = false; clearInterval(timer); timer = null; if (raf) cancelAnimationFrame(raf); raf = 0; if (tc) tc.tip.hidden = true; }
+  function hide() { closeMenu(); on = false; clearInterval(timer); timer = null; if (raf) cancelAnimationFrame(raf); raf = 0; if (tc) tc.out(); }
   function refresh() {
     Object.keys(data).forEach(k => delete data[k]); fitKey = ''; sel.ids = [];
     if (tc) tc.clear();

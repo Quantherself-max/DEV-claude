@@ -5,10 +5,11 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>'
 // V42 : 4 décimales jusqu'à 0,01 $, en dessous 4 chiffres significatifs (PUMP : 0,004231) ; pxDec donne le nombre de décimales d'un prix
 const pxDec = p => { const a = Math.abs(p || 0); return a >= 1000 ? 0 : a >= 1 ? 2 : a >= 0.01 ? 4 : a > 0 ? 3 - Math.floor(Math.log10(a)) : 2; };
 const fmtP = p => p == null || isNaN(p) ? '-' : Math.abs(p) >= 1000 ? Math.round(p).toLocaleString('fr-FR') : p.toFixed(pxDec(p)).replace('.', ',');
-// format des prix des graphiques (lightweight-charts) : 2 décimales au-dessus de 1 $, sinon autant que pxDec (jamais 0,00 pour PUMP)
-const pxFormat = p => { const d = Math.max(2, pxDec(p)); return {type: 'price', precision: d, minMove: Math.pow(10, -d)}; };
+// format des prix des graphiques (lightweight-charts) : écrits comme partout ailleurs (V69 : « 85 250 » au lieu de « 85250.00 »), 2 décimales
+// de 1 à 1000 $, sinon autant que pxDec (jamais 0,00 pour PUMP)
+const NF = {}, pxFormat = p => { const d = pxDec(p), f = NF[d] || (NF[d] = new Intl.NumberFormat('fr-FR', {minimumFractionDigits: d, maximumFractionDigits: d})); return {type: 'custom', minMove: Math.pow(10, -d), formatter: v => f.format(v)}; };
 const fmtPct = v => (v > 0 ? '+' : '') + v.toFixed(2).replace('.', ',') + ' %';
-const UP = '#3ddc97', DN = '#ff6b6b', AMB = '#ffb300';
+const UP = '#14b39c', DN = '#f2415a', AMB = '#fbb315';
 const num = (v, d = 2) => v == null ? '-' : v.toFixed(d).replace('.', ',');
 const sPct = (v, d = 2) => v == null ? '-' : (v > 0 ? '+' : '') + num(v, d) + ' %';
 const pr = x => x == null ? '-' : x < 0.01 ? '<1 %' : x > 0.99 ? '>99 %' : Math.round(x * 100) + ' %';
@@ -22,14 +23,6 @@ function edgeOf(s, b) {
   return {cls: 'neu', txt: '≈ hasard'};
 }
 const edgeChip = e => e ? `<span class="edge ${e.cls}">${e.txt}</span>` : '';
-function ciBar(s, b) {                                  // echelle 20 % -> 80 %
-  if (!s || !s.n) return '<div class="ci"></div>';
-  const x = v => Math.max(0, Math.min(100, (v - 0.2) / 0.6 * 100));
-  const e = edgeOf(s, b);
-  return `<div class="ci ${e ? e.cls : ''}" title="rebond ${pr(s.p)} · intervalle 90 % : ${pr(s.lo)} – ${pr(s.hi)} · n=${s.n}">` +
-    `<i style="left:${x(s.lo)}%;width:${Math.max(1, x(s.hi) - x(s.lo))}%"></i>` +
-    (b && b.n ? `<u style="left:${x(b.p)}%"></u>` : '') + `<b style="left:${x(s.p)}%"></b></div>`;
-}
 // Idées en cours (V25.2) : une idée dans l'autre sens arrive en couverture (la première reste ouverte), sauf réglage « une seule direction à la fois ».
 const PARIS_DT = new Intl.DateTimeFormat('fr-FR', {timeZone: 'Europe/Paris', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'});
 const parisAt = ms => ms == null || !isFinite(ms) ? '-' : PARIS_DT.format(new Date(ms)).replace(',', '');      // une date absente ne casse jamais l'affichage
@@ -57,9 +50,7 @@ function oppOf(b, side) {
 const usdFmt = v => v >= 1e9 ? (v / 1e9).toFixed(2).replace('.', ',') + ' Md$' : v >= 1e6 ? (v / 1e6).toFixed(1).replace('.', ',') + ' M$' : Math.round(v / 1e3) + ' k$';
 const ageFmt = ms => { const h = ms / 3.6e6; return h < 1 ? Math.round(ms / 6e4) + ' min' : h < 48 ? Math.round(h) + ' h' : Math.round(h / 24) + ' j'; };
 const timeFr = ms => new Date(ms).toLocaleString('fr-FR', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'});
-const PER = {d:'#FFB300', w:'#4CAF50', m:'#42A5F5', y:'#EC407A'};
-const PER_OPEN = {d:'#CE93D8', w:'#9CCC65', m:'#64B5F6', y:'#F06292'};
-const PER_VP = {d:'#AB47BC', w:'#66BB6A', m:'#5C9DEB', y:'#EF6C9A'};
+const PER = {d: '#d28e05', w: '#00a888', m: '#338ced', y: '#e24d8b'};         // une couleur par période (jour, semaine, mois, année)
 const PN = {d:'du jour', w:'de la semaine', m:'du mois', y:"de l'année"};
 
 const periodOf = g => { const m = /^[pP]?([dwmyDWMY])/.exec(g); return m ? m[1].toLowerCase() : 'd'; };
@@ -68,9 +59,8 @@ function levelColor(lv) {
   if (lv.kind === 'avwap') return '#E0E0E0';
   if (lv.kind === 'xvp') return '#8FA8FF';
   if (lv.kind === 'hl') return '#D1D4DC';
-  if (lv.kind === 'tpo') return /^Poor/.test(lv.name) ? '#FFB300' : '#B8B8B8';
-  const p = periodOf(lv.group);
-  return lv.kind === 'vwap' ? PER[p] : lv.kind === 'open' ? PER_OPEN[p] : PER_VP[p];
+  if (lv.kind === 'tpo') return /^Poor/.test(lv.name) ? '#fbb315' : '#B8B8B8';
+  return PER[periodOf(lv.group)];
 }
 function explain(name) {
   let m;
@@ -84,23 +74,23 @@ function explain(name) {
     return `${what} du profil de volume ${m[1] ? 'précédent ' : 'en cours '}${PN[m[2]]}.`;
   }
   if ((m = /^P([DWMY])([HL])$/.exec(name))) return `Plus ${m[2] === 'H' ? 'haut' : 'bas'} ${PN[m[1].toLowerCase()].replace('du', 'du précédent').replace('de la', 'de la précédente').replace("de l'année", "de l'année précédente")} : liquidité classique (stops au-delà).`;
-  if (/^VP /.test(name)) return 'Niveau d\'un volume profile que tu as choisi (Détails ▾ → VP) : POC = prix le plus échangé, VAH / VAL = limites de la zone de valeur (70 % du volume), HVN = zone de fort volume.';
+  if (/^VP /.test(name)) return 'Niveau d\'un profil de volume que tu as choisi : POC = prix le plus échangé, VAH / VAL = limites de la zone de valeur (70 % du volume), HVN = zone de fort volume.';
   if (/^Liq/.test(name)) return 'Poche de liquidation estimée à partir de l\'Open Interest (proxy).';
   return '';
 }
 
-const st = {symbol: null, tf: '1h', data: null, mode: 'ess', pools: true, ppools: true, sel: null, key: null, version: 0, cfg: null, tab: 'lecture', expert: false,
-  statSide: 'all', lastBar: 0, lastBarObj: null, heat: null, liqs: null, an: null, series: null, vpd: null, serN: 0, vpFocus: null,
+const st = {symbol: null, tf: '1h', data: null, mode: 'ess', pools: true, ppools: true, sel: null, key: null, version: 0, cfg: null, rail: 'market', ctype: 'candles', nav: 0, ov: null,
+  lastBar: 0, lastBarObj: null, heat: null, liqs: null, an: null, series: null, vpd: null, serN: 0, vpFocus: null,
   liqOpts: {hours: 168, pools: true, sweeps: true, real: true, profile: true},
   vpOpts: {vD: true, vW: true, vM: false, vY: false, bands: false, avwap: true, profiles: true, range: false},
-  layout: 'main', prevLayout: null, sideOpen: true, sbCollapsed: false, ws: {}, instTab: null, minGrade: 9, heatEx: ['binance', 'okx', 'bybit', 'coinbase'], bookHeat: null, liqMap: null, ind: null,
-  page: 'desk', sub: 'synth', planOn: true, planKey: null, plans: [], planHide: [], planShow: [], planSig: '', sig: null,
+  layout: 'main', prevLayout: null, sideOpen: true, ws: {}, instTab: null, minGrade: 9, heatEx: ['binance', 'okx', 'bybit', 'coinbase'], bookHeat: null, liqMap: null, ind: null,
+  page: 'desk', sub: '', planOn: true, planKey: null, plans: [], planHide: [], planShow: [], planSig: '', sig: null,
   theme: 'nuit', mainOpts: {sess: true, sessW: false, sessM: false, sessQ: false, sessPM: false, sessY: false, sessPY: false, sessA: false, vpDelta: 'side', nodes: true, dpoc: true, npoc: true, tpoM: true, tpoW: true, tpoD: true, tpo4: false, tpo1: false, vwap: true, dom: false, big: true, bigMin: 2, bigLabels: 'top', absorb: true, absorbMode: 'fortes', gex: true, gexScope: 'all', gexSrc: 'all', gexLevels: 'ess', gexZones: false, gexBars: 'net', sizes: false, sizeMkt: 'both', sizeGroups: '3', sizeReset: 'all', sizeScale: 'own',
     vwapW: false, vwapM: false, vwapY: false, avwap: false, vol: true, heat: false, liqmap: false, oi: false, fund: false, fundMode: '8h', delta: false, dspot: false, cvd: false, liq: false, deltaThr: false, deltaCvd: true, cvdMode: 'both', cvdReset: 'all', deltaUnit: 'coin', oiMode: 'candles', oiColor: 'dir', zones: true}, flow: null,
   mtf: {n: 4, tfs: ['5m', '15m', '1h', '4h', '1d']}, tpoKinds: {M: true, W: true, D: true, '4h': false, '1h': false},
   tpoOpts: {mode: 'auto', fine: false, vol: true, comp: true, naked: true, ib: true, expand: false,
     kind: 'D', rv7: true, rv30: true, rv90: false, rv180: false, rv365: false, va: true, oc: true, poc: 'naked', hl: true},   // V59 : vue TPO comme TradingView (une séance, VWAP glissants)
-  gexView: {scope: 'all', src: 'all', range: 10, bars: 'net', curve: true, cexWin: 24, cexMin: 1000000},   // V40 : onglet GEX ; V44 : fenêtre et seuil des gros ordres
+  gexView: {scope: 'all', src: 'all', range: 10, bars: 'net', total: false},   // V40 : vue Gamma ; V69 : courbe du total en option
   tpoGroups: {}, utabs: [], tabOrder: [], tabHide: []};                                         // V35 : tes onglets de graphiques (nom, éléments, unité de temps)                                                    // V34 : séances TPO fusionnées et profils dépliés, par paire et type de séance
 async function api(path, body, timeoutMs) {
   const opt = body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Terminal-Token': st.cfg ? st.cfg.csrf : ''}, body: JSON.stringify(body)};
@@ -135,7 +125,7 @@ function leftTxt(left) {
   return left >= 3600 ? `${Math.floor(left / 3600)}:${two(Math.floor(left % 3600 / 60))}:${two(left % 60)}` : `${two(Math.floor(left / 60))}:${two(left % 60)}`;
 }
 function rgba(c, a) { return `rgba(${c[0]},${c[1]},${c[2]},${a})`; }
-const COL_L = [61, 220, 151], COL_S = [255, 107, 107];
+const COL_L = [20, 179, 156], COL_S = [242, 65, 90];
 const byId = (arr, k = 'id') => Object.fromEntries(arr.map(x => [x[k], x]));
 const ladderZones = d => {
   const z = byId(d.zones);
@@ -152,14 +142,7 @@ const shownPools = (d, all) => {
 };
 // Importance d'une poche (V14) : taille + confluences autour + fraicheur, sur 100 ; rang de son cote (reference 1 h, la meme quelle que soit l'unite de temps).
 const impOf = p => (p && p.imp && p.imp.score) || 0;
-const sideWord = p => p.side === 'long' ? 'en dessous' : 'au-dessus';
-const rankTag = p => p.rank ? `<b class="${p.rank === 1 ? 'amb' : ''}" title="Rang d'importance parmi les poches ${sideWord(p)} du prix (fenêtre 1 h)">N°${p.rank}</b> · ` : '';
 const ageTxt = p => { const h = p.imp && p.imp.ageH; return h == null ? (p.born ? 'formée il y a ' + ageFmt(Date.now() - p.born) : 'plus ancienne que l\'historique') : 'formée il y a ' + ageFmt(h * 3.6e6); };
-function impBar(p, c) {
-  const i = p.imp; if (!i) return `<div class="bar"><i style="width:${p.score || 0}%;background:${c}"></i></div>`;
-  return `<div class="bar stack" title="taille ${num(i.parts.size, 0)}/50 · confluences ${num(i.parts.conf, 0)}/30 · fraîcheur ${num(i.parts.age, 0)}/20"><i style="width:${i.parts.size}%;background:${c}"></i><i style="width:${i.parts.conf}%;background:${AMB}"></i><i style="width:${i.parts.age}%;background:#9fb4ff"></i></div>`;
-}
-const impLine = p => p.imp ? `importance <b>${p.imp.score}</b>/100 · ${p.imp.nConf ? p.imp.nConf + ' confluence' + (p.imp.nConf > 1 ? 's' : '') : 'aucune confluence'} · ${ageTxt(p)}` : ageTxt(p);
 // Etiquettes sans chevauchement : on les repousse verticalement (ecart mini `gap`), puis on les ramene dans le cadre.
 function placeLabels(items, gap, top, bottom) {
   items.sort((p, q) => p.y - q.y);
@@ -192,7 +175,7 @@ function buildHeatImage(h) {
 const panels = [];
 // V28 : main = Graphique (épuré), blank = Vierge, heat = Heatmap du carnet ; les trois sont le graphique principal avec SES éléments (desk.js) ;
 // 3 = Grille (principal + liquidité + VWAP·VP) ; pair = onglet « BTC + SOL » (deux instruments côte à côte, setups liés)
-const LAYOUTS = {main: ['main'], blank: ['main'], heat: ['main'], '1': ['main'], liq: ['liq'], vp: ['vp'], '2': ['main', 'liq'], '3': ['main', 'liq', 'vp'], mtf: [], tpo: [], gex: [], quant: [], pair: []};
+const LAYOUTS = {main: ['main'], blank: ['main'], heat: ['main'], '1': ['main'], liq: ['liq'], vp: ['vp'], '2': ['main', 'liq'], '3': ['main', 'liq', 'vp'], mtf: [], tpo: [], gex: [], pair: []};
 const needs = k => (LAYOUTS[st.layout] || LAYOUTS.main).includes(k) && st.page === 'desk';
 // ---------- V36 : mêmes réglages sur tous tes ordinateurs : la page envoie ses réglages au terminal (copie sur le disque et, si
 // choisi, dans un dossier synchronisé par le cloud) et reprend la version la plus récente au démarrage et quand tu reviens sur la fenêtre ----------
@@ -232,9 +215,10 @@ function syncSoon() { clearTimeout(sync.timer); sync.timer = setTimeout(() => sy
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncPull(false); else syncPush(false); });
 setInterval(() => syncPush(false), 5000);
 setInterval(() => { if (document.visibilityState === 'visible' && Date.now() - sync.input > 20000 && M.hidden) syncPull(false); }, 30000);
+const RAILS = ['market', 'ideas', 'levels', 'agenda', 'objects'];
 function savePrefs() {
   syncSoon();
-  try { localStorage.setItem('liqPrefs', JSON.stringify({mode: st.mode, pools: st.pools, ppools: st.ppools, liqOpts: st.liqOpts, vpOpts: st.vpOpts, layout: st.layout, side: st.sideOpen, sb: st.sbCollapsed, plan: st.planOn, planHide: st.planHide.slice(-80), planShow: st.planShow.slice(-80), expert: st.expert, theme: st.theme, mainOpts: st.mainOpts, mtf: st.mtf, tpoKinds: st.tpoKinds, tpoOpts: st.tpoOpts, tpoGroups: st.tpoGroups, gexView: st.gexView, utabs: st.utabs, tabOrder: st.tabOrder, tabHide: st.tabHide, ws: st.ws, instTab: st.instTab, v: 28})); } catch (e) { /* stockage indisponible */ }
+  try { localStorage.setItem('liqPrefs', JSON.stringify({mode: st.mode, pools: st.pools, ppools: st.ppools, liqOpts: st.liqOpts, vpOpts: st.vpOpts, layout: st.layout, side: st.sideOpen, rail: st.rail, ctype: st.ctype, nav: st.nav, plan: st.planOn, planHide: st.planHide.slice(-80), planShow: st.planShow.slice(-80), theme: st.theme, mainOpts: st.mainOpts, mtf: st.mtf, tpoKinds: st.tpoKinds, tpoOpts: st.tpoOpts, tpoGroups: st.tpoGroups, gexView: st.gexView, utabs: st.utabs, tabOrder: st.tabOrder, tabHide: st.tabHide, ws: st.ws, instTab: st.instTab, v: 28})); } catch (e) { /* stockage indisponible */ }
 }
 function loadPrefs() {
   try {
@@ -249,11 +233,12 @@ function loadPrefs() {
     else st.layout = 'main';
     if (typeof p.instTab === 'string') st.instTab = p.instTab;
     if (typeof p.side === 'boolean') st.sideOpen = p.side;
-    if (typeof p.sb === 'boolean') st.sbCollapsed = p.sb;
+    if (RAILS.includes(p.rail)) st.rail = p.rail;                                // V69 : panneau de droite, type de graphique, menu rangé une fois
+    if (Panel.TYPES.some(t => t[0] === p.ctype)) st.ctype = p.ctype;
+    if (Number.isFinite(p.nav)) st.nav = p.nav;
     if (typeof p.plan === 'boolean') st.planOn = p.plan;
     if (Array.isArray(p.planHide)) st.planHide = p.planHide.filter(x => typeof x === 'string');
     if (Array.isArray(p.planShow)) st.planShow = p.planShow.filter(x => typeof x === 'string');
-    if (typeof p.expert === 'boolean') st.expert = p.expert;
     if (['nuit', 'classique'].includes(p.theme)) st.theme = p.theme;
     // V20 : TPO semaine et mois. Preferences enregistrees avant (sans semaine / mois) : semaine et mois affiches, 4 h et 1 h retires des
     // graphiques et de la vue TPO (les single prints de haute unite de temps sont moins nombreuses et plus lisibles) ; tout reste reglable.
@@ -279,7 +264,7 @@ function loadPrefs() {
   } catch (e) { /* preferences illisibles : valeurs par defaut */ }
 }
 function syncAllTools() { panels.forEach(p => p.syncTools()); }
-const needsSeries = () => needs('vp') || st.tab === 'vp' || (needs('main') && ['vwap', 'vwapW', 'vwapM', 'vwapY', 'avwap', 'vwapb'].some(k => st.mainOpts[k]));
+const needsSeries = () => needs('vp') || (needs('main') && ['vwap', 'vwapW', 'vwapM', 'vwapY', 'avwap', 'vwapb'].some(k => st.mainOpts[k]));
 function refreshAll() { panels.forEach(p => { p.stamp = ''; p.rebuildLines(); }); st.version++; if (needs('liq')) { pollHeat(); pollLiqs(); } if (needsSeries()) pollVP(); pollXProf(); pollSpotProf(); }
 function syncRange() {
   const first = panels.find(p => p.visible()); if (!first) return;
@@ -289,35 +274,53 @@ function syncRange() {
 function applyLayout() {
   const heatOk = !st.cfg || (st.cfg.heatmapSymbols || ['BTCUSDT']).includes(st.symbol);
   if (st.layout === 'heat' && !heatOk) st.layout = Desk.firstTab();
-  if (st.layout === 'pair' && st.instTab !== 'PAIR') st.layout = 'main';
+  if (st.layout === 'pair' && st.cfg && st.cfg.symbols.length < 2) st.layout = 'main';
   if (!LAYOUTS[st.layout] && !Desk.userTab(st.layout)) st.layout = 'main';
-  const want = LAYOUTS[st.layout] || LAYOUTS.main;                     // V35 : tes onglets sont le graphique principal avec leurs éléments
+  const want = LAYOUTS[st.layout] || LAYOUTS.main;                     // V35 : tes vues sont le graphique principal avec leurs éléments
   $('#desk').className = 'l' + (LAYOUTS[st.layout] ? st.layout : 'blank');
   Desk.apply();
   panels.forEach(p => p.host.classList.toggle('hide', !want.includes(p.kind)));
-  const g = $('#mtfGrid');                                              // V16 : grille multi-unites ; V28 : aussi l'onglet « BTC + SOL »
+  const g = $('#mtfGrid');                                              // V16 : grille multi-unites ; V28 : aussi la vue « BTC + SOL »
   if (g) {
     const on = st.layout === 'mtf' || st.layout === 'pair';
     g.classList.toggle('hide', !on);
     if (on && st.page === 'desk') { if (st.layout === 'pair') MTF.showPair(st.cfg ? st.cfg.symbols.slice(0, 2) : []); else MTF.show(); } else MTF.hide();
   }
-  const hb = document.querySelector('#layouts [data-layout="heat"]'); if (hb) hb.hidden = !heatOk;
-  $('#layouts').hidden = st.layout === 'pair';
-  document.body.classList.toggle('pairmode', st.layout === 'pair');
-  const pl = $('#pairHint'); if (pl) pl.hidden = st.layout !== 'pair';
   Desk.renderTabs(); Desk.renderLegend(); setTimeout(() => Desk.pollHeat(true), 300);
   const tg = $('#tpoGrid');                                             // V17 : vue TPO
   if (tg) { tg.classList.toggle('hide', st.layout !== 'tpo'); if (st.layout === 'tpo' && st.page === 'desk') TPO.show(); else TPO.hide(); }
-  const gg = $('#gexGrid');                                             // V40 : onglet GEX
+  const gg = $('#gexGrid');                                             // V40 : vue Gamma
   if (gg && hasMod('GEXV')) { gg.classList.toggle('hide', st.layout !== 'gex'); if (st.layout === 'gex' && st.page === 'desk') GEXV.show(); else GEXV.hide(); } else if (gg) gg.classList.toggle('hide', st.layout !== 'gex');
-  const qg = $('#quantGrid');                                           // V45 : onglet Quant (moteur exact)
-  if (qg && hasMod('QUANTV')) { qg.classList.toggle('hide', st.layout !== 'quant'); if (st.layout === 'quant' && st.page === 'desk') QUANTV.show(); else QUANTV.hide(); } else if (qg) qg.classList.toggle('hide', st.layout !== 'quant');
   document.querySelectorAll('#layouts button').forEach(b => b.classList.toggle('on', b.dataset.layout === st.layout || (b.dataset.layout === 'main' && st.layout === '1')));
-  $('#deskwrap').classList.toggle('noside', !st.sideOpen);
-  $('#sideToggle').textContent = st.sideOpen ? 'Panneau ▸' : '◂ Panneau';
+  // V69 : les outils du graphique (type, indicateurs) ne sont proposés que sur les vues qui en ont un ; l'unité de temps aussi
+  const chart = want.length > 0;
+  document.body.dataset.view = LAYOUTS[st.layout] ? st.layout : 'user';
+  ['#ctypeBtn', '#indBtn'].forEach(k => { $(k).hidden = !chart; });
+  const tfs = chart || st.layout === 'pair', draws = chart || st.layout === 'tpo';                 // aucun séparateur sans bouton à côté
+  $('#tfs').hidden = !tfs; ['#undoBtn', '#redoBtn'].forEach(k => { $(k).hidden = !draws; });
+  [['tf', tfs], ['ind', chart], ['draw', draws]].forEach(([k, on]) => { document.querySelector(`#deskbar .vsep[data-sep="${k}"]`).hidden = !on; });
+  applyRail();
   setTimeout(() => { panels.forEach(p => p.visible() && p.resetView()); st.version++; refreshAll(); }, 90);
   savePrefs();
 }
+// V69 : panneau de droite : une icône ouvre un panneau, la même icône le ferme (le graphique prend alors toute la largeur).
+// Sur téléphone il se pose par-dessus le graphique : il est donc fermé au départ, sans toucher au choix fait sur l'ordinateur.
+const smallQ = window.matchMedia('(max-width: 900px)');
+const sideOn = () => smallQ.matches ? st.sideM === true : st.sideOpen;
+function applyRail() {
+  const open = sideOn();
+  $('#deskwrap').classList.toggle('noside', !open);
+  document.querySelectorAll('#rail button').forEach(b => { const on = open && b.dataset.rail === st.rail; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  if (hasMod('Rail')) { if (open && st.page === 'desk') Rail.show(st.rail); else Rail.hide(); }
+}
+function openRail(name) {
+  if (!RAILS.includes(name)) return;
+  const open = !(sideOn() && st.rail === name);
+  if (smallQ.matches) st.sideM = open; else st.sideOpen = open;
+  if (open) st.rail = name;
+  applyRail(); st.version++; savePrefs();
+}
+smallQ.addEventListener('change', () => { if (st.cfg) applyRail(); });
 function maximize(kind) {
   const solo = kind === 'main' ? 'main' : kind;
   if (st.layout === solo) st.layout = st.prevLayout && st.prevLayout !== solo ? st.prevLayout : '3';
@@ -329,8 +332,7 @@ function createPanels() {
   ['main', 'liq', 'vp'].forEach(k => { const el = document.createElement('section'); desk.appendChild(el); panels.push(new Panel(el, k)); });
   const g = document.createElement('section'); g.id = 'mtfGrid'; g.className = 'mtf hide'; desk.appendChild(g); MTF.init(window.LT, g);
   const tg = document.createElement('section'); tg.id = 'tpoGrid'; tg.className = 'tpo hide'; desk.appendChild(tg); TPO.init(window.LT, tg);
-  const gg = document.createElement('section'); gg.id = 'gexGrid'; gg.className = 'gexv hide'; desk.appendChild(gg); if (hasMod('GEXV')) GEXV.init(window.LT, gg); else gg.innerHTML = modMissing('GEX', 'gex.js');   // V40 : onglet GEX
-  const qg = document.createElement('section'); qg.id = 'quantGrid'; qg.className = 'quantv hide'; desk.appendChild(qg); if (hasMod('QUANTV')) QUANTV.init(window.LT, qg); else qg.innerHTML = modMissing('Quant', 'qtab.js');   // V45 : onglet Quant
+  const gg = document.createElement('section'); gg.id = 'gexGrid'; gg.className = 'gexv hide'; desk.appendChild(gg); if (hasMod('GEXV')) GEXV.init(window.LT, gg); else gg.innerHTML = modMissing('Gamma', 'gex.js');   // V40 : vue Gamma
   let sr = false, sx = false;
   panels.forEach(p => {
     p.chart.timeScale().subscribeVisibleLogicalRangeChange(r => {
@@ -430,291 +432,11 @@ function liveRender() {                                          // appele a cha
     live.barDirty = false;
   }
   if (live.dirty) {
-    const t = fmtP(live.price), lp = $('#ladderPrice');
-    if ($('#price').textContent !== t) $('#price').textContent = t;
-    if (lp && lp.textContent !== t) lp.textContent = t;
-    if (Date.now() - live.panelT > 1000) { live.panelT = Date.now(); live.dirty = false; liveDistances(d); }
+    live.dirty = false;
+    const t = fmtP(live.price), el = document.querySelector('#instTabs button.on .pp');
+    if (el && el.textContent !== t) el.textContent = t;
+    if (hasMod('Rail')) Rail.onPrice(live.price);
   }
-}
-
-// ---------- panneaux ----------
-function zoneDist(z, d, p) {
-  if (z.side === 'in') return 'le prix est dans la zone';
-  const edge = z.side === 'above' ? z.lo - p : z.hi - p;
-  return fmtPct(edge / p * 100) + ' · ' + num(Math.abs(edge) / d.atr, 1) + ' ATR';
-}
-function liveDistances(d) {
-  const p = livePrice(d), zs = byId(d.zones);
-  document.querySelectorAll('#ladder [data-zd]').forEach(el => { const z = zs[el.dataset.zd]; if (z) el.textContent = zoneDist(z, d, p); });
-  document.querySelectorAll('#pools [data-pd]').forEach(el => { const q = d.liquidity.pools[+el.dataset.pd]; if (q) el.textContent = fmtPct((q.price / p - 1) * 100); });
-  const lp = $('#ladderPrice'); if (lp) lp.textContent = fmtP(p);
-}
-function probLine(z) {
-  const p = z.prob;
-  if (!p) return '<span class="prob muted">probabilités : calcul en cours…</span>';
-  const parts = [];
-  if (z.side !== 'in') parts.push(`<span class="pr">${pr(p.reach['24'])}</span> d'y aller en 24 h`);
-  if (p.bounce && p.bounce.n) parts.push(`si touchée : rebond <span class="pr">${pr(p.bounce.p)}</span>${edgeChip(edgeOf(p.bounce, p.base))}`);
-  return `<span class="prob">${parts.join(' · ')}</span>`;
-}
-function zoneRow(z, d) {
-  const lv = byId(d.levels);
-  const names = z.members.map(i => lv[i]).filter(Boolean).sort((a, b) => a.price - b.price).map(m => m.name);
-  const ar = z.side === 'above' ? '<span class="ar up">▲</span>' : z.side === 'below' ? '<span class="ar dn">▼</span>' : '<span class="ar inz">◆</span>';
-  const g = z.grade != null ? z.grade : z.score, dots = `<b title="Note sur 14 : ${esc((z.gradeParts || []).map(p => p.name + ' ' + p.pts).join(', '))}">${g}/14</b>`;
-  const sel = st.sel && st.sel.type === 'zone' && st.sel.id === z.id ? ' sel' : '';
-  const ess = (z.grade || 0) >= (st.minGrade || 9);                                     // V28 : dessinée sur le graphique (note au moins égale au seuil)
-  return `<div class="row${ess ? '' : ' weak'}${sel}" data-zone="${z.id}">${ar}<span class="nm" title="${esc(names.join(' + '))}">${ess ? '<b class="amb" title="Note au moins égale au seuil : dessinée sur le graphique">★</b> ' : ''}${esc(names.join(' + '))}</span>` +
-    `<span class="pv" title="${z.key != null ? `prix clé (médiane pondérée des niveaux) ${fmtP(z.key)} · cœur ${fmtP(z.core[0])} – ${fmtP(z.core[1])}` + (z.vpoc ? ` · prix le plus échangé ${fmtP(z.vpoc)}` : '') : ''}">${fmtP(z.key != null ? z.key : z.mid)}</span><span class="sub"><span data-zd="${z.id}">${zoneDist(z, d, livePrice(d))}</span><span class="dots">${dots}</span>${z.hasMagnet ? ' · plus grosse poche' : ''}` +
-    probLine(z) + '</span></div>';
-}
-function renderLadder(d) {
-  const zs = byId(d.zones);
-  let h = '';
-  d.ladder.above.forEach(i => h += zoneRow(zs[i], d));
-  d.ladder.inside.forEach(i => h += zoneRow(zs[i], d));
-  h += `<div class="pricerow"><span>PRIX</span><span id="ladderPrice">${fmtP(livePrice(d))}</span></div>`;
-  d.ladder.below.forEach(i => h += zoneRow(zs[i], d));
-  if (!d.zones.length) h = '<div class="muted">Aucune confluence pour l\'instant.</div>' + h;
-  $('#ladder').innerHTML = h;
-  $('#confHint').textContent = `${d.zones.length} zones · note sur 14 · ★ = dessinée (au moins ${st.minGrade || 9}/14)`;
-}
-function renderPools(d) {
-  const q = d.liquidity, pools = q.pools;
-  let h = '';
-  [...pools].sort((a, b) => b.price - a.price).forEach(p => {
-    const i = pools.indexOf(p), dist = (p.price / livePrice(d) - 1) * 100, c = p.side === 'long' ? UP : DN;
-    const sel = st.sel && st.sel.type === 'pool' && st.sel.id === i ? ' sel' : '';
-    h += `<div class="row${sel}" data-pool="${i}"><span class="ar" style="color:${c}">${p.side === 'long' ? '▼' : '▲'}</span>` +
-      `<span class="nm">${rankTag(p)}${p.side === 'long' ? 'longs' : 'shorts'} · ${usdFmt(p.size * p.price)}</span><span class="pv">${fmtP(p.price)}</span>` +
-      `<span class="sub"><span data-pd="${i}">${fmtPct(dist)}</span> · ${impLine(p)}${p.reach ? ' · <span class="pr">' + pr(p.reach['24']) + '</span> d\'y aller en 24 h' : ''}${impBar(p, c)}</span></div>`;
-  });
-  if (!pools.length) h = '<div class="muted">Aucune poche assez forte dans la fenêtre.</div>';
-  else h += '<div class="muted" style="font-size:11px;margin-top:4px">Barre : <span style="color:' + UP + '">taille</span> · <span class="amb">confluences</span> · <span style="color:#9fb4ff">fraîcheur</span>. N°1 = la plus importante de son côté (même rang en 15 min, 1 h ou 4 h). Clique une poche pour le détail.</div>';
-  const tot = q.sumLong + q.sumShort, up = tot ? q.sumShort / tot * 100 : 50;
-  h += `<div class="imb"><i style="width:${up}%;background:${DN}"></i><i style="width:${100 - up}%;background:${UP}"></i></div>` +
-    `<div class="muted" style="font-size:11px">au-dessus ${up.toFixed(0)} % · en dessous ${(100 - up).toFixed(0)} % · ${q.total} poches détectées → ${pools.length} retenues</div>`;
-  $('#pools').innerHTML = h;
-}
-function renderPricePools(d) {
-  const el = $('#pricePools'); if (!el) return;
-  const ps = (d.liquidity.pricePools || []).slice().sort((a, b) => b.price - a.price), px = livePrice(d);
-  const all = d.liquidity.pricePools || [];
-  el.innerHTML = ps.length ? ps.map(p => {
-    const c = p.side === 'long' ? UP : DN, dist = (p.price / px - 1) * 100, k = all.indexOf(p);
-    const sel = st.sel && st.sel.type === 'ppool' && st.sel.id === k ? ' sel' : '';
-    return `<div class="row${sel}" data-ppool="${k}"><span class="ar" style="color:${c}">${p.side === 'long' ? '▼' : '▲'}</span><span class="nm">${rankTag(p)}${esc(p.src)}</span><span class="pv">${fmtP(p.price)}</span>` +
-      `<span class="sub">${fmtPct(dist)} · ${impLine(p)}${impBar(p, c)}</span></div>`;
-  }).join('') : '<div class="muted">Aucun plus haut / plus bas notable dans la fenêtre.</div>';
-}
-function renderPools2(d) {
-  const el = $('#pools2'); if (!el) return;
-  const ps = d.liquidity.pools.map((p, i) => ({p, i})).sort((a, b) => impOf(b.p) - impOf(a.p) || b.p.size * b.p.price - a.p.size * a.p.price);
-  el.innerHTML = ps.length ? ps.map(({p, i}) => {
-    const c = p.side === 'long' ? UP : DN, sel = st.sel && st.sel.type === 'pool' && st.sel.id === i ? ' sel' : '';
-    return `<div class="row${sel}" data-pool="${i}"><span class="ar" style="color:${c}">${p.side === 'long' ? '▼' : '▲'}</span><span class="nm">${rankTag(p)}${p.side === 'long' ? 'longs' : 'shorts'} · ${usdFmt(p.size * p.price)}</span><span class="pv">${fmtP(p.price)}</span>` +
-      `<span class="sub"><span data-pd="${i}">${fmtPct((p.price / livePrice(d) - 1) * 100)}</span> · ${impLine(p)}${p.reach ? ' · <span class="pr">' + pr(p.reach['24']) + '</span> d\'y aller en 24 h' : ''}${impBar(p, c)}</span></div>`;
-  }).join('') : '<div class="muted">Aucune poche assez forte dans la fenêtre.</div>';
-}
-function renderLqLegend() {
-  $('#lqLegend').innerHTML = `<div class="lgrow"><span class="lgbar" style="background:linear-gradient(90deg,transparent,#ff6b6b)"></span>Liquidations de <b>shorts</b> estimées (au-dessus du prix)</div>` +
-    `<div class="lgrow"><span class="lgbar" style="background:linear-gradient(90deg,transparent,#3ddc97)"></span>Liquidations de <b>longs</b> estimées (sous le prix)</div>` +
-    `<div class="lgrow"><span style="display:inline-block;width:12px;height:12px;transform:rotate(45deg);background:#3ddc97;margin:0 29px 0 4px"></span>Poche <b>balayée</b> (taille ~ part du total)</div>` +
-    `<div class="lgrow"><span style="display:inline-block;width:14px;height:14px;border-radius:50%;border:2px solid #ff6b6b;background:#ff6b6b55;margin:0 27px 0 3px"></span>Liquidation <b>réelle</b> (Binance, taille ~ montant)</div>` +
-    `<div class="note">Une colonne = une heure. Plus c'est lumineux, plus la poche est grosse. Les poches sont estimées à partir de l'Open Interest : elles montrent où les positions récentes seraient liquidées, pas des liquidations connues. Survole la carte pour lire une bande.</div>`;
-}
-function renderLqReal() {
-  const el = $('#real'), r = st.liqs;
-  if (!r) { el.textContent = 'Chargement…'; return; }
-  if (!r.live) { el.innerHTML = '<div class="muted">Flux temps réel indisponible (mode simulé ou désactivé).</div>'; return; }
-  const sm = r.summary || {}, row = (lab, v) => { const t = (v.long + v.short) || 1;
-    return `<tr><td>${lab}</td><td class="r up">${usdFmt(v.long)}</td><td class="r dn">${usdFmt(v.short)}</td><td style="width:34%"><div class="imb" style="margin:0"><i style="width:${v.long / t * 100}%;background:${UP}"></i><i style="width:${v.short / t * 100}%;background:${DN}"></i></div></td><td class="r muted">${v.n}</td></tr>`; };
-  const feed = r.status && r.status.liqs;
-  el.innerHTML = `<table class="t"><tr><th></th><th class="r">Longs</th><th class="r">Shorts</th><th></th><th class="r">n</th></tr>${row('1 h', sm['1h'] || {long: 0, short: 0, n: 0})}${row('4 h', sm['4h'] || {long: 0, short: 0, n: 0})}${row('24 h', sm['24h'] || {long: 0, short: 0, n: 0})}</table>` +
-    `<div class="note">Liquidations <b>réelles</b> vues par ton terminal (Binance ne publie que la plus grosse par seconde, et seulement depuis que le terminal tourne). Vert = positions longues liquidées, rouge = positions courtes.</div>` +
-    `<div class="sect">Dernières</div>` + (r.events.length ? r.events.slice(-14).reverse().map(e => `<div class="alert"><time>${new Date(e.t).toLocaleTimeString('fr-FR')}</time><span class="${e.side === 'long' ? 'up' : 'dn'}">${e.side === 'long' ? 'long' : 'short'} liquidé</span> ${usdFmt(e.usd)} à ${fmtP(e.price)}</div>`).join('') : '<div class="muted">Aucune liquidation depuis l\'ouverture du terminal.</div>') +
-    `<div class="note">Flux : ${feed && feed.connected ? '<span class="up">connecté</span>' : '<span class="dn">déconnecté</span>'}${feed && feed.error ? ' · ' + esc(feed.error) : ''}</div>`;
-  $('#realHint').textContent = feed && feed.connected ? 'en direct' : 'hors ligne';
-}
-function reachBlock(reach, what) {
-  if (!reach) return '';
-  return `<div class="sect">Chance que le prix ${what}</div><div class="reach">` + ['4', '24', '72'].map(H =>
-    `<span class="muted">${H} h</span><div class="bar"><i style="width:${Math.round((reach[H] || 0) * 100)}%;background:${AMB}"></i></div><span class="pr" style="text-align:right">${pr(reach[H])}</span>`).join('') + '</div>';
-}
-function statLine(s, b, label) {
-  if (!s || !s.n) return `<div class="note">${label} : pas assez d'historique.</div>`;
-  return `<div class="verdict">${label} : rebond <b>${pr(s.p)}</b> <span class="muted">(${pr(s.lo)}–${pr(s.hi)}, ${s.n} tests)</span>` +
-    `${b && b.n ? ` · hasard ${pr(b.p)}` : ''} ${edgeChip(edgeOf(s, b))}</div>`;
-}
-function defNote() {
-  const s = st.data && st.data.stats;
-  const k = s && s.ready ? num(s.k, 1) : '1,5', H = s && s.ready ? s.horizon : 24;
-  return `<div class="note">Rebond = dans les ${H} h après le contact, le prix s'éloigne de ${k} ATR (1h) du bon côté avant de casser de ${k} ATR. ` +
-    `Mesuré sur l'historique de ${esc(st.symbol || '')}. « Hasard » = niveaux tirés au sort : s'il fait pareil, le niveau n'apporte rien.</div>`;
-}
-// Detail de l'importance (V14) : decomposition, fraicheur, confluences et ce que la mesure sur l'historique en dit.
-function impDetail(p, kind) {
-  const i = p.imp; if (!i) return `<div class="note">${ageTxt(p)}</div>`;
-  const c = p.side === 'long' ? UP : DN, part = (t, v, mx, col, sub) => `<div class="improw"><span>${t}</span><div class="bar"><i style="width:${Math.round(v / mx * 100)}%;background:${col}"></i></div><b>${num(v, 0)}/${mx}</b><small class="muted">${sub}</small></div>`;
-  const conf = (i.conf || []).map(x => `<li>${esc(x.what)} <span class="muted">(${esc(x.name)})</span> · ${fmtP(x.price)} <span class="muted">+${num(x.w, 0)}</span></li>`).join('');
-  return `<div class="sect">Importance <b>${i.score}/100</b> · ${esc(i.grade)}${p.rank ? ` · <b class="${p.rank === 1 ? 'amb' : ''}">N°${p.rank}</b> ${sideWord(p)} du prix` : ' · hors de la fenêtre 1 h (pas de rang)'}</div>` +
-    part('Taille', i.parts.size, 50, c, kind === 'liq' ? 'montant face à la plus grosse poche de la fenêtre 1 h' : 'force du niveau') +
-    part('Confluences', i.parts.conf, 30, AMB, i.nConf ? i.nConf + ' niveau' + (i.nConf > 1 ? 'x' : '') + ' d\'autres sources à moins de 0,3 ATR 1 h' : 'aucun niveau d\'une autre source autour') +
-    part('Fraîcheur', i.parts.age, 20, '#9fb4ff', ageTxt(p) + (i.maturity ? ' (' + esc(i.maturity) + ')' : '')) +
-    (conf ? `<ul class="impconf">${conf}</ul>` : '') +
-    `<div class="note"><b>Ce que dit la mesure</b> (BTC 2014-2026, 26 552 premiers contacts de plus hauts / plus bas, page Backtest → rapport « poches ») : au premier contact, une poche se retourne un peu plus souvent qu'un niveau au hasard (+2,8 points contre +0,6), surtout si elle a <b>moins de 24 h</b> ; après 10 jours, plus d'effet mesurable. Les confluences n'ajoutent presque rien au retournement, mais <b>plus il y en a, moins le prix va jusqu'à la poche</b> (il s'arrête avant). Aucune poche n'attire le prix plus que sa distance ne le prévoit.${kind === 'liq' ? ' Les poches estimées par l\'intérêt ouvert (29 jours d\'historique) ne sont pas testables : mêmes règles par prudence.' : ''}</div>`;
-}
-function renderDetail(d) {
-  const el = $('#detail'), s = st.sel;
-  if (!s) { el.className = 'muted'; el.textContent = 'Rien de sélectionné.'; return; }
-  el.className = '';
-  const lv = byId(d.levels);
-  const base = d.stats && d.stats.ready ? d.stats.family['Hasard (témoin)'] : null;
-  if (s.type === 'zone') {
-    const z = byId(d.zones)[s.id]; if (!z) { el.textContent = 'Zone disparue.'; return; }
-    const ar = {above: '▲', below: '▼', in: '◆'}[z.side];
-    const rows = z.members.map(i => lv[i]).filter(Boolean).sort((a, b) => a.price - b.price).map(m => {
-      const f = m.famStat;
-      return `<tr title="${esc(explain(m.name))}"><td><span class="chip" style="background:${levelColor(m)}"></span>${esc(m.name)}${m.pool && m.pool.rank ? ' <b>N°' + m.pool.rank + '</b>' : ''}</td>` +
-        `<td class="muted small">${f && f.n ? 'rebond ' + pr(f.p) + ' (n=' + f.n + ')' : ''}</td><td>${fmtP(m.price)}</td></tr>`;
-    }).join('');
-    const where = {above: 'Zone au-dessus du prix (résistance).', below: 'Zone sous le prix (support).', in: 'Le prix est dans la zone.'}[z.side];
-    const p = z.prob;
-    const bucket = p ? (p.bucket === '3+' ? '3 sources ou plus' : p.bucket + ' sources') : '';
-    const PREC = {fine: 'précise', moyenne: 'moyenne', large: 'large'};
-    const precHtml = z.key != null ? `<div class="sect">Où agir dans la zone</div><table class="t">` +
-      `<tr><td>Prix clé <span class="muted small">(médiane des niveaux, chacun pesé selon son échelle de temps)</span></td><td class="r"><b>${fmtP(z.key)}</b></td></tr>` +
-      `<tr><td>Cœur <span class="muted small">(la moitié centrale du poids des niveaux)</span></td><td class="r">${fmtP(z.core[0])} – ${fmtP(z.core[1])}</td></tr>` +
-      (z.vpoc ? `<tr><td>Prix le plus échangé <span class="muted small">(14 derniers jours, bougies 5 min)</span></td><td class="r">${fmtP(z.vpoc)}</td></tr>` : '') +
-      `<tr><td>Largeur <span class="muted small">(toute la zone / cœur)</span></td><td class="r">${num(z.widthAtr, 2)} / ${num(z.coreAtr, 2)} ATR · ${PREC[z.precision] || '—'}</td></tr></table>` : '';
-    el.innerHTML = `<div><b>${ar} Confluence ${fmtP(z.key != null ? z.key : z.mid)}</b> <span class="muted">${z.side === 'in' ? '' : fmtPct(z.distPct) + ' · ' + num(z.distAtr, 1) + ' ATR · '}note <b>${z.grade != null ? z.grade : z.score}/14</b></span></div>` +
-      ((z.gradeParts || []).length ? `<div class="gparts">${z.gradeParts.map(p => `<span class="pill" title="${esc((p.what || []).join(', '))}">${esc(p.name)} ${p.pts}/2</span>`).join(' ')}</div>` : '') +
-      `<table class="mem">${rows}</table>` + precHtml +
-      (p ? (z.side !== 'in' ? reachBlock(p.reach, `atteigne la zone (${num(p.distAtrH1, 1)} ATR 1h)`) : '') +
-        `<div class="sect">Si le prix touche la zone</div>` + statLine(p.bounce, p.base, `Zones à ${bucket} (${p.side === 'support' ? 'support' : p.side === 'resistance' ? 'résistance' : 'tous'})`) + defNote()
-        : '<div class="note">Probabilités : calcul de l\'historique en cours…</div>') +
-      `<div class="note">${where} Hypothèse non validée.${z.hasMagnet ? ' Contient la plus grosse poche de liquidation de ce côté.' : ''}</div>`;
-  } else if (s.type === 'pool') {
-    const p = d.liquidity.pools[s.id]; if (!p) { el.textContent = 'Poche disparue.'; return; }
-    const dist = (p.price / d.price - 1) * 100, sw = d.sweeps && d.sweeps.stats;
-    el.innerHTML = `<div><b>${p.side === 'long' ? '▼ Liquidations de longs' : '▲ Liquidations de shorts'} ${fmtP(p.price)}</b> ` +
-      `<span class="muted">${fmtPct(dist)} · ${num(Math.abs(p.price - d.price) / d.atr, 1)} ATR</span></div>` +
-      `<div class="note">Fourchette ${fmtP(p.lo)} – ${fmtP(p.hi)} · ${p.size ? 'taille estimée ≈ <b>' + usdFmt(p.size * p.price) + '</b> de positions' : ''}${p.magnet ? ' · la plus grosse de ce côté dans cette vue' : ''}</div>` +
-      impDetail(p, 'liq') +
-      reachBlock(p.reach, 'atteigne la poche') +
-      `<div class="sect">Après un balayage (journal des 30 derniers jours)</div>` + statLine(sw, base, 'Poches balayées') +
-      `<div class="note">Estimation à partir de l'Open Interest : chaque hausse d'OI = nouvelles positions, réparties longs/shorts selon le <b>vrai volume acheteur agressif</b> (taker buy) de la bougie, puis par levier (100x 10 %, 50x 20 %, 25x 30 %, 10x 40 %) ; prix de liquidation = formule isolée + marge 0,4 %. Un niveau disparaît quand le prix le touche ; quand l'OI baisse, tout est réduit d'autant. <b>Proxy, pas de vraies liquidations.</b></div>`;
-  } else if (s.type === 'ppool') {
-    const p = (d.liquidity.pricePools || [])[s.id]; if (!p) { el.textContent = 'Poche disparue.'; return; }
-    el.innerHTML = `<div><b>${p.side === 'long' ? '▼ Ordres d\'arrêt des acheteurs' : '▲ Ordres d\'arrêt des vendeurs'} · ${esc(p.src)} ${fmtP(p.price)}</b> ` +
-      `<span class="muted">${fmtPct((p.price / d.price - 1) * 100)} · ${num(Math.abs(p.price - d.price) / d.atr, 1)} ATR</span></div>` +
-      `<div class="note">${p.side === 'long' ? 'Sous ce creux, les acheteurs ont placé leurs stops' : 'Au-dessus de ce sommet, les vendeurs ont placé leurs stops'} : tout le monde voit ce niveau. Force ${p.score}/100 (mois > semaine > jour > creux ou sommet sur 1 h ; deux extrêmes au même prix comptent plus).</div>` +
-      impDetail(p, 'stops') + (p.reach ? reachBlock(p.reach, 'atteigne ce niveau') : '');
-  } else {
-    const l = lv[s.id]; if (!l) { el.textContent = 'Niveau disparu.'; return; }
-    const side = l.price < d.price ? 'support' : 'résistance';
-    el.innerHTML = `<div><b><span class="chip" style="background:${levelColor(l)}"></span>${esc(l.name)} ${fmtP(l.price)}</b> <span class="muted">${fmtPct(l.distPct)} · ${num(l.distAtr, 1)} ATR</span></div>` +
-      `<div class="note">${esc(explain(l.name))}</div>` +
-      (l.family ? statLine(l.famStat, base, `${esc(l.family)} en ${side}`) + defNote() : '') +
-      `${l.zone ? '<div class="note">Fait partie d\'une confluence (voir la liste).</div>' : ''}`;
-  }
-}
-function renderContext(d) {
-  const c = d.context, el = $('#context');
-  if (!c) return;
-  el.className = '';
-  const sym = d.symbol.replace(/USDT$/, '');
-  const cell = v => `<td class="${v > 0 ? 'up' : v < 0 ? 'dn' : ''}">${sPct(v)}</td>`;
-  let h = '';
-  if (c.regime) h += `<div class="verdict"><b>Régime 4 h :</b> ${esc(c.regime.label)}</div>`;
-  h += `<table class="st"><tr><th></th><th>1 h</th><th>4 h</th><th>24 h</th></tr>` +
-    `<tr><td class="muted">Prix</td>${cell(c.price.d1h)}${cell(c.price.d4h)}${cell(c.price.d24h)}</tr>` +
-    `<tr><td class="muted">Open Interest</td>${cell(c.oi.d1h)}${cell(c.oi.d4h)}${cell(c.oi.d24h)}</tr></table>`;
-  if (c.cvd) {
-    const fmtV = v => v == null ? '-' : (v > 0 ? '+' : '') + Math.round(v).toLocaleString('fr-FR') + ' ' + sym;
-    h += `<div class="sect">CVD (volume agressif acheteur − vendeur)</div><dl class="kv">` +
-      `<dt>4 h</dt><dd class="${c.cvd.d4h > 0 ? 'up' : 'dn'}">${fmtV(c.cvd.d4h)} <span class="muted">(${num(c.cvd.buy4h, 1)} % achats)</span></dd>` +
-      `<dt>24 h</dt><dd class="${c.cvd.d24h > 0 ? 'up' : 'dn'}">${fmtV(c.cvd.d24h)} <span class="muted">(${num(c.cvd.buy24h, 1)} % achats)</span></dd></dl>` +
-      (c.cvd.div ? `<div class="note">⚠ Divergence ${esc(c.cvd.div)}</div>` : '');
-  }
-  h += '<div class="sect">Positionnement</div><dl class="kv">';
-  if (c.funding) {
-    const left = Math.max(0, c.funding.next - Date.now()), hh = Math.floor(left / 3.6e6), mm = Math.floor(left % 3.6e6 / 6e4);
-    h += `<dt>Funding</dt><dd>${sPct(c.funding.now, 4)} <span class="muted">(moy. 7 j ${sPct(c.funding.avg7d, 4)})</span></dd>` +
-      `<dt></dt><dd class="muted small">${esc(c.funding.label)} · prochain dans ${hh} h ${String(mm).padStart(2, '0')}</dd>`;
-  }
-  if (c.basis != null) h += `<dt>Basis perp/index</dt><dd>${sPct(c.basis, 3)}</dd>`;
-  const ls = c.ls || {};
-  if (ls.global) h += `<dt>L/S comptes</dt><dd>${num(ls.global.now)} <span class="muted">(${Math.round(ls.global.long * 100)} % longs${ls.global.d24h != null ? ', 24 h ' + (ls.global.d24h > 0 ? '+' : '') + num(ls.global.d24h) : ''})</span></dd>`;
-  if (ls.top) h += `<dt>L/S top traders</dt><dd>${num(ls.top.now)} <span class="muted">(${Math.round(ls.top.long * 100)} % longs${ls.top.d24h != null ? ', 24 h ' + (ls.top.d24h > 0 ? '+' : '') + num(ls.top.d24h) : ''})</span></dd>`;
-  if (c.coinbase) h += `<dt>Prime Coinbase</dt><dd>${sPct(c.coinbase.premium, 3)} <span class="muted">${esc(c.coinbase.label)}</span></dd>`;
-  h += '</dl>';
-  if (ls.global && ls.top) {
-    const crowd = ls.global.long - ls.top.long;
-    if (Math.abs(crowd) > 0.08) h += `<div class="note">${crowd > 0 ? 'La foule est plus longue que les gros comptes' : 'Les gros comptes sont plus longs que la foule'} (${Math.round(Math.abs(crowd) * 100)} pts d'écart).</div>`;
-  }
-  if (c.liq) h += `<div class="sect">Liquidations estimées encore ouvertes</div>` +
-    `<div class="imb"><i style="width:${c.liq.long}%;background:${UP}"></i><i style="width:${c.liq.short}%;background:${DN}"></i></div>` +
-    `<div class="muted small">longs (sous le prix) ${Math.round(c.liq.long)} % · shorts (au-dessus) ${Math.round(c.liq.short)} % · répartition par vrai volume acheteur sur ${Math.round(c.liq.taker)} % des bougies</div>`;
-  const errs = Object.entries(c.errors || {});
-  if (errs.length) h += `<div class="note">Indisponible pour l'instant : ${errs.map(([k]) => esc(k)).join(', ')}.</div>`;
-  el.innerHTML = h;
-  $('#ctxHint').textContent = d.source === 'simulated' ? 'données simulées' : 'Binance';
-  const rg = $('#regime');
-  const sq = c.squeeze && c.squeeze.state && c.squeeze.state.code !== 'none' ? c.squeeze.state : null;
-  rg.hidden = !c.regime && !sq;
-  if (sq) { rg.textContent = sq.label; rg.title = sq.text; }
-  else if (c.regime) { rg.textContent = c.regime.label; rg.title = 'Régime prix / Open Interest sur 4 h'; }
-}
-function statTable(rows, base, side) {
-  return `<table class="st"><tr><th></th><th>rebond</th><th style="width:42%"></th><th class="n">n</th></tr>` + rows.map(([name, v, cls]) => {
-    const s = v && v[side];
-    return `<tr class="${cls || ''}"><td>${esc(name)}</td><td class="pr">${s && s.n ? pr(s.p) : '-'}</td><td>${ciBar(s, base && base[side])}</td><td class="n">${s ? s.n : 0}</td></tr>`;
-  }).join('') + '</table>';
-}
-function renderStats(d) {
-  const s = d.stats, el = $('#stats');
-  if (!s || !s.ready) { el.className = 'muted'; el.textContent = 'Calcul en cours sur l\'historique 1h (quelques secondes après le chargement)…'; return; }
-  el.className = '';
-  const base = s.family['Hasard (témoin)'], side = st.statSide;
-  const fams = Object.keys(s.family).filter(f => f !== 'Hasard (témoin)').sort((a, b) => ((s.family[b][side] || {}).p || 0) - ((s.family[a][side] || {}).p || 0));
-  const sides = [['all', 'tous'], ['support', 'supports'], ['resistance', 'résistances']];
-  let h = `<div class="seg" id="statSide" style="margin-bottom:6px">${sides.map(([k, l]) => `<button data-side="${k}" class="${k === side ? 'on' : ''}">${l}</button>`).join('')}</div>`;
-  h += '<div class="sect">Par type de niveau</div>' + statTable(fams.map(f => [f, s.family[f]]).concat([['Hasard (témoin)', base, 'base']]), base, side);
-  h += '<div class="sect">Par nombre de sources dans la zone</div>' + statTable([['1 source', s.score['1']], ['2 sources', s.score['2']], ['3 ou plus', s.score['3+']], ['Hasard (témoin)', base, 'base']], base, side);
-  h += '<div class="sect">Selon le flux de la bougie de contact</div><table class="st"><tr><th></th><th>observé</th><th>attendu</th><th>écart</th><th class="n">n</th></tr>' +
-    [['avec', 'acheteurs sur support / vendeurs sur résistance'], ['contre', 'flux dans le sens de la cassure']].map(([k, t]) => {
-      const v = s.flow[k] && s.flow[k][side];
-      if (!v || !v.n) return `<tr><td title="${t}">${k}</td><td colspan="4" class="muted">-</td></tr>`;
-      const gap = (v.p - v.expected) * 100, sig = Math.abs(v.p - v.expected) > (v.hi - v.lo) / 2;
-      return `<tr><td title="${t}">${k === 'avec' ? 'flux avec le rebond' : 'flux contre'}</td><td class="pr">${pr(v.p)}</td><td class="pr muted">${pr(v.expected)}</td>` +
-        `<td class="${sig ? (gap > 0 ? 'up' : 'dn') : 'muted'}">${gap > 0 ? '+' : ''}${num(gap, 1)} pt</td><td class="n">${v.n}</td></tr>`;
-    }).join('') + '</table><div class="note">« Attendu » = ce que donnerait le hasard depuis la clôture de la bougie de contact. Seul l\'écart compte : un écart dans la marge d\'erreur (gris) ne prouve rien.</div>';
-  h += defNote() + `<div class="note">Barre = intervalle de confiance à 90 % · trait orange = hasard. ${s.meta.bars.toLocaleString('fr-FR')} bougies 1h (${new Date(s.meta.from).toLocaleDateString('fr-FR')} → ${new Date(s.meta.to).toLocaleDateString('fr-FR')}), ${s.meta.events.toLocaleString('fr-FR')} contacts.</div>`;
-  el.innerHTML = h;
-  $('#statsHint').textContent = `${d.symbol} · mis à jour ${new Date(s.computedAt * 1000).toLocaleTimeString('fr-FR', {hour: '2-digit', minute: '2-digit'})}`;
-  const sw = d.sweeps, se = $('#sweeps');
-  if (!sw || !sw.recent.length) { se.className = 'muted'; se.textContent = 'Aucun balayage significatif dans le journal (30 derniers jours d\'OI).'; return; }
-  se.className = '';
-  const lab = {bounce: 'rebond', break: 'continuation', open: 'en cours'};
-  se.innerHTML = statLine(sw.stats, base, 'Après balayage') +
-    `<table class="st"><tr><th>quand</th><th>poche</th><th>prix</th><th>part</th><th>suite</th></tr>` + sw.recent.map(e =>
-      `<tr><td class="muted">${timeFr(e.t)}</td><td class="${e.side === 'long' ? 'up' : 'dn'}">${e.side === 'long' ? 'longs' : 'shorts'}</td><td>${fmtP(e.price)}</td>` +
-      `<td>${Math.round(e.frac * 100)} %</td><td><span class="res ${e.result}">${lab[e.result] || e.result}</span></td></tr>`).join('') + '</table>' +
-    '<div class="note">Part = taille de la poche balayée / total des liquidations estimées de ce côté. Rebond = le prix repart dans l\'autre sens après la chasse aux stops.</div>';
-}
-async function renderAlerts() {
-  try {
-    const a = await api('/api/alerts');
-    $('#alertHint').textContent = a.telegram ? 'Telegram actif' : 'Telegram non configuré';
-    const rule = st.cfg ? `Règle : score ≥ ${st.cfg.alertMinScore} à moins de ${st.cfg.alertMaxDistAtr} ATR (${st.cfg.alertTf}), puis « approche » à 0,5 ATR.` : '';
-    const setup = a.telegram ? '' : '<div class="verdict">Les alertes ne partent que dans la console. <button data-open-settings>Configurer Telegram</button></div>';
-    $('#alerts').className = '';
-    $('#alerts').innerHTML = setup + (a.log.length ? a.log.slice(0, 20).map(e => {
-      const t = new Date(e.t * 1000).toLocaleString('fr-FR', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'});
-      return `<div class="alert" title="${esc(e.text)}"><time>${t}</time>${e.sent ? '✓' : '✗'} ${esc(e.text.split('\n')[0])}</div>`;
-    }).join('') : '<div class="muted">Aucune alerte pour l\'instant.</div>') + `<div class="note">${rule}</div>`;
-  } catch (e) { /* silencieux */ }
 }
 
 // ---------- selection ----------
@@ -722,8 +444,7 @@ function select(sel) {
   st.sel = sel; st.version++;
   if (st.data) {
     panels.forEach(p => p.rebuildLines());
-    renderLadder(st.data); renderPools(st.data); renderPricePools(st.data); renderPools2(st.data); renderDetail(st.data);
-    const d2 = $('#detail2'); if (d2) { d2.className = $('#detail').className; d2.innerHTML = $('#detail').innerHTML; }
+    if (hasMod('Rail')) Rail.onSelect(sel);
   }
 }
 document.addEventListener('click', e => {
@@ -740,13 +461,13 @@ function banner(kind, html) {
   b.className = kind; b.hidden = false;
   if (b.innerHTML !== html) b.innerHTML = html;
 }
-const NEED_API = 68;                                                   // adresses /api attendues par ces pages (V17 : /api/tpo, V18 : /api/macroweek, V19 : TPO enrichi, V20 : TPO semaine et mois, V21 : absorptions, V24 : fiche détaillée des idées /api/history/trade, V24.2 : diagnostic Telegram /api/telegram/diagnose, V25 : /api/macromonth, V25.1 et V25.2 : idées dans l'autre sens et leur réglage, V25.3 : état d'envoi de chaque configuration, V26 : gamma des options BTC, V28 : heatmap du carnet /api/heatmap, V35 : funding dans /api/indicators, V37 : positions, delta en dollars, CVD spot, funding pondéré, V38 : gamma par échéance et par bourse dans /api/state, V39 : /api/sizeflow, V40 : /api/gex, V40.1 : historique du flux par taille, V42 : prix sous 0,01 $ (PUMP), V43 : repères des sous-fenêtres, V44 : /api/cexflow, liquidations et gros ordres des bourses, V45 : /api/quant, moteur exact, V46 : états allégés (« v », « same », « tail »), V47 : carte des liquidations depuis 2021, V48 : comptant contre perpétuels dans /api/quant, V49 : démarrage qui réessaie, V50 : /api/profiles, profils longs et delta par prix, V51 : baleines des options et variations de l'intérêt ouvert dans /api/quant, V52 : assistant avec les outils du terminal, « focus » et « progress » dans /api/chat, V53 : fenêtres sous le graphique dans leurs propres graphiques, V54 : unité de temps 3 minutes, V55 : liquidations par bougie dans /api/indicators, V56 : levier, stops et baleines détaillées dans /api/quant, V57 : colonnes sans photo dans /api/heatmap, V58 : outils de dessin, même niveau pour que la page et le terminal aillent ensemble, V59 : VWAP glissants dans /api/tpo, V60 : positions longue et courte dans les dessins, même niveau pour que la page et le terminal aillent ensemble, V61 : VWAP ancrés avec bandes dans /api/series, V62 : chiffres des positions au double-clic, même niveau pour que la page et le terminal aillent ensemble, V63 : VWAP ancré de l'année d'il y a trois ans dans /api/series, V64 : suivi du trade sur les positions dessinées, même niveau pour que la page et le terminal aillent ensemble, V65 : /api/etf, flux des ETF, V66 : comptant contre perpétuels à court terme (drivers) dans /api/quant, V67 : /api/spotprofiles, profils du comptant, V68 : règle mesurée dans le journal des idées (« solo », « until ») et version publiée dans /api/update)
+const NEED_API = 69;                                                   // niveau d'interface attendu du programme (server.py, API_LEVEL) : le détail par version est dans README.md
 const LAUNCHER = /Mac/.test(navigator.platform || navigator.userAgent) ? 'Lancer-Terminal-Mac.command' : 'Lancer-Terminal-Windows.bat';
 const serverOld = () => !!st.cfg && !(st.cfg.api >= NEED_API);
 function updateBanner(d) {
   const c = st.cfg;
   if (!c) return;
-  if (serverOld()) banner('bad', `<span>⚠ Le <b>programme</b> du terminal qui tourne sur ton PC est une <b>ancienne version</b> : les nouvelles pages sont arrivées, mais pas le moteur (la vue TPO et le bilan macro, entre autres, ne peuvent pas marcher). ` +
+  if (serverOld()) banner('bad', `<span>⚠ Le <b>programme</b> du terminal qui tourne sur ton PC est une <b>ancienne version</b> : les nouvelles pages sont arrivées, mais pas le moteur. ` +
     `<b>Ferme la fenêtre noire « Liq Terminal »</b> (ou Ctrl+C dedans), puis relance <b>${LAUNCHER}</b>.</span>`);
   else if (st.stale) banner(c.supervised ? 'warn' : 'bad', c.supervised ? '<span>Nouvelle version copiée dans le dossier du terminal : redémarrage automatique en cours…</span>'
     : `<span>⚠ Une <b>nouvelle version</b> a été copiée dans le dossier du terminal : <b>ferme la fenêtre noire « Liq Terminal »</b> puis relance <b>${LAUNCHER}</b> pour l'utiliser.</span>`);
@@ -756,17 +477,15 @@ function updateBanner(d) {
   else banner(null);
 }
 function header(d) {
-  $('#price').textContent = fmtP(livePrice(d));
-  $('#atr').textContent = `ATR ${st.tf} ${d.price && d.price < 1 && d.atr != null ? d.atr.toFixed(pxDec(d.price)).replace('.', ',') : fmtP(d.atr)} (${num(d.atrPct)} %)`;   // V42 : mêmes décimales que le prix
   const sb = $('#srcBadge');
-  sb.textContent = d.source === 'simulated' ? 'DONNÉES SIMULÉES' : 'BINANCE';
+  sb.textContent = d.source === 'simulated' ? 'Données simulées' : 'Binance';
   sb.className = 'badge ' + (d.source === 'simulated' ? 'warn' : 'ok');
   const tb = $('#tgBadge'), ts = (st.cfg && st.cfg.telegramState) || {};
-  tb.textContent = ts.error ? 'TELEGRAM ERREUR' : st.cfg && st.cfg.telegram ? 'TELEGRAM ON' : 'TELEGRAM OFF';
+  tb.textContent = ts.error ? 'En erreur' : st.cfg && st.cfg.telegram ? 'Actif' : 'Non configuré';
   tb.className = 'badge ' + (ts.error ? 'bad' : st.cfg && st.cfg.telegram ? 'ok' : '');
-  tb.title = (ts.reason || 'Configurer Telegram dans les réglages') + ' — clique pour le diagnostic.';
+  tb.title = (ts.reason || 'Configurer Telegram dans les réglages') + ' : clique pour le diagnostic.';
   const age = Math.max(0, Math.round(Date.now() / 1000 - d.lastUpdate));
-  $('#status').textContent = d.error ? 'erreur' : `niveaux : il y a ${age} s`;
+  $('#status').textContent = d.error ? 'erreur' : `à jour, il y a ${age} s`;
   $('#status').className = d.error ? 'bad' : 'muted';
   updateBanner(d);
 }
@@ -789,15 +508,15 @@ function pushBars(d) {
   const all = d.candles[d.candles.length - 1];
   st.lastBarObj = {time: all[0], open: all[1], high: all[2], low: all[3], close: all[4]};
   if (live.bar && live.bar.time === st.lastBarObj.time) st.lastBarObj = {...live.bar};
-  if (reset) setTimeout(() => { panels.forEach(p => p.visible() && p.resetView()); }, 150);
+  if (reset) { document.body.classList.remove('swap'); setTimeout(() => { panels.forEach(p => p.visible() && p.resetView()); }, 150); }
 }
 function apply(d) {
   if (d.liquidity && d.liquidity.extraPools && d.liquidity.extraPools.length) d.liquidity.pools = d.liquidity.pools.concat(d.liquidity.extraPools);   // N°1 et N°2 hors de la liste (affichage seul)
   st.data = d;
   if (d.now) st.clockOff = d.now - Date.now();
   pushBars(d); header(d); panels.forEach(p => p.rebuildLines());
-  renderLadder(d); renderPools(d); renderPricePools(d); renderPools2(d); renderDetail(d); renderContext(d); renderStats(d);
-  Desk.renderLegend();
+  if (hasMod('Rail')) Rail.onData(d);
+  Desk.renderLegend(); Desk.renderTabs();
   st.version++;
 }
 // V46 : recolle les dernières bougies reçues à l'historique déjà affiché (même longueur qu'avant) ; null s'il manque des bougies entre les deux
@@ -856,25 +575,29 @@ function setTf(tf) {
   st.tf = tf; Desk.rememberTf(tf);
   document.querySelectorAll('#tfs button').forEach(x => x.classList.toggle('on', x.dataset.tf === tf));
   if (!changed) return;
-  st.sel = null; st.data = null; st.series = null; st.vpd = null; st.bookHeat = null; st.liqMap = null; st.ind = null; poll(); refreshAll();
+  st.sel = null; st.data = null; st.series = null; st.vpd = null; st.bookHeat = null; st.liqMap = null; st.ind = null; document.body.classList.add('swap'); poll(); refreshAll();
 }
 function resetSymbolData() {
+  document.body.classList.add('swap');                                   // V69 : l'ancien graphique s'efface en attendant les bougies de la nouvelle paire
   st.flow = null;
   st.sel = null; st.data = null; st.heat = null; st.liqs = null; st.an = null; st.series = null; st.vpd = null; st.key = null; st.sig = null; st.planKey = null; st.planSig = ''; st.plans = [];
   st.bookHeat = null; st.liqMap = null; st.ind = null;
 }
 function buildControls(cfg) {
   st.cfg = cfg;
-  if ($('#verTag')) $('#verTag').textContent = ` · Terminal V${cfg.version || '?'}`;      // V58.1 : version installée, visible en bas de page
+  if ($('#verTag')) $('#verTag').textContent = `V${cfg.version || '?'}`;      // V58.1 : version installée (menu d'état, en haut)
   if (!st.symbol && st.instTab && cfg.symbols.includes(st.instTab)) st.symbol = st.instTab;     // V28 : on reprend sur l'onglet d'instrument quitté
   if (!cfg.symbols.includes(st.symbol)) st.symbol = cfg.symbols[0];
   const sel = $('#symbol'); sel.innerHTML = cfg.symbols.map(s => `<option${s === st.symbol ? ' selected' : ''}>${s}</option>`).join('');
   sel.onchange = () => {
     st.symbol = sel.value; st.instTab = st.symbol; st.layout = Desk.wsOf(st.symbol).layout || 'main';      // V28 : chaque instrument garde sa vue
-    resetSymbolData(); Desk.apply(); applyLayout(); liveConnect(); cbConnect(); poll(); pollAnalysis(); refreshAll(); pollOverview(); pollSignals(); reloadSideTab(); MTF.refresh(); TPO.refresh();
+    resetSymbolData(); Desk.apply(); applyLayout(); liveConnect(); cbConnect(); poll(); pollAnalysis(); refreshAll(); pollPrices(); pollSignals(); MTF.refresh(); TPO.refresh();
+    if (st.page === 'quant' && hasMod('QUANTV')) QUANTV.refresh();
   };
-  if (!st.instTab || (st.instTab !== 'PAIR' && !cfg.symbols.includes(st.instTab))) st.instTab = st.symbol;
-  st.layout = st.instTab === 'PAIR' && cfg.symbols.length >= 2 ? 'pair' : (Desk.wsOf(st.symbol).layout || 'main');
+  if (st.instTab === 'PAIR' && cfg.symbols.length >= 2) Desk.wsOf(st.symbol).layout = 'pair';      // V69 : « BTC + SOL » est une vue comme les autres
+  st.instTab = st.symbol;
+  Desk.tidy69();
+  st.layout = Desk.wsOf(st.symbol).layout || 'main';
   const vt = Desk.isView(st.layout) ? Desk.curSet().tf : null;                    // la vue reprend son unité de temps
   if (vt && cfg.tfs.includes(vt)) st.tf = vt;
   Desk.renderTabs();
@@ -886,68 +609,99 @@ function buildControls(cfg) {
   if (cfg.cbWs && (!cb.ws || cb.sym !== st.symbol)) cbConnect();
 }
 
-// ---------- onglets du panneau de droite ----------
-function showPane(name) {
-  st.tab = name;
-  document.querySelectorAll('#side .pane').forEach(p => p.hidden = p.dataset.pane !== name);
-  document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x.dataset.tab === name));
-  try { localStorage.setItem('liqTab', name); } catch (err) { /* stockage indisponible */ }
-  if (name === 'liquidity') { pollLiqs(); renderLqReal(); }
-  if (name === 'vp') pollVP();
-  if (name === 'mine') Strategy.show();
-  if (name === 'lecture') Lecture.show();
-}
-// onglets detailles (contexte, stats, liquidite, profils, alertes) : caches par defaut, un bouton les affiche
-function reloadSideTab() { if (st.tab === 'lecture') Lecture.show(); else if (st.tab === 'mine') Strategy.show(); }
-const EXPERT_TABS = ['context', 'stats', 'liquidity', 'vp', 'alerts'];
-function applyExpert() {
-  document.querySelectorAll('#tabs button[data-expert], #sidebar a[data-expert], #anTabs button[data-expert]').forEach(b => { b.hidden = !st.expert; });
-  const nt = $('#navExpertTxt'); if (nt) nt.textContent = 'Mode détaillé : ' + (st.expert ? 'oui' : 'non');
-  const more = $('#tabMore'); if (more) { more.textContent = st.expert ? 'Détails ▴' : 'Détails ▾'; more.classList.toggle('on', st.expert); }
-  if (!st.expert && EXPERT_TABS.includes(st.tab)) showPane('lecture');
-}
-const toggleExpert = () => { st.expert = !st.expert; applyExpert(); savePrefs(); };
-$('#tabMore').onclick = toggleExpert;
-$('#navExpert').onclick = e => { e.preventDefault(); toggleExpert(); };
-$('#tabs').onclick = e => { const b = e.target.closest('button[data-tab]'); if (b) showPane(b.dataset.tab); };
-$('#stats').addEventListener('click', e => {
-  const b = e.target.closest('button[data-side]'); if (!b) return;
-  st.statSide = b.dataset.side; if (st.data) renderStats(st.data);
-});
-
-// ---------- workspace : pages, menu lateral, mise en page ----------
-const PAGES = {desk: 'Desk', overview: 'Overview', signals: 'Idées de trade', history: 'Historique', backtest: 'Backtest', analysis: 'Analyse'};
-const SUBS = {macro: 'Macro', synth: 'Biais & probabilités', dom: 'Dominance BTC / alts'};
-const OLD_SUBS = {week: 'macro', month: 'macro', plan: 'macro', lex: 'macro'};            // V27 : anciennes pages (favoris) -> Macro
+// ---------- V69 : cinq pages (barre du haut), panneau de droite, barre du graphique ----------
+const PAGES = {desk: 'Graphique', quant: 'Quant', macro: 'Macro', ideas: 'Idées', backtest: 'Backtest'};
+const OLD_PAGES = {overview: 'ideas', signals: 'ideas', history: 'ideas', analysis: 'macro'};           // adresses et pages retenues d'avant la V69
+const PAGE_MOD = {quant: ['QUANTV', 'quantBox', 'qtab.js'], macro: ['Macro', 'macroBox', 'macro.js'], ideas: ['Ideas', 'ideasBox', 'ideas.js'], backtest: ['Backtest', 'btBox', 'backtest.js']};
+const modOf = n => { try { return new Function('return typeof ' + n + ' !== "undefined" ? ' + n + ' : null')(); } catch (e) { return null; } };
 function navigate(page, sub) {
+  if (OLD_PAGES[page]) { page = OLD_PAGES[page]; sub = ''; }
   if (!PAGES[page]) page = 'desk';
-  st.page = page;
-  if (page === 'analysis') st.sub = SUBS[sub] ? sub : OLD_SUBS[sub] || (SUBS[st.sub] ? st.sub : 'macro');
+  st.page = page; st.sub = sub || '';
+  document.body.dataset.page = page;
   document.querySelectorAll('.page').forEach(p => p.hidden = p.dataset.page !== page);
-  document.querySelectorAll('#sidebar a[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === page && (page !== 'analysis' || a.dataset.sub === st.sub)));
-  $('#crumb').textContent = page === 'analysis' ? SUBS[st.sub] : PAGES[page];
-  if (page === 'analysis') Analysis.show(st.sub); else Macro.hide();
-  if (page === 'signals') { pollSignals(); if (st.sig) Signals.render(st.sig); }
-  if (page === 'desk') setTimeout(() => { syncRange(); refreshAll(); }, 60);
-  if (page === 'desk' && st.layout === 'mtf') MTF.show(); else MTF.hide();
-  if (page === 'desk' && st.layout === 'tpo') TPO.show(); else TPO.hide();
-  if (hasMod('GEXV')) { if (page === 'desk' && st.layout === 'gex') GEXV.show(); else GEXV.hide(); }
-  if (hasMod('QUANTV')) { if (page === 'desk' && st.layout === 'quant') QUANTV.show(); else QUANTV.hide(); }
-  if (page === 'overview') pollOverview();
-  if (page === 'backtest') Backtest.show();
-  if (page === 'history') History.show();
-  try { localStorage.setItem('liqPage', page + (page === 'analysis' ? '/' + st.sub : '')); } catch (e) { /* rien */ }
+  document.querySelectorAll('#nav a, #botnav a').forEach(a => { const on = a.dataset.nav === page; a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  const desk = page === 'desk';
+  if (desk) setTimeout(() => { syncRange(); refreshAll(); }, 60);
+  if (desk && st.layout === 'mtf') MTF.show(); else if (desk && st.layout === 'pair') MTF.showPair(st.cfg ? st.cfg.symbols.slice(0, 2) : []); else MTF.hide();
+  if (desk && st.layout === 'tpo') TPO.show(); else TPO.hide();
+  if (hasMod('GEXV')) { if (desk && st.layout === 'gex') GEXV.show(); else GEXV.hide(); }
+  applyRail();
+  Object.entries(PAGE_MOD).forEach(([k, [name]]) => { const m = modOf(name); if (m) { if (k === page) m.show(st.sub); else if (m.hide) m.hide(); } });
+  if (!desk) window.scrollTo(0, 0);
+  try { localStorage.setItem('liqPage', page); } catch (e) { /* rien */ }
 }
 function routeFromHash() {
-  const m = /^#\/([a-z]+)(?:\/([a-z]+))?/.exec(location.hash);
+  const m = /^#\/([a-z]+)(?:\/([a-z0-9]+))?/.exec(location.hash);
   if (m) navigate(m[1], m[2]);
-  else { let saved = null; try { saved = localStorage.getItem('liqPage'); } catch (e) { /* rien */ } const q = (saved || 'desk').split('/'); navigate(q[0], q[1]); }
+  else { let saved = null; try { saved = localStorage.getItem('liqPage'); } catch (e) { /* rien */ } navigate((saved || 'desk').split('/')[0]); }
 }
 window.addEventListener('hashchange', routeFromHash);
-function applySidebar() { document.body.classList.toggle('sbmin', st.sbCollapsed); $('#sbToggle').textContent = st.sbCollapsed ? '»' : '«'; }
-$('#sbToggle').onclick = () => { st.sbCollapsed = !st.sbCollapsed; applySidebar(); savePrefs(); setTimeout(() => { st.version++; }, 250); };
 $('#layouts').onclick = e => { const b = e.target.closest('button[data-layout]'); if (b) { Desk.rememberTf(st.tf); st.layout = b.dataset.layout; Desk.onLayout(st.layout); applyLayout(); } };
-$('#sideToggle').onclick = () => { st.sideOpen = !st.sideOpen; applyLayout(); };
+$('#rail').onclick = e => { const b = e.target.closest('button[data-rail]'); if (b) openRail(b.dataset.rail); };
+$('#instTabs').onclick = e => { const b = e.target.closest('button[data-inst]'); if (b) Desk.setTab(b.dataset.inst); };
+// les icônes de la page viennent de viz.js : une seule collection, dessinée au même trait
+function icons(root) { (root || document).querySelectorAll('[data-ic]:not([data-icd])').forEach(el => { el.dataset.icd = '1'; el.insertAdjacentHTML('afterbegin', VIZ.icon(el.dataset.ic, 18)); }); }
+// petit menu accroché à un bouton (type de graphique…) : un clic ailleurs ou Échap le ferme
+let pop = null;
+function closePop() { if (!pop) return; pop.el.remove(); pop.btn.classList.remove('open'); pop = null; }
+function popMenu(btn, html, onPick, cls) {
+  const again = pop && pop.btn === btn; closePop(); if (again) return;
+  const el = document.createElement('div'), r = btn.getBoundingClientRect();
+  el.className = 'umenu ' + (cls || ''); el.innerHTML = html; document.body.appendChild(el);
+  el.style.top = Math.round(r.bottom + 6) + 'px'; el.style.maxHeight = Math.max(160, Math.round(innerHeight - r.bottom - 18)) + 'px'; el.style.left = Math.round(Math.max(8, Math.min(r.left, innerWidth - el.offsetWidth - 8))) + 'px';
+  el.addEventListener('click', e => { const b = e.target.closest('button'); if (b && onPick(b) !== false) closePop(); });
+  btn.classList.add('open'); pop = {el, btn};
+}
+document.addEventListener('mousedown', e => { if (pop && !pop.el.contains(e.target) && !pop.btn.contains(e.target)) closePop(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closePop(); });
+// type de graphique et couleurs des bougies
+const THEMES = [['nuit', 'Bleu et blanc', '#4f93ff', '#e3e7f0'], ['classique', 'Vert et rouge', '#14b39c', '#f2415a']];
+function setType(k) {
+  if (!Panel.TYPES.some(t => t[0] === k)) return;
+  st.ctype = k; panels.forEach(p => p.paintType()); st.version++; savePrefs(); paintTypeBtn();
+}
+function paintTypeBtn() { const t = Panel.TYPES.find(x => x[0] === st.ctype) || Panel.TYPES[0], b = $('#ctypeBtn'); b.innerHTML = VIZ.icon(t[2], 18); b.title = `Type de graphique : ${t[1].toLowerCase()}`; }
+$('#ctypeBtn').onclick = e => popMenu(e.currentTarget, `<h5>Type de graphique</h5>${Panel.TYPES.map(([k, l, ic]) => `<button data-ct="${k}" class="${st.ctype === k ? 'on' : ''}">${VIZ.icon(ic, 18)}<span>${l}</span></button>`).join('')}` +
+  `<h5>Couleurs des bougies</h5>${THEMES.map(([k, l, a, b]) => `<button data-th="${k}" class="${st.theme === k ? 'on' : ''}"><span class="duo"><i style="background:${a}"></i><i style="background:${b}"></i></span><span>${l}</span></button>`).join('')}`,
+  b => { if (b.dataset.ct) setType(b.dataset.ct); else if (b.dataset.th) { st.theme = b.dataset.th; savePrefs(); applyTheme(); } }, 'tmenu');
+// annuler / rétablir : la pile est celle des dessins (dessins.js prévient quand elle change)
+$('#undoBtn').onclick = () => { if (hasMod('Dessins')) Dessins.undo(); };
+$('#redoBtn').onclick = () => { if (hasMod('Dessins')) Dessins.redo(); };
+window.addEventListener('dessins-pile', e => { $('#undoBtn').disabled = !e.detail.u; $('#redoBtn').disabled = !e.detail.r; });
+// plein écran : la barre du haut disparaît, le graphique et ses outils restent
+$('#fullBtn').onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => toast('Le navigateur a refusé le plein écran.')); };
+document.addEventListener('fullscreenchange', () => { document.body.classList.toggle('fs', !!document.fullscreenElement); $('#fullBtn').title = document.fullscreenElement ? 'Quitter le plein écran (Échap)' : 'Plein écran'; st.version++; });
+// image du graphique : tous les calques visibles réunis (bougies, éléments, dessins), avec la paire et l'heure en titre
+function shotCanvas() {
+  const desk = $('#desk'), R = desk.getBoundingClientRect(), k = Math.max(2, window.devicePixelRatio || 1), head = 36;
+  const cv = document.createElement('canvas'); cv.width = Math.round(R.width * k); cv.height = Math.round((R.height + head) * k);
+  const c = cv.getContext('2d'); c.scale(k, k); c.fillStyle = '#0b0e15'; c.fillRect(0, 0, R.width, R.height + head);
+  const z = x => { let n = 0; for (let e = x; e && e !== desk; e = e.parentElement) { const v = parseInt(getComputedStyle(e).zIndex, 10); if (Number.isFinite(v)) n += v; } return n; };
+  [...desk.querySelectorAll('canvas')].map((x, i) => ({x, i, r: x.getBoundingClientRect(), z: z(x)})).filter(o => o.r.width > 1 && o.r.height > 1 && getComputedStyle(o.x).visibility !== 'hidden')
+    .sort((a, b) => a.z - b.z || a.i - b.i).forEach(o => { try { c.drawImage(o.x, o.r.left - R.left, o.r.top - R.top + head, o.r.width, o.r.height); } catch (e) { /* calque vide */ } });
+  c.fillStyle = '#e8ebf2'; c.font = '600 15px Inter, sans-serif'; c.textBaseline = 'middle';
+  const t = `${st.symbol.replace('USDT', '')} / USDT`; c.fillText(t, 14, head / 2 + 1);
+  const w = c.measureText(t).width; c.fillStyle = '#8b95a9'; c.font = '500 13px Inter, sans-serif';
+  c.fillText(`${TF_LABEL[st.tf] || st.tf}  ·  ${st.data ? fmtP(livePrice(st.data)) : ''}  ·  ${timeFr(Date.now())}`, 26 + w, head / 2 + 1);
+  c.textAlign = 'right'; c.fillText('Liq Terminal', R.width - 14, head / 2 + 1);
+  return cv;
+}
+$('#snapBtn').onclick = () => {
+  if (!document.querySelector('#desk canvas')) return;
+  shotCanvas().toBlob(b => {
+    if (!b) return;
+    const a = document.createElement('a'); a.href = URL.createObjectURL(b);
+    a.download = `${st.symbol.replace('USDT', '')}-${st.tf}-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')}.png`;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    toast('Image du graphique enregistrée dans tes téléchargements.');
+  }, 'image/png');
+};
+// « / » ouvre les indicateurs, comme sur TradingView
+document.addEventListener('keydown', e => {
+  if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || st.page !== 'desk' || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target || {}).tagName) || (e.target && e.target.isContentEditable) || !M.hidden) return;
+  e.preventDefault(); Desk.openChooser('all');
+});
 
 // ---------- carte de chaleur, liquidations reelles, VWAP / volume profiles : recuperation ----------
 let heatTimer = null, liqTimer = null, vpTimer = null;
@@ -965,9 +719,9 @@ async function pollHeat() {
 }
 async function pollLiqs() {
   clearTimeout(liqTimer);
-  if (!(needs('liq') || st.tab === 'liquidity')) return;
+  if (!needs('liq')) return;
   liqTimer = setTimeout(pollLiqs, 8000);
-  try { st.liqs = await api(`/api/liqs?symbol=${st.symbol}&hours=24`); renderLqReal(); st.version++; } catch (e) { /* rien */ }
+  try { st.liqs = await api(`/api/liqs?symbol=${st.symbol}&hours=24`); st.version++; } catch (e) { /* rien */ }
 }
 async function pollVP() {
   clearTimeout(vpTimer);
@@ -981,9 +735,29 @@ async function pollVP() {
     if (!S.same) { S.stampN = ++st.serN; st.series = S; st.seriesKey = sk; }
     st.vpd = V;
     if (V.ready && !V.profiles.find(p => p.id === st.vpFocus)) st.vpFocus = V.profiles[0] ? V.profiles[0].id : null;
-    renderVPList(); st.version++;
+    st.version++;
   } catch (e) { /* rien */ }
 }
+
+// V69 : profils de la vue Grille et dates d'ancrage des VWAP (avant : onglet VP du panneau de texte). Un clic ajoute ou retire.
+const specKey = s => s.kind === 'auto' ? 'auto' : s.kind === 'rolling' ? 'r' + s.days : s.kind === 'since' ? 's' + s.date : `p${s.period}${s.back || 0}`;
+const specText = s => s.kind === 'auto' ? 'Automatique, selon l\'unité de temps' : s.kind === 'rolling' ? `${s.days} derniers jours` : s.kind === 'since' ? `Depuis le ${s.date.split('-').reverse().join('/')}` :
+  ({day: ['Aujourd\'hui', 'Veille'], week: ['Semaine en cours', 'Semaine dernière'], month: ['Mois en cours', 'Mois dernier'], quarter: ['Trimestre en cours', 'Trimestre dernier'], year: ['Année en cours', 'Année dernière']}[s.period] || [s.period, s.period])[s.back ? 1 : 0] + (s.back > 1 ? ` (−${s.back})` : '');
+const VP_CHOICES = [{kind: 'auto'}, ...[7, 30, 90, 180, 365].map(days => ({kind: 'rolling', days})), ...[['week', 0], ['week', 1], ['month', 0], ['month', 1], ['quarter', 0], ['year', 0], ['year', 1]].map(([period, back]) => ({kind: 'period', period, back}))];
+async function saveVP(specs, anchors) {
+  try { const r = await api('/api/vps', {specs, anchors}); if (st.vpd) { st.vpd.specs = r.specs; st.vpd.anchors = r.anchors; } await pollVP(); poll(); return true; }
+  catch (e) { toast(e.message); return false; }
+}
+function vpMenu(btn) {
+  const V = st.vpd; if (!V || !V.ready) { toast('Profils en cours de lecture…'); return; }
+  const on = new Set(V.specs.map(specKey)), all = [...VP_CHOICES, ...V.specs.filter(s => !VP_CHOICES.some(c => specKey(c) === specKey(s)))];
+  popMenu(btn, '<h5>Profils de volume affichés</h5>' + all.map(s => `<button type="button" data-k="${specKey(s)}" class="${on.has(specKey(s)) ? 'on' : ''}">${VIZ.icon(on.has(specKey(s)) ? 'check' : 'plus', 15)}${esc(specText(s))}</button>`).join(''), b => {
+    const k = b.dataset.k, cur = st.vpd.specs, next = on.has(k) ? cur.filter(s => specKey(s) !== k) : [...cur, all.find(s => specKey(s) === k)];
+    if (!next.length) { toast('Il en faut au moins un'); return; }
+    saveVP(next, st.vpd.anchors);
+  });
+}
+document.addEventListener('click', e => { const b = e.target.closest('[data-vpedit]'); if (b) vpMenu(b); });
 
 // V50 : profils de volume longs (trimestre, année, mois et année précédents, tout l'historique), demandés seulement quand ils sont
 // affichés, puis relus toutes les minutes (ils bougent lentement). Les profils du jour, de la semaine et du mois restent dans l'état.
@@ -1048,61 +822,11 @@ function openTf(tf) {
 }
 function applyTheme() {
   document.body.classList.toggle('theme-nuit', st.theme === 'nuit');
-  const b = $('#themeBtn'); if (b) b.textContent = st.theme === 'nuit' ? '☾ nuit' : '☀ classique';
+  paintTypeBtn();
   panels.forEach(p => p.applyTheme());
   MTF.applyTheme(); TPO.redraw();
   st.version++;
 }
-
-// ---------- gestion des volume profiles (onglet VP) ----------
-const specText = s => s.kind === 'auto' ? 'Automatique (selon la timeframe)' : s.kind === 'rolling' ? `Glissant ${s.days} jours` : s.kind === 'since' ? `Depuis le ${s.date}` :
-  ({day: 'Jour', week: 'Semaine', month: 'Mois', quarter: 'Trimestre', year: 'Année'}[s.period]) + (s.back ? ` -${s.back}` : ' en cours');
-function renderVPList() {
-  const V = st.vpd, el = $('#vpList'); if (!el) return;
-  if (!V || !V.ready) { el.className = 'muted'; el.textContent = needs('vp') || st.tab === 'vp' ? 'Chargement…' : 'Ouvre le graphique VWAP · VP pour charger les profils.'; return; }
-  el.className = '';
-  const dt = t => new Date(t).toLocaleDateString('fr-FR', {day: '2-digit', month: '2-digit', year: '2-digit'});
-  const exTxt = x => x == null ? '' : x >= 0.995 ? '<span class="up" title="Calculé sur chaque transaction de Binance : volume au prix près">◆ exact</span>'
-    : x > 0.005 ? `<span title="Part du volume calculée sur chaque transaction ; le reste est réparti d'après les bougies">◆ ${Math.round(x * 100)} %</span>` : '<span class="muted" title="Réparti d\'après les bougies (transactions pas encore téléchargées pour cette période)">estimé</span>';
-  el.innerHTML = V.profiles.length ? `<table class="t"><tr><th>Profil</th><th>Fenêtre</th><th class="r">POC</th><th class="r">VAH</th><th class="r">VAL</th><th class="r">Précision</th></tr>` +
-    V.profiles.map(p => `<tr data-vpf="${esc(p.id)}" class="${p.id === st.vpFocus ? 'hl' : ''}" style="cursor:pointer" title="Afficher l'histogramme de ce profil"><td><span class="chip" style="background:#4c8dff"></span>${esc(p.label)}</td>` +
-      `<td class="muted small">${dt(p.t0)} → ${dt(p.t1)}</td><td class="r">${fmtP(p.poc)}</td><td class="r">${fmtP(p.vah)}</td><td class="r">${fmtP(p.val)}</td><td class="r small">${exTxt(p.exact)}</td></tr>`).join('') + `</table>` :
-    '<div class="muted">Aucun profil sur cette timeframe (pas assez de données).</div>';
-  const hasAuto = V.specs.some(s => s.kind === 'auto');
-  $('#vpAuto').checked = hasAuto;
-  $('#vpAutoTxt').textContent = (V.auto[st.tf] || []).map(n => n >= 365 ? (n / 365) + ' an' + (n >= 730 ? 's' : '') : n + ' j').join(' · ');
-  $('#vpSpecs').innerHTML = V.specs.filter(s => s.kind !== 'auto').map((s, i) => `<div class="alert"><span>${esc(specText(s))}</span> <button class="x" data-vprm="${i}" title="Retirer">×</button></div>`).join('') || '<div class="muted small">Aucun profil personnalisé.</div>';
-  $('#vpAnchors').innerHTML = V.anchors.map((a, i) => `<div class="alert"><span>AVWAP ${esc(a)}</span> <button class="x" data-anrm="${i}" title="Retirer">×</button></div>`).join('') || '<div class="muted small">Aucune ancre ajoutée.</div>';
-}
-async function saveVP(specs, anchors) {
-  const out = $('#vpRes');
-  try {
-    await api('/api/vps', {specs, anchors});
-    out.className = 'up small'; out.textContent = '✓ enregistré';
-    pollVP(); poll();
-  } catch (e) { out.className = 'dn small'; out.textContent = e.message; }
-  setTimeout(() => { out.textContent = ''; }, 4000);
-}
-document.addEventListener('click', e => {
-  const r = e.target.closest('tr[data-vpf]');
-  if (r) { st.vpFocus = r.dataset.vpf; renderVPList(); st.version++; }
-  const rm = e.target.closest('[data-vprm]'), an = e.target.closest('[data-anrm]');
-  if (rm && st.vpd) { const cust = st.vpd.specs.filter(s => s.kind !== 'auto'), auto = st.vpd.specs.filter(s => s.kind === 'auto'); cust.splice(+rm.dataset.vprm, 1); saveVP([...auto, ...cust], st.vpd.anchors); }
-  if (an && st.vpd) { const a = st.vpd.anchors.slice(); a.splice(+an.dataset.anrm, 1); saveVP(st.vpd.specs, a); }
-});
-$('#vpKind').onchange = () => document.querySelectorAll('[data-for]').forEach(l => l.hidden = l.dataset.for !== $('#vpKind').value);
-$('#vpAuto').onchange = e => {
-  if (!st.vpd) return;
-  const cust = st.vpd.specs.filter(s => s.kind !== 'auto');
-  saveVP(e.target.checked ? [{kind: 'auto'}, ...cust] : cust, st.vpd.anchors);
-};
-$('#vpAdd').onclick = () => {
-  if (!st.vpd) return;
-  const k = $('#vpKind').value;
-  const spec = k === 'rolling' ? {kind: 'rolling', days: +$('#vpDays').value} : k === 'since' ? {kind: 'since', date: $('#vpDate').value} : {kind: 'period', period: $('#vpPeriod').value, back: +$('#vpBack').value};
-  saveVP([...st.vpd.specs, spec], st.vpd.anchors);
-};
-$('#anchorAdd').onclick = () => { if (st.vpd && $('#vpAnchorDate').value) saveVP(st.vpd.specs, [...st.vpd.anchors, $('#vpAnchorDate').value]); };
 
 // ---------- Coinbase en direct (meme marche que le graphique TradingView en USD) ----------
 const cb = {ws: null, price: null, t: 0, sym: null, retry: 0, timer: null};
@@ -1110,7 +834,7 @@ function cbConnect() {
   clearTimeout(cb.timer);
   if (cb.ws) { const w = cb.ws; cb.ws = null; try { w.close(); } catch (e) { /* deja ferme */ } }
   const url = st.cfg && st.cfg.cbWs;
-  if (!url || !st.symbol) { $('#cbPrice').hidden = true; return; }
+  if (!url || !st.symbol) return;
   if (cb.sym !== st.symbol) { cb.price = null; }
   cb.sym = st.symbol;
   const product = st.symbol.replace(/USDT$/, '') + '-USD';
@@ -1122,13 +846,11 @@ function cbConnect() {
   ws.onerror = () => { try { ws.close(); } catch (e) { /* rien */ } };
   ws.onclose = () => { if (cb.ws === ws) { cb.ws = null; cb.timer = setTimeout(cbConnect, Math.min(30000, 1000 * Math.pow(2, cb.retry++))); } };
 }
-function cbRender() {
-  const el = $('#cbPrice');
-  if (!st.cfg || !st.cfg.cbWs || cb.price == null || Date.now() - cb.t > 20000 || !st.data) { el.hidden = true; return; }
+// V69 : écart entre Coinbase (dollars, clients américains) et Binance, lu par le panneau Marché ; null si rien de fiable
+function cbGap() {
+  if (!st.cfg || !st.cfg.cbWs || cb.price == null || Date.now() - cb.t > 20000 || !st.data) return null;
   const ref = livePrice(st.data), d = cb.price - ref;
-  if (Math.abs(d) / ref > 0.03) { el.hidden = true; return; }               // écart > 3 % : mauvais produit ou donnée périmée, on n'affiche rien
-  el.hidden = false;
-  el.innerHTML = `Coinbase <b>${fmtP(cb.price)}</b> <span class="${d > 0 ? 'up' : d < 0 ? 'dn' : ''}">${d > 0 ? '+' : ''}${fmtP(Math.abs(d)) === '0,00' ? '0' : (d < 0 ? '−' : '') + fmtP(Math.abs(d))} (${fmtPct(d / ref * 100)})</span>`;
+  return Math.abs(d) / ref > 0.03 ? null : {price: cb.price, pct: d / ref * 100};                         // écart > 3 % : mauvais produit ou donnée périmée
 }
 
 // ---------- analyse (biais, macro, dominance) ----------
@@ -1140,21 +862,22 @@ async function pollAnalysis() {
   try {
     const sym = st.symbol, an = await api(`/api/analysis?symbol=${sym}`);
     if (sym !== st.symbol || !an.ready) return;
-    st.an = an; Analysis.render(an); riskChip();
-  } catch (e) { $('#anStatus').textContent = 'analyse indisponible : ' + e.message; }
+    st.an = an; riskChip();
+    if (hasMod('Rail')) Rail.onAnalysis(an);
+    if (hasMod('Macro')) Macro.onAnalysis(an);
+  } catch (e) { /* le prochain passage réessaiera ; les panneaux disent eux-mêmes ce qui manque */ }
 }
+// V69 : la prochaine annonce majeure, seulement quand elle approche (24 heures) ou vient de tomber (30 minutes)
 function riskChip() {
   const el = $('#riskChip'), r = st.an && st.an.macro && st.an.macro.risk;
-  if (!r) { el.hidden = true; return; }
-  const mins = (r.t - Date.now()) / 60000;
-  if (mins < -30) { el.hidden = true; return; }
-  const lvl = mins <= 90 ? 'danger' : mins <= 720 ? 'attention' : 'info';
-  el.hidden = false; el.className = 'badge risk ' + lvl;
-  const tm = Math.round(Math.abs(mins));
-  el.textContent = (mins >= 0 ? '⚠ ' : '') + r.label + (mins >= 0 ? ' dans ' : ' il y a ') + (tm >= 60 ? Math.floor(tm / 60) + ' h ' + String(tm % 60).padStart(2, '0') : tm + ' min');
-  el.title = 'Annonce majeure : ouvre la page Macro';
+  const mins = r ? (r.t - Date.now()) / 60000 : null;
+  if (mins == null || mins < -30 || mins > 1440) { el.hidden = true; return; }
+  const tm = Math.round(Math.abs(mins)), name = VIZ.evBrief(r) + (mins >= 0 ? ' dans' : ' il y a'), txt = (tm >= 60 ? Math.floor(tm / 60) + ' h ' + String(tm % 60).padStart(2, '0') : tm + ' min');
+  el.hidden = false; el.className = 'chipb ' + (mins <= 90 ? 'danger' : 'attention');
+  if (el.dataset.t !== name + txt) { el.dataset.t = name + txt; el.innerHTML = VIZ.icon('bell', 15) + `<span><u>${esc(name)}</u> ${esc(txt)}</span>`; }
+  el.title = `${VIZ.evName(r)} : annonce économique majeure, le marché bouge souvent fort autour. Clique pour ouvrir la page Macro.`;
 }
-$('#riskChip').onclick = () => { location.hash = '#/analysis/macro'; };
+$('#riskChip').onclick = () => { location.hash = '#/macro'; };
 
 // ---------- idees de trade ----------
 let sigTimer = null;
@@ -1163,7 +886,7 @@ let sigTimer = null;
 const OPEN_ST = ['pending', 'active', 'tp1'], RECENT_MS = 2 * 3600e3;
 // V26 : chaque trait se masque ou se réaffiche, idée par idée (choix gardé). V28 (moins de bruit) : par défaut, seulement les idées en
 // cours, et celles exécutées puis terminées depuis moins de 2 heures (pour voir leur résultat) ; un ordre jamais exécuté disparaît dès
-// qu'il expire. Toute idée se réaffiche à la demande (élément « Idées envoyées » du menu « ＋ Éléments »).
+// qu'il expire. Toute idée se réaffiche à la demande (élément « Idées envoyées » de la fenêtre « Indicateurs »).
 function planVisible(t, now = Date.now()) {
   if (st.planHide.includes(t.id)) return false;
   return st.planShow.includes(t.id) || OPEN_ST.includes(t.status) || (!!t.filledAt && (t.endAt || t.closedAt || 0) > now - RECENT_MS);
@@ -1196,25 +919,34 @@ function togglePlan(id) {                                              // idée 
   savePrefs(); syncAllTools(); updatePlan();
 }
 function planReset() { st.planHide = []; st.planShow = []; st.planOn = true; savePrefs(); syncAllTools(); updatePlan(); }
+// V69 : en haut, seulement une idée envoyée et encore ouverte (toutes paires confondues), avec son résultat du moment
 function sigChip() {
-  const el = $('#sigChip'), sg = st.sig && st.sig.symbols && st.sig.symbols[st.symbol];
-  const open = st.sig && st.sig.desk && st.sig.desk.trades.find(t => t.symbol === st.symbol && t.mode !== 'alerte' && OPEN_ST.includes(t.status));
-  const best = sg && sg.ready && sg.ideas.find(i => i.eligible && !(i.send && i.send.state === 'sent'));
-  if (!best && !open) { el.hidden = true; return; }
-  el.hidden = false;
-  if (open) {                                                         // une idee envoyee en cours passe d'abord : c'est elle qui compte
-    const buy = open.side === 'long';
-    el.className = 'badge sig ' + (buy ? 'up' : 'dn');
-    el.textContent = `🎯 ${buy ? 'Achat' : 'Vente'} envoyé${buy ? '' : 'e'} le ${parisAt(open.created)}`;
-    el.title = `Idée envoyée sur Telegram le ${parisAt(open.created)} : entrée ${fmtP(open.entry)}, stop ${fmtP(open.stop)} (niveaux figés). Clique pour la suivre.`;
-    return;
-  }
-  const buy = best.side === 'long', s = best.send || {};
-  el.className = 'badge sig muted';
-  el.textContent = `🔎 ${buy ? 'Achat' : 'Vente'} ${Math.round(best.score)}/100 · ${s.state === 'next' ? 'part dans un instant' : 'pas envoyée'}`;
-  el.title = `Configuration du moment (recalculée en continu, ses niveaux bougent) : ${s.text || 'pas envoyée'}. Clique pour tout comprendre.`;
+  const el = $('#sigChip'), open = ((st.sig && st.sig.desk && st.sig.desk.trades) || []).filter(t => t.mode !== 'alerte' && OPEN_ST.includes(t.status));
+  if (!open.length) { el.hidden = true; return; }
+  const t = open.find(x => x.symbol === st.symbol) || open[0], buy = t.side === 'long', n = open.length;
+  const o = ((st.ov && st.ov.symbols) || []).find(x => x.symbol === t.symbol), px = t.symbol === st.symbol && st.data ? livePrice(st.data) : o && o.price;
+  const g = px && t.status !== 'pending' ? (px / t.entry - 1) * 100 * (buy ? 1 : -1) : null;
+  el.hidden = false; el.className = 'chipb ' + (g == null || Math.abs(g) < 0.05 ? '' : g >= 0 ? 'up' : 'dn');
+  el.innerHTML = VIZ.icon('ideas', 15) + `<span><u>${buy ? 'Achat' : 'Vente'} ${esc(t.symbol.replace('USDT', ''))}</u>${g == null ? ' en attente' : ' ' + VIZ.pct(g)}</span>${n > 1 ? `<i class="n">+${n - 1}</i>` : ''}`;
+  el.title = `Idée envoyée le ${parisAt(t.created)} : entrée ${fmtP(t.entry)}, stop ${fmtP(t.stop)}. Clique pour la suivre.`;
 }
-$('#sigChip').onclick = () => { location.hash = '#/signals'; };
+$('#sigChip').onclick = () => { location.hash = '#/ideas'; };
+// V69 : la barre du haut ne coupe jamais un prix. S'il manque de la place, elle retire dans l'ordre : la variation des autres paires, le texte
+// de l'état, le prix des autres paires, le détail des pastilles, les icônes du menu, puis la pastille de l'idée (mesuré, donc juste à toutes les largeurs).
+let topKey = '';
+function fitTop(force) {
+  const top = $('#top'), box = $('#instTabs'), gap = top && top.querySelector('.spacer');
+  if (!top || !box || !gap) return;
+  const key = top.clientWidth + '|' + [...top.querySelectorAll('.pairs button, .chipb, #hStatusTxt')].map(e => e.hidden ? '-' : e.textContent.length + (e.classList.contains('on') ? 'o' : '')).join();
+  if (key === topKey && !force) return;
+  topKey = key;
+  const steps = [];
+  top.dataset.fit = '';
+  while (steps.length < 7 && innerWidth > 900 && (box.scrollWidth > box.clientWidth + 1 || gap.offsetWidth < 12)) { steps.push(steps.length + 1); top.dataset.fit = steps.join(' '); }
+}
+if (typeof MutationObserver !== 'undefined') new MutationObserver(() => requestAnimationFrame(() => fitTop())).observe($('#top'), {childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['hidden']});
+window.addEventListener('resize', () => fitTop());
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => fitTop(true));
 async function pollSignals() {
   clearTimeout(sigTimer);
   sigTimer = setTimeout(pollSignals, 6000);
@@ -1223,7 +955,8 @@ async function pollSignals() {
     const sym = st.symbol, r = await api(`/api/signals?symbol=${sym}`);
     if (sym !== st.symbol) return;
     st.sig = r; sigChip(); updatePlan();
-    if (st.page === 'signals' || st.page === 'desk') Signals.render(r);    // V30 : le panneau de droite du Desk montre les idées
+    if (hasMod('Rail')) Rail.onSignals(r);
+    if (hasMod('Ideas')) Ideas.onSignals(r);
   } catch (e) { /* le prochain passage reessaiera */ }
 }
 function setPlan(key) {                                               // 'off' : tout masquer ; 'on' : réafficher ; clé : configuration du moment ; null : la retirer
@@ -1264,10 +997,10 @@ function renderSync(r) {
     `<option value="__other"${r.syncDir && !known ? ' selected' : ''}>Autre dossier…</option>`;
   $('#syncOtherBox').hidden = !(r.syncDir && !known);
   if (r.syncDir && !known) $('#syncOther').value = r.syncDir;
-  const when = e => e ? `${parisAt(e.t)} sur ${e.mine ? 'cet ordinateur' : `ton autre ordinateur (${esc(e.from || '?')})`}` : 'pas encore';
+  const when = e => e ? `le ${parisAt(e.t)} sur ${e.mine ? 'cet ordinateur' : `ton autre ordinateur (${esc(e.from || '?')})`}` : ': jamais';
   $('#syncState').textContent = !r.syncDir ? 'sur cet ordinateur seulement' : r.error || !r.syncOk ? '✗ dossier inaccessible' : '✓ synchronisé';
   $('#syncState').className = !r.syncDir ? '' : r.error || !r.syncOk ? 'dn' : 'up';
-  $('#syncInfo').innerHTML = `Cet ordinateur : <b>${esc(r.device)}</b> · page modifiée le ${when(r.ui)} · réglages modifiés le ${when(r.env)}` +
+  $('#syncInfo').innerHTML = `Cet ordinateur : <b>${esc(r.device)}</b> · page modifiée ${when(r.ui)} · réglages modifiés ${when(r.env)}` +
     (r.syncFile ? `<br>Fichier partagé : <code>${esc(r.syncFile)}</code>` : '') + (r.error ? `<br><span class="dn">${esc(r.error)}</span>` : '') +
     (!cands.length ? '<br>Aucun dossier de cloud trouvé sur cet ordinateur : installe iCloud, Google Drive, OneDrive ou Dropbox, ou choisis « Autre dossier… ».' : '');
 }
@@ -1308,8 +1041,19 @@ $('#syncImport').onchange = async () => {
   } catch (e) { $('#syncRes').textContent = '✗ fichier illisible : ' + (e.message || e); }
   $('#syncImport').value = '';
 };
-async function openSettings() {
+// V69 : une rubrique à la fois (liste à gauche de la fenêtre)
+function setSection(name) {
+  if (!document.querySelector(`.mbody section[data-set="${name}"]`)) name = 'data';
+  document.querySelectorAll('.setnav [data-setnav]').forEach(b => b.classList.toggle('on', b.dataset.setnav === name));
+  const nav = $('.setnav'), on = nav.querySelector('.on');               // téléphone : la rubrique ouverte reste visible dans la barre
+  if (on && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = on.offsetLeft - nav.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2;
+  document.querySelectorAll('.mbody section[data-set]').forEach(s => { s.hidden = s.dataset.set !== name; });
+  $('.mbody').scrollTop = 0;
+}
+$('.setnav').onclick = e => { const b = e.target.closest('[data-setnav]'); if (b) setSection(b.dataset.setnav); };
+async function openSettings(section) {
   M.hidden = false;
+  if (typeof section === 'string') setSection(section);
   syncSettings();
   ['#binanceRes', '#chatRes', '#tgRes', '#saveRes'].forEach(k => $(k).textContent = '');
   $('#binanceList').innerHTML = '';
@@ -1406,11 +1150,10 @@ async function updateNotice() {                                     // apres une
 }
 const closeSettings = () => { M.hidden = true; };
 $('#aMode').onchange = () => { $('#aExtra').hidden = $('#aMode').value !== 'all'; };
-document.addEventListener('click', e => { if (e.target.closest('[data-open-settings]')) openSettings(); });
-$('#openSettings').onclick = openSettings; $('#srcBadge').onclick = openSettings;
+document.addEventListener('click', e => { const b = e.target.closest('[data-open-settings]'); if (b) openSettings(b.dataset.openSettings || 'data'); });
+$('#openSettings').onclick = () => openSettings(); $('#srcBadge').onclick = () => openSettings('data');
 $('#tgBadge').onclick = async () => {                                     // V25 : le badge ouvre les reglages sur Telegram et lance le diagnostic
-  await openSettings();
-  const sec = $('#tgDiag'); if (sec) sec.closest('section').scrollIntoView({block: 'start'});
+  await openSettings('tg');
   diagTelegram();
 };
 $('#closeSettings').onclick = closeSettings; $('#cancelSettings').onclick = closeSettings;
@@ -1475,8 +1218,23 @@ $('#saveSettings').onclick = () => busy($('#saveSettings'), $('#saveRes'), async
   closeSettings();
   if (reloaded) { st.data = null; st.key = null; st.sel = null; }
   toast(reloaded ? (st.cfg.source === 'binance' ? 'Enregistré. Chargement des vraies données Binance (1 à 2 min)…' : 'Enregistré. Rechargement des données…') : 'Réglages enregistrés.');
-  poll(); renderAlerts(); pollSignals();
+  poll(); pollPrices(); pollSignals();
 });
+// V69 : l'image du bilan macro, telle qu'elle part sur Telegram
+function showCard(kind, ref) {
+  const v = document.createElement('div'); v.className = 'veil shotv';
+  v.innerHTML = `<figure><figcaption><b>Bilan macro ${kind === 'month' ? 'du mois' : 'de la semaine'}</b><span class="muted">tel qu'il part sur Telegram</span><button class="x" aria-label="Fermer">×</button></figcaption><div class="shotb"><p class="muted">Préparation de l'image…</p></div></figure>`;
+  document.body.appendChild(v);
+  const close = () => { v.remove(); document.removeEventListener('keydown', key, true); }, key = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  document.addEventListener('keydown', key, true);
+  v.addEventListener('click', e => { if (e.target === v || e.target.closest('.x')) close(); });
+  const img = new Image(); img.alt = 'Bilan macro en image'; img.onload = () => { v.querySelector('.shotb').replaceChildren(img); };
+  const url = `/api/macrocard.png?kind=${kind}${ref ? '&key=' + encodeURIComponent(ref) : ''}`;
+  img.onerror = async () => { let why = 'le bilan n\'est pas encore prêt'; try { const r = await fetch(url); const j = await r.json(); why = j.error || why; } catch (e) { /* rien */ } v.querySelector('.shotb').innerHTML = `<p class="muted">Image indisponible : ${esc(why)}.</p>`; };
+  img.src = url;
+}
+$('#mwPreview').onclick = () => showCard('week');
+$('#mmPreview').onclick = () => showCard('month');
 
 
 // V53.1 : la boucle de dessin ne s'arrête plus jamais : une erreur dans un graphique est montrée (encadré rouge) au lieu de tout figer
@@ -1492,7 +1250,20 @@ function loop() {
 function hasMod(name) { try { return typeof window[name] !== 'undefined' || new Function('return typeof ' + name + ' !== "undefined"')(); } catch (e) { return false; } }
 // V54.3 : quand un fichier n'arrive pas, la page demande au serveur qui l'a arrêté : le serveur (il répond une erreur), le navigateur
 // (le serveur envoie le fichier mais une extension l'empêche d'arriver ou de s'exécuter) ou le serveur arrêté.
-const MOD_WHY = {}, MOD_OF = {'qtab.js': 'QUANTV', 'gex.js': 'GEXV', 'dessins.js': 'Dessins'};
+const MOD_WHY = {}, MODS = [['QUANTV', 'qtab.js'], ['GEXV', 'gex.js'], ['Dessins', 'dessins.js'], ['Rail', 'rail.js'], ['Macro', 'macro.js'], ['Ideas', 'ideas.js'], ['Backtest', 'backtest.js']];
+const MOD_OF = Object.fromEntries(MODS.map(([g, f]) => [f, g]));
+// V69 : fichiers dont toute la page a besoin (dessin des graphiques, icônes, formes). S'il en manque un, les fichiers suivants n'ont pas pu
+// démarrer non plus : les redemander ne suffit pas. La page se recharge une fois toute seule, puis elle dit clairement ce qui manque.
+const CORE = [['LightweightCharts', 'lightweight-charts.standalone.production.js', 'vendor/'], ['VIZ', 'viz.js'], ['PaneStack', 'panes.js'], ['Panel', 'panels.js'], ['Formes', 'formes.js'], ['Desk', 'desk.js'], ['MTF', 'mtf.js'], ['TPO', 'tpo.js']];
+async function coreLost() {
+  const lost = CORE.filter(([g]) => !hasMod(g)), KEY = 'lt.again';
+  if (!lost.length) { try { sessionStorage.removeItem(KEY); } catch (e) { /* navigation privée */ } return false; }
+  let again = true; try { again = !!sessionStorage.getItem(KEY); sessionStorage.setItem(KEY, '1'); } catch (e) { /* sans mémoire : pas de rechargement en boucle */ }
+  if (!again) { setTimeout(() => location.reload(), 1200); bootNote('Un fichier de la page n\'est pas arrivé : nouvel essai…'); return true; }
+  await Promise.all(lost.map(async ([, f, dir]) => { MOD_WHY[f] = await probeFile((dir || '') + f); }));
+  const [, f] = lost[0], box = $('#content'); if (box) box.innerHTML = `<section class="page"><div class="pg">${modMissing('du terminal', f)}</div></section>`;
+  bootNote(''); return true;
+}
 async function probeFile(f) {
   const t = ms => new Promise((_, no) => setTimeout(() => no(new Error('délai')), ms));
   try {
@@ -1510,10 +1281,10 @@ function modMissing(tab, file) {
   const tip = w && w.who === 'navigateur'
     ? `<p>Ouvre ton extension de blocage (uBlock Origin, AdBlock, AdGuard, Ghostery, ou le bouclier de Brave) et désactive-la pour cette page (adresse <b>${esc(location.host)}</b>), puis recharge. Le terminal ne contient ni publicité ni pisteur.</p>`
     : `<p>Recharge la page sans le cache : <b>Ctrl + F5</b> (Windows) ou <b>Cmd + Maj + R</b> (Mac). Si ça revient, envoie une capture de cet encadré et de l'encadré rouge.</p>`;
-  return `<section class="card"><h2>La page ${esc(tab)} n'a pas pu se charger</h2><p>Le fichier <b>${esc(file)}</b> n'a pas pu démarrer : ${esc(why)}.</p>` + tip + '</section>';
+  return `<section class="cd"><h3>La page ${esc(tab)} n'a pas pu s'ouvrir</h3><p>Le fichier <b>${esc(file)}</b> n'a pas pu démarrer : ${esc(why)}.</p>` + tip + '</section>';
 }
 async function loadMissing() {
-  for (const [g, f] of [['QUANTV', 'qtab.js'], ['GEXV', 'gex.js'], ['Dessins', 'dessins.js']]) {
+  for (const [g, f] of MODS) {
     if (hasMod(g)) continue;
     await new Promise(res => { const s = document.createElement('script'); s.src = f + '?r=' + Date.now(); s.onload = s.onerror = res; setTimeout(res, 8000); document.head.appendChild(s); });
   }
@@ -1541,20 +1312,20 @@ function showErr(e, where) {
 }
 window.addEventListener('error', ev => { if (ev && (ev.error || ev.message)) showErr(ev.error || ev.message, 'page'); });
 window.addEventListener('unhandledrejection', ev => { const r = ev && ev.reason; if (r && r.name !== 'AbortError' && !/fetch|NetworkError|Load failed|HTTP \d/i.test(String(r.message || r))) showErr(r, 'page'); });
-let ovTimer = null;
-async function pollOverview() {
-  clearTimeout(ovTimer);
-  if (st.page !== 'overview') return;
-  ovTimer = setTimeout(pollOverview, 6000);
-  try { Overview.render(await api('/api/overview')); } catch (e) { $('#overview').innerHTML = `<div class="dn">Vue d'ensemble indisponible : ${esc(e.message)}</div>`; }
+// V69 : prix et variation sur 24 h de chaque paire, pour les pastilles du haut (réponse de quelques octets)
+let pxTimer = null;
+async function pollPrices() {
+  clearTimeout(pxTimer);
+  pxTimer = setTimeout(pollPrices, document.hidden ? 15000 : 3000);
+  try { const r = await api('/api/prices'); st.ov = {symbols: r.symbols || []}; Desk.renderTabs(); sigChip(); } catch (e) { /* le prochain passage réessaiera */ }
 }
 // V28 : un seul témoin d'état dans l'en-tête (le détail s'ouvre d'un clic) : source, prix en direct, Telegram, niveaux
 function headStatus() {
   const src = $('#srcBadge'), tg = $('#tgBadge'), lv = $('#liveBadge'), stt = $('#status');
   const bad = /bad/.test(stt.className) || /bad/.test(tg.className), warn = /warn/.test(lv.className) || (!lv.hidden && !/ok/.test(lv.className) && st.cfg && st.cfg.wsBase);
   const sim = st.cfg && st.cfg.source === 'simulated';
-  const txt = /injoignable/.test(stt.textContent) ? 'terminal injoignable' : `${sim ? 'Données simulées' : 'Binance'}${lv.hidden ? '' : ' · ' + lv.textContent.replace('● ', '').toLowerCase()}${/ERREUR/.test(tg.textContent) ? ' · Telegram en erreur' : ''}`;
-  const dot = bad ? 'bad' : sim || warn ? 'warn' : 'ok';
+  const [txt, dot] = /injoignable/.test(stt.textContent) ? ['Terminal injoignable', 'bad'] : /erreur/i.test(tg.textContent) ? ['Telegram en erreur', 'bad'] : sim ? ['Données simulées', 'warn'] :
+    [lv.hidden || /TEMPS/.test(lv.textContent) ? 'En direct' : /DIFF/.test(lv.textContent) ? 'Différé' : 'Prix ~1 s', bad ? 'bad' : warn ? 'warn' : 'ok'];
   const t = $('#hStatusTxt'), d = $('#hDot');
   if (t.textContent !== txt) t.textContent = txt;
   if (d.className !== dot) d.className = dot;
@@ -1585,7 +1356,7 @@ function bootNote(text) {
 function switchSymbol(sym) { const sel = $('#symbol'); if (!st.cfg || !st.cfg.symbols.includes(sym)) return; sel.value = sym; sel.onchange(); }
 function openSymbol(sym, page) {
   if (st.cfg && st.cfg.symbols.includes(sym) && sym !== st.symbol) switchSymbol(sym);
-  location.hash = page === 'analysis' ? '#/analysis/synth' : page === 'signals' ? '#/signals' : '#/desk';
+  location.hash = '#/' + (PAGES[page] ? page : OLD_PAGES[page] || 'desk');
 }
 (async () => {
   // V49 : le démarrage ne peut plus rester bloqué sans rien dire. La synchronisation des réglages a 6 secondes au plus (elle est
@@ -1596,38 +1367,33 @@ function openSymbol(sym, page) {
   const cfg = await bootConfig();
   window.LT = {serverNow: () => Date.now() + (st.clockOff || 0), st, api, fmtP, pxDec, pxFormat, fmtPct, num, sPct, pr, edgeOf, edgeChip, TF_SEC, TF_LABEL, TF_TITLE, barStart, barEnd, leftTxt, rgba, COL_L, COL_S, byId, ladderZones, essentialZones, shownZones,
     serverOld, LAUNCHER, OPEN_ST, shownPools, impOf, fmtQty, fmtUsdShort, pollFlow, openTf, levelColor, livePrice, placeLabels, usdFmt, biasHtml, oppOf, parisAt, select, savePrefs, syncAllTools, refreshAll, maximize, pollHeat, PER, openSymbol, setPlan, updatePlan, togglePlan, planReset, planVisible,
-    panels: () => panels, switchSymbol, applyLayout, toast, syncSoon, setTf, showErr};
+    panels: () => panels, switchSymbol, applyLayout, toast, syncSoon, setTf, showErr, icons, popMenu, closePop, openRail, cbGap, explain, ageFmt, ageTxt, timeFr, showCard, openSettings, poll, pollVP, pollSignals, saveVP};
   // V53.1 : chaque étape du démarrage est protégée : une erreur est affichée, et le chargement des données part quand même
   const step = (name, fn) => { try { fn(); } catch (e) { showErr(e, 'démarrage (' + name + ')'); } };
-  await loadMissing();                                                  // V54.2 : qtab.js ou gex.js pas arrivé : redemandé une fois ; V54.3 : cause cherchée
+  if (await coreLost()) return;                                         // V69 : fichier commun absent : un nouvel essai, puis la cause
+  await loadMissing();                                                  // V54.2 : un fichier pas arrivé est redemandé une fois ; V54.3 : cause cherchée
   const early = new Map();                                              // V54.3 : un seul message par fichier (le second essai ne s'ajoute plus)
   (window.__early || []).forEach(x => { const k = x.file + '|' + x.msg + '|' + (x.line || ''); if (!early.has(k)) early.set(k, x); });
   early.forEach(x => showErr({message: x.load && MOD_WHY[x.file] ? 'fichier non reçu : ' + MOD_WHY[x.file].txt : x.msg, stack: x.line ? `/${x.file}:${x.line}` : ''},
     'chargement de ' + x.file + (hasMod(MOD_OF[x.file] || '-') ? ' (réparé : rechargé)' : '')));
   step('bureau', () => Desk.init(window.LT));
-  step('vue d\'ensemble', () => Overview.init(window.LT));
-  step('idées', () => Signals.init(window.LT));
-  step('rejeu', () => Backtest.init(window.LT));
-  step('historique', () => History.init(window.LT));
-  step('stratégie', () => Strategy.init(window.LT));
-  step('lecture', () => Lecture.init(window.LT));
+  step('icônes', () => icons());
+  step('panneau', () => { if (hasMod('Rail')) Rail.init(window.LT, $('#railBox')); else $('#railBox').innerHTML = modMissing('du panneau', 'rail.js'); });
+  Object.entries(PAGE_MOD).forEach(([k, [name, box, file]]) => step(PAGES[k], () => { const m = modOf(name), el = document.getElementById(box); if (m) m.init(window.LT, el); else el.innerHTML = modMissing(PAGES[k], file); }));
   document.body.classList.toggle('theme-nuit', st.theme === 'nuit');
   step('graphiques', () => createPanels());
   step('commandes', () => buildControls(cfg));
   step('style', () => applyTheme());
-  $('#themeBtn').onclick = () => { st.theme = st.theme === 'nuit' ? 'classique' : 'nuit'; savePrefs(); applyTheme(); };
   step('carnet', () => pollFlow());
-  step('analyse', () => Analysis.init(window.LT));
-  step('mise en page', () => { renderLqLegend(); applySidebar(); applyLayout(); });
-  step('mode détaillé', () => applyExpert());
-  try { const t = localStorage.getItem('liqTab'); showPane((['lecture', 'levels', 'mine'].includes(t) || (st.expert && EXPERT_TABS.includes(t))) ? t : 'lecture'); } catch (err) { showPane('lecture'); }
-  $('#navSettings').onclick = e => { e.preventDefault(); openSettings(); };
+  step('mise en page', () => applyLayout());
   step('navigation', () => routeFromHash());
-  poll(); pollAnalysis(); pollSignals(); renderAlerts(); setInterval(renderAlerts, 15000); requestAnimationFrame(loop); setTimeout(updateNotice, 2500);
+  poll(); pollAnalysis(); pollSignals(); pollPrices(); requestAnimationFrame(loop); setTimeout(updateNotice, 2500);
   setInterval(() => {
-    livePoll(); liveBadge(); cbRender(); riskChip(); headStatus();
-    const lb = $('#liveBadge'), sb = $('#sbLive'); sb.hidden = lb.hidden; sb.textContent = lb.textContent; sb.className = lb.className;
+    livePoll(); liveBadge(); riskChip(); headStatus();
+    if (hasMod('Rail')) Rail.tick();
+    const t = st.data ? `${fmtP(livePrice(st.data))} ${st.symbol.replace('USDT', '')} · Liq Terminal` : 'Liq Terminal';      // le prix reste visible dans l'onglet du navigateur
+    if (document.title !== t) document.title = t;
   }, 1000);
-  window.__term = {st, panels, select, openSettings, live, cb, Analysis, Signals, navigate, maximize, applyLayout, pollSignals};      // pour les tests automatiques
+  window.__term = {st, panels, select, openSettings, live, cb, navigate, maximize, applyLayout, pollSignals, setType, openRail, shotCanvas, onTick};      // pour les tests automatiques
 })();
 })();

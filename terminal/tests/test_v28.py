@@ -230,7 +230,7 @@ class ElementsTests(unittest.TestCase):
 
     def test_presets_are_quiet(self):
         out = run_desk("return {p: Desk.PRESET, heat: Desk.freshSet('heat'), main: Desk.freshSet('main'), views: Desk.VIEWS};")
-        self.assertEqual(sorted(out["p"]["main"]), ["plan", "sess", "vol", "vwap", "zones"])
+        self.assertEqual(sorted(out["p"]["main"]), ["plan", "vol", "vwap", "zones"])           # V69 : séances en option
         self.assertEqual(out["p"]["blank"], {})                                    # vierge : rien
         self.assertIn("heat", out["p"]["heat"])
         self.assertNotIn("dom", out["p"]["heat"])
@@ -247,7 +247,7 @@ class PageTests(unittest.TestCase):
 
     def test_tabs_and_views(self):
         self.assertIn('id="instTabs"', self.HTML)
-        self.assertEqual(re.findall(r'data-layout="([a-z0-9]+)"', self.HTML), ["main", "blank", "heat", "3", "mtf", "tpo", "gex", "quant"])   # V40 : onglet GEX ; V45 : onglet Quant ; V54 : onglet Assistant retiré
+        self.assertEqual(re.findall(r'data-layout="([a-z0-9]+)"', self.HTML), ["main", "heat", "mtf", "tpo", "gex", "pair", "blank", "3"])   # V40 : vue Gamma ; V54 : onglet Assistant retiré ; V69 : Quant est une section
         self.assertIn('<script src="desk.js"></script>', self.HTML)
         self.assertNotIn('id="deskhint"', self.HTML)
         for el in ('id="srcBadge"', 'id="tgBadge"', 'id="liveBadge"', 'id="status"'):          # gardés, rangés dans le témoin d'état

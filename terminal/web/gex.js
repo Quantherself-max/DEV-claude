@@ -1,342 +1,223 @@
-// V40 : onglet GEX, une page à part pour le gamma des options BTC (Deribit, Bybit, OKX). Au centre, le profil du gamma par strike (prix à
-// la verticale ; vert à droite = gamma positif, rouge à gauche = négatif), comme les profils GEX des plateformes d'options, avec la courbe du
-// gamma total (où serait le régime si le prix allait là), la bascule, les murs, le plus fort gamma, le max pain et le mouvement attendu.
-// À droite : régime, niveaux avec leur distance et leurs confluences VWAP, flux de couverture, mouvement attendu et DVOL, comparaison des
-// échéances (toutes, 7 jours, prochaine), échéances Deribit (intérêt ouvert, put / call, max pain), part de chaque bourse, lecture complète.
-// Survol : le détail d'un strike. Molette : zoom sur les prix. Le même calcul que sur le graphique (engine/gamma.py) : hypothèse sur le sens
-// des teneurs de marché, effet non mesuré sur le passé.
-// V44, en haut de la colonne de droite : les liquidations BTC (Binance, Bybit, OKX) sur 6, 12, 24 et 48 heures avec le mouvement du BTC
-// sur chaque fenêtre, puis les gros ordres exécutés par bourse (Binance, Coinbase, Bitstamp, OKX, Bybit ; comptant et perpétuel) :
-// acheteurs ou vendeurs, et de combien (data/cexflow.py, adresse /api/cexflow, relue toutes les 10 secondes).
+// Vue « Gamma » : ce que les options sur le Bitcoin (Deribit, Bybit, OKX) font au prix. Ceux qui ont vendu les options achètent et vendent du
+// Bitcoin pour se couvrir : là où le gamma est positif ils freinent le prix, là où il est négatif ils accélèrent ses mouvements.
+// À gauche, le prix à la verticale et une barre par prix d'exercice (bleu à droite : freine ; orange à gauche : accélère), avec les niveaux
+// utiles : plafond, plancher, bascule, aimant, max pain, fourchette attendue sur 24 heures. Survol : le détail. Molette : zoom sur les prix.
+// À droite, trois cartes : où est le prix entre plancher et plafond, ce que ces vendeurs devraient faire si le prix bouge, le mouvement
+// attendu. Le reste (tous les niveaux, échéance par échéance, bourses, hypothèse) est replié.
+// Même calcul que sur le graphique (engine/gamma.py) : hypothèse sur le sens des teneurs de marché, effet non mesuré sur le passé.
+// V40 : créée ; V44 : liquidations et gros ordres des bourses ; V69 : refaite, options seulement (les liquidations par bourse et les gros
+// ordres ont rejoint leurs semblables sur la page Quant).
 var GEXV = (() => {                                                    // V54.2 : rechargeable (voir app.js, loadMissing)
   'use strict';
-  let LT = null, root = null, on = false, timer = null, data = null, err = null, busy = false, hover = null, livePx = null;
-  let cex = null, cexErr = null, cexBusy = false, cexTimer = null;
-  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
-  const O = () => LT.st.gexView;
-  const fmtP = v => v == null ? '—' : Math.round(v).toLocaleString('fr-FR').replace(/ | /g, ' ');
-  const sgn = v => v > 0 ? '+' : v < 0 ? '−' : '';
-  const musd = v => v == null ? '—' : sgn(v) + (Math.abs(v) >= 1e9 ? (Math.abs(v) / 1e9).toFixed(2).replace('.', ',') + ' Md$' : (Math.abs(v) / 1e6).toFixed(Math.abs(v) >= 1e8 ? 0 : 1).replace('.', ',') + ' M$');
-  const pct = (v, d = 1) => v == null ? '—' : sgn(v) + Math.abs(v).toFixed(d).replace('.', ',') + ' %';
+  let LT = null, root = null, on = false, timer = null, data = null, err = null, busy = false, hover = null, livePx = null, sig = '', open = false, sideAt = 0;
+  const V = VIZ, {C, esc, ok, num, pct, pc, usd} = V, BRAKE = C.acc, PUSH = '#e76624';
+  const O = () => LT.st.gexView, fp = v => num(v, 0), now = () => livePx || data.price || data.brief.spot;
   const DAY = new Intl.DateTimeFormat('fr-FR', {timeZone: 'UTC', weekday: 'short', day: '2-digit', month: '2-digit'});
-  const COL = {callwall: '#e879f9', putwall: '#22d3ee', flip: '#facc15', absgamma: '#f8fafc', maxpain: '#fb923c', emup: '#94a3b8', emdn: '#94a3b8', strike: '#a78bfa'};
-  const NAME = {callwall: 'Mur de calls', putwall: 'Mur de puts', flip: 'Bascule du gamma', absgamma: 'Plus fort gamma', maxpain: 'Max pain',
-    emup: 'Haut attendu 24 h', emdn: 'Bas attendu 24 h', strike: 'Strike chargé'};
-  const ROLE = {callwall: 'résistance probable', putwall: 'support probable une fois touché', flip: 'change le régime', absgamma: 'aimant, pivot',
-    maxpain: 'aimant faible avant l\'échéance', emup: '2 chances sur 3 de rester dessous', emdn: '2 chances sur 3 de rester dessus', strike: 'palier'};
+  const SCOPES = [['all', 'Toutes les échéances', 'Niveaux de fond : ils tiennent plusieurs jours'], ['week', '7 jours', 'Seulement les options des 7 prochains jours'], ['front', 'La prochaine', 'Seulement la prochaine échéance : niveaux du jour, plus proches du prix']];
+  const LV = {                                                         // nom court, ce que c'est, couleur
+    callwall: ['Plafond', 'Le prix qui concentre le plus d\'options d\'achat : résistance probable', C.cyan],
+    putwall: ['Plancher', 'Le prix qui concentre le plus d\'options de vente : appui probable', C.cyan],
+    flip: ['Bascule', 'Le prix où l\'effet des options s\'inverse', C.warn],
+    absgamma: ['Aimant', 'Le prix le plus chargé en options : pivot probable', '#9887ef'],
+    maxpain: ['Max pain', 'Le prix où le plus d\'options expirent sans valeur : aimant faible, juste avant l\'échéance', '#9887ef'],
+    emup: ['Haut attendu 24 h', 'Deux chances sur trois de rester en dessous', '#7c879d'],
+    emdn: ['Bas attendu 24 h', 'Deux chances sur trois de rester au-dessus', '#7c879d'],
+    strike: ['Palier', 'Beaucoup d\'options à ce prix', '#5c6880']};
+  const HELP = 'Une option, c\'est un pari sur le prix. Ceux qui vendent ces paris se couvrent en achetant ou en vendant du Bitcoin. Barres bleues : ils freinent le prix. Barres orange : ils accélèrent ses mouvements. Molette sur le graphique : zoom.';
+  const MENU = [['Prix affichés', [5, 10, 15, 25].map(v => ['range:' + v, `± ${v} % autour du prix`])],
+    ['Barres', [['bars:net', 'Effet net à chaque prix'], ['bars:split', 'Options d\'achat et de vente séparées']]],
+    ['En plus', [['total', 'Courbe de l\'effet total', 'L\'effet qu\'auraient toutes les options si le prix allait à cette hauteur']]],
+    ['Options lues', [['src:all', 'Deribit, Bybit et OKX'], ['src:deribit', 'Deribit seul']]]];
+  function menuHtml() {
+    const o = O();
+    return MENU.map(([h, L]) => `<h5>${h}</h5>` + L.map(([key, lab, title]) => {
+      const [k, v] = key.split(':'), act = v ? String(o[k]) === v : !!o[k];
+      return `<button type="button" data-gx="${key}" class="${act ? 'on' : ''}" aria-pressed="${act}" title="${esc(title || '')}">${act ? V.icon('check', 15) : v ? '<i class="nochk"></i>' : V.icon('plus', 15)}${lab}</button>`;
+    }).join('')).join('');
+  }
+  function setOpt(key) {
+    const [k, v] = key.split(':'), o = O();
+    o[k] = v == null ? !o[k] : k === 'range' ? +v : v;
+    LT.savePrefs();
+    if (k === 'src' || k === 'scope') load(true); else draw();
+  }
 
   function init(lt, host) {
     LT = lt; root = host;
-    const o = O();
-    const sel = (k, opts, title) => `<label class="small" title="${esc(title)}"><select data-gx="${k}">${opts.map(([v, n]) => `<option value="${v}"${String(o[k]) === String(v) ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
-    root.innerHTML = `<div class="gexbar"><b class="gexttl">GEX · options BTC</b>` +
-      sel('scope', [['all', 'toutes les échéances'], ['week', '7 prochains jours'], ['front', 'prochaine échéance']], 'Options prises en compte : toutes les échéances (niveaux de fond), 7 prochains jours, ou seulement la prochaine échéance (niveaux du jour)') +
-      sel('src', [['all', 'toutes les bourses'], ['deribit', 'Deribit seul']], 'Deribit, Bybit et OKX ensemble, ou Deribit seul') +
-      sel('range', [[5, '± 5 %'], [10, '± 10 %'], [15, '± 15 %'], [25, '± 25 %']], 'Fourchette de prix affichée autour du prix (molette sur le profil : zoom)') +
-      sel('bars', [['net', 'barres nettes'], ['split', 'calls et puts']], 'Une barre nette par strike, ou les calls (à droite) et les puts (à gauche) séparés') +
-      `<label class="small" title="La courbe du gamma total : le régime qu'on aurait si le prix allait à cette hauteur"><input type="checkbox" data-gx="curve"${o.curve ? ' checked' : ''}> courbe du total</label>` +
-      `<span class="gexreg"></span><span class="spacer"></span><span class="gexmeta muted small"></span>` +
-      `<a class="small" href="/docs/guide_gamma.pdf" target="_blank" rel="noopener">Comprendre chaque niveau (PDF) →</a></div>` +
-      `<div class="gexmain"><div class="gexchart"><canvas></canvas><div class="gextip" hidden></div></div><div class="gexside"><div class="gexcx"></div><div class="gexopt"></div></div></div>`;
-    root.addEventListener('change', e => {
-      const t = e.target.closest('[data-gx]'); if (!t) return;
-      const k = t.dataset.gx;
-      O()[k] = t.type === 'checkbox' ? t.checked : (k === 'range' || k === 'cexMin') ? +t.value : t.value;
-      LT.savePrefs();
-      if (k === 'cexMin') { t.blur(); renderCex(true); } else if (k === 'scope' || k === 'src') load(true); else draw();
-    });
-    root.addEventListener('click', e => {                               // V44 : fenêtre des liquidations et des gros ordres
-      const t = e.target.closest('[data-cxw]'); if (!t) return;
-      O().cexWin = +t.dataset.cxw; LT.savePrefs(); renderCex(true);
-    });
+    root.innerHTML = `<div class="vbar"><div class="pk gexsc" role="group" aria-label="Échéances">${SCOPES.map(([k, l, t]) => `<button type="button" data-gx="scope:${k}" title="${esc(t)}">${l}</button>`).join('')}</div>` +
+      `<button type="button" class="tbb txt" data-gxmenu title="Choisir ce qui est affiché">${V.icon('market', 17)}<span>Affichage</span></button>` +
+      `<div class="lg"><span><i style="background:${BRAKE}"></i>freine le prix</span><span><i style="background:${PUSH}"></i>accélère le prix</span></div><span class="spacer"></span><span class="gexmeta muted small"></span>` +
+      `<a class="lk" href="/docs/guide_gamma.pdf" target="_blank" rel="noopener" title="Chaque niveau expliqué en détail">Guide (PDF)</a>${V.help(HELP)}</div>` +
+      `<div class="gexmain"><div class="gexchart"><canvas aria-label="Effet des options à chaque prix"></canvas></div><div class="gexside"></div></div>`;
+    scopes();
+    root.querySelector('.gexsc').addEventListener('click', e => { const b = e.target.closest('[data-gx]'); if (b) { setOpt(b.dataset.gx); scopes(); } });
+    root.querySelector('[data-gxmenu]').addEventListener('click', e => LT.popMenu(e.currentTarget, menuHtml(), b => { const el = b.closest('.umenu'); setOpt(b.dataset.gx); el.innerHTML = menuHtml(); return false; }));
+    root.addEventListener('toggle', e => { if (e.target.matches && e.target.matches('.gexside>.mo')) { open = e.target.open; V.paint(e.target); } }, true);
     const cv = root.querySelector('canvas');
-    cv.addEventListener('mousemove', e => { const r = cv.getBoundingClientRect(); hover = {x: e.clientX - r.left, y: e.clientY - r.top}; draw(); });
-    cv.addEventListener('mouseleave', () => { hover = null; draw(); });
+    cv.addEventListener('mousemove', e => { const r = cv.getBoundingClientRect(); hover = {y: e.clientY - r.top, cx: e.clientX, cy: e.clientY}; draw(); });
+    cv.addEventListener('mouseleave', () => { hover = null; V.tip(null); draw(); });
     cv.addEventListener('wheel', e => {
       e.preventDefault();
-      const o2 = O(), steps = [3, 5, 7.5, 10, 15, 20, 25];
-      let i = steps.findIndex(x => x >= o2.range); if (i < 0) i = steps.length - 1;
-      i = Math.max(0, Math.min(steps.length - 1, i + (e.deltaY > 0 ? 1 : -1)));
-      o2.range = steps[i]; const s2 = root.querySelector('[data-gx="range"]'); if (s2 && [...s2.options].some(x => +x.value === o2.range)) s2.value = o2.range;
+      const o = O(), S = [3, 5, 7.5, 10, 15, 20, 25];
+      let i = S.findIndex(x => x >= o.range); if (i < 0) i = S.length - 1;
+      o.range = S[Math.max(0, Math.min(S.length - 1, i + (e.deltaY > 0 ? 1 : -1)))];
       LT.savePrefs(); draw();
     }, {passive: false});
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => draw()).observe(root.querySelector('.gexchart'));
   }
+  function scopes() { root.querySelectorAll('.gexsc [data-gx]').forEach(b => { const act = b.dataset.gx === 'scope:' + O().scope; b.classList.toggle('on', act); b.setAttribute('aria-pressed', act); }); }
 
   async function load(force) {
     if (!on || (busy && !force)) return;
     busy = true;
     try {
       const o = O(), r = await LT.api(`/api/gex?scope=${o.scope}&src=${o.src}`);
-      if (r.ok) { data = r; err = null; livePx = null; } else { err = r.why || 'gamma indisponible'; if (!data) data = null; }
+      if (r.ok) { data = r; err = null; livePx = null; } else err = r.why || 'options indisponibles';
     } catch (e) { err = 'terminal injoignable'; } finally { busy = false; }
     render();
   }
 
-  // ---------- profil (canevas) ----------
+  // ---------- le graphique : prix à la verticale, effet de chaque prix d'exercice en barres ----------
   function draw() {
     if (!on || !root) return;
-    const cv = root.querySelector('canvas'), box = root.querySelector('.gexchart'), tip = root.querySelector('.gextip');
-    const W = box.clientWidth, H = box.clientHeight, dpr = window.devicePixelRatio || 1;
+    const cv = root.querySelector('canvas'), box = root.querySelector('.gexchart'), W = box.clientWidth, H = box.clientHeight, dpr = window.devicePixelRatio || 1;
     if (!W || !H) return;
-    cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + 'px'; cv.style.height = H + 'px';
-    const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = '#0b0e11'; ctx.fillRect(0, 0, W, H);
-    ctx.font = '11px ui-monospace, Menlo, monospace'; ctx.textBaseline = 'middle';
-    if (!data) { ctx.fillStyle = '#8a90a0'; ctx.textAlign = 'center'; ctx.fillText(err || 'chargement du gamma…', W / 2, H / 2); tip.hidden = true; return; }
-    const b = data.brief, o = O(), px = livePx || data.price || b.spot, split = o.bars === 'split';
-    const lo = px * (1 - o.range / 100), hi = px * (1 + o.range / 100);
-    const L = 66, R = W - 128, T = 14, B = H - 34, cx = (L + R) / 2;
-    const Y = p => T + (hi - p) / (hi - lo) * (B - T);
-    const st = (b.strikes || []).filter(x => x.strike >= lo && x.strike <= hi);
-    const mx = Math.max(1, ...st.map(x => split ? Math.max(x.calls, -x.puts) : Math.abs(x.net)));
-    const X = v => cx + v / mx * (R - cx) * 0.96;
-    // zones (dans cette vue à part, en léger fond)
-    (b.zones || []).forEach(z => {
-      if (!z.sign || z.hi < lo || z.lo > hi) return;
-      const a = Y(Math.min(hi, z.hi)), c = Y(Math.max(lo, z.lo));
-      ctx.fillStyle = z.sign > 0 ? 'rgba(61,220,151,.045)' : 'rgba(255,107,107,.055)'; ctx.fillRect(L, a, R - L, c - a);
-    });
-    // mouvement attendu 24 h : bande grise
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); cv.style.width = W + 'px'; cv.style.height = H + 'px'; }
+    const x = cv.getContext('2d'), F = Panel.FONT; x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, W, H); x.textBaseline = 'middle';
+    if (!data) { x.font = '13px ' + F; x.fillStyle = C.mut; x.textAlign = 'center'; x.fillText(err ? err : 'Lecture des options…', W / 2, H / 2, W - 24); return; }
+    const b = data.brief, o = O(), px = now(), split = o.bars === 'split', lo = px * (1 - o.range / 100), hi = px * (1 + o.range / 100);
+    const small = W < 520, L = small ? 50 : 62, R = W - (small ? 112 : 168), T = 12, B = H - 44, mid = (L + R) / 2, Y = p => T + (hi - p) / (hi - lo) * (B - T);
+    const S = (b.strikes || []).filter(k => k.strike >= lo && k.strike <= hi), mx = Math.max(1, ...S.map(k => (split ? Math.max(k.calls, -k.puts) : Math.abs(k.net)))), X = v => mid + v / mx * (R - mid) * 0.95;
+    const hl = (p, a, c, w, d) => { const y = Math.round(Y(p)) + 0.5; x.strokeStyle = c; x.lineWidth = w || 1; x.setLineDash(d || []); x.beginPath(); x.moveTo(a, y); x.lineTo(R, y); x.stroke(); x.setLineDash([]); };
+    // fond : où les options freinent, où elles accélèrent ; bande claire : fourchette attendue sur 24 heures
+    (b.zones || []).forEach(z => { if (!z.sign || z.hi < lo || z.lo > hi) return; const a = Y(Math.min(hi, z.hi)), c = Y(Math.max(lo, z.lo)); x.fillStyle = z.sign > 0 ? 'rgba(67,134,247,.05)' : 'rgba(231,102,36,.055)'; x.fillRect(L, a, R - L, c - a); });
     const em = b.em && b.em.day;
-    if (em) { ctx.fillStyle = 'rgba(148,163,184,.07)'; ctx.fillRect(L, Y(Math.min(hi, em.up)), R - L, Y(Math.max(lo, em.down)) - Y(Math.min(hi, em.up))); }
-    // grille des prix
-    const span = hi - lo, stepP = [50, 100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000].find(s => span / s <= (B - T) / 26) || 20000;
-    ctx.textAlign = 'right';
-    for (let p = Math.ceil(lo / stepP) * stepP; p <= hi; p += stepP) {
-      const y = Y(p); ctx.strokeStyle = 'rgba(120,130,150,.12)'; ctx.beginPath(); ctx.moveTo(L, y); ctx.lineTo(R, y); ctx.stroke();
-      ctx.fillStyle = '#7d8596'; ctx.fillText(fmtP(p), L - 8, y);
-    }
-    ctx.strokeStyle = 'rgba(160,170,190,.35)'; ctx.beginPath(); ctx.moveTo(cx, T); ctx.lineTo(cx, B); ctx.stroke();
-    // barres par strike
-    const gap = st.length > 1 ? Math.min(...st.slice(1).map((x, i) => Math.abs(Y(x.strike) - Y(st[i].strike)))) : 10;
-    const th = Math.max(1.5, Math.min(12, gap * 0.72));
-    let hv = null;
-    st.forEach(x => {
-      const y = Y(x.strike);
-      if (hover && Math.abs(hover.y - y) <= Math.max(th, gap / 2)) hv = x;
-      const parts = split ? [[x.calls, '#3ddc97'], [x.puts, '#ff6b6b']] : [[x.net, x.net >= 0 ? '#3ddc97' : '#ff6b6b']];
-      parts.forEach(([v, c]) => {
+    if (em) { const a = Y(Math.min(hi, em.up)), c = Y(Math.max(lo, em.down)); if (c > a) { x.fillStyle = 'rgba(148,163,196,.075)'; x.fillRect(L, a, R - L, c - a); } }
+    // prix : des chiffres ronds
+    const step = [50, 100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000].find(s => (hi - lo) / s <= (B - T) / 34) || 20000;
+    x.font = '11.5px ' + F; x.textAlign = 'right';
+    for (let p = Math.ceil(lo / step) * step; p <= hi; p += step) { hl(p, L, 'rgba(148,163,196,.07)'); if (Math.abs(Y(p) - Y(px)) > 12) { x.fillStyle = C.mut; x.fillText(fp(p), L - 8, Y(p)); } }
+    x.fillStyle = 'rgba(148,163,196,.4)'; x.fillRect(mid - 0.5, T, 1, B - T);
+    // barres : arrondies du côté de la valeur
+    const gap = S.length > 1 ? Math.min(...S.slice(1).map((k, i) => Math.abs(Y(k.strike) - Y(S[i].strike)))) : 12, th = Math.max(2, Math.min(16, gap - 2, gap * 0.7));
+    let hv = null, hd = Math.max(th, gap / 2) + 1;
+    if (hover) S.forEach(k => { const d = Math.abs(hover.y - Y(k.strike)); if (d < hd) { hd = d; hv = k; } });
+    S.forEach(k => {
+      const y = Y(k.strike), r = Math.min(4, th / 2);
+      (split ? [[k.calls, BRAKE], [k.puts, PUSH]] : [[k.net, k.net >= 0 ? BRAKE : PUSH]]).forEach(([v, c]) => {
         if (!v) return;
-        const x0 = Math.min(cx, X(v)), w = Math.abs(X(v) - cx);
-        ctx.fillStyle = c; ctx.globalAlpha = hv === x ? 1 : 0.82; ctx.fillRect(x0, y - th / 2, Math.max(1, w), th);
-        ctx.shadowBlur = 0;
+        const w = Math.max(1, Math.abs(X(v) - mid)), l = v > 0 ? mid : mid - w;
+        x.fillStyle = c; x.globalAlpha = !hv || hv === k ? 1 : 0.55; x.beginPath();
+        if (x.roundRect && w > r) x.roundRect(l, y - th / 2, w, th, v > 0 ? [0, r, r, 0] : [r, 0, 0, r]); else x.rect(l, y - th / 2, w, th);
+        x.fill();
       });
-      ctx.globalAlpha = 1;
     });
-    // courbe du gamma total
-    if (o.curve) {
-      const cv2 = (b.curve || []).filter(([p]) => p >= lo && p <= hi);
-      const cm = Math.max(1, ...cv2.map(([, v]) => Math.abs(v)));
-      ctx.strokeStyle = '#4c8dff'; ctx.lineWidth = 1.6; ctx.beginPath();
-      cv2.forEach(([p, v], i) => { const xx = cx + v / cm * (R - cx) * 0.9, yy = Y(p); if (i) ctx.lineTo(xx, yy); else ctx.moveTo(xx, yy); });
-      ctx.stroke(); ctx.lineWidth = 1;
+    x.globalAlpha = 1;
+    if (o.total) {
+      const P = (b.curve || []).filter(([p]) => p >= lo && p <= hi), cm = Math.max(1, ...P.map(([, v]) => Math.abs(v)));
+      x.strokeStyle = '#dfe5f1'; x.lineWidth = 1.6; x.beginPath(); P.forEach(([p, v], i) => { const a = mid + v / cm * (R - mid) * 0.9; if (i) x.lineTo(a, Y(p)); else x.moveTo(a, Y(p)); }); x.stroke(); x.lineWidth = 1;
     }
-    // niveaux : trait sur toute la largeur, étiquette à droite
-    const labels = [];
-    (b.levels || []).forEach(k => {
-      if (k.price < lo || k.price > hi || k.kind === 'strike') return;
-      const y = Y(k.price), c = COL[k.kind] || '#a78bfa';
-      ctx.strokeStyle = c; ctx.setLineDash(k.kind === 'flip' ? [] : k.kind.startsWith('em') ? [3, 5] : k.kind === 'maxpain' ? [2, 3] : [8, 4]);
-      ctx.lineWidth = k.kind === 'flip' ? 1.6 : 1.2; ctx.beginPath(); ctx.moveTo(L, y); ctx.lineTo(R, y); ctx.stroke(); ctx.setLineDash([]); ctx.lineWidth = 1;
-      labels.push({y, c, t: `${({callwall: 'mur calls', putwall: 'mur puts', flip: 'bascule', absgamma: 'plus fort Γ', maxpain: 'max pain', emup: 'haut 24 h', emdn: 'bas 24 h'})[k.kind] || k.kind} ${fmtP(k.price)}`, dark: !k.kind.startsWith('em')});
+    // niveaux : un trait fin, le nom à droite ; deux niveaux au même prix partagent une étiquette
+    const M = new Map();
+    (b.levels || []).forEach(k => { if (k.kind === 'strike' || k.price < lo || k.price > hi) return; const q = Math.round(k.price), e = M.get(q); if (e) e.n.push(k); else M.set(q, {p: k.price, n: [k]}); });
+    const tags = [...M.values()].map(e => {
+      const k = e.n[0], m = LV[k.kind] || LV.strike;
+      hl(e.p, L, m[2], k.kind === 'flip' ? 2 : 1.3, k.kind === 'flip' ? null : k.kind.startsWith('em') ? [2, 4] : [7, 4]);
+      return {y: Y(e.p), t: `${e.n.map((z, i) => { const s = (LV[z.kind] || LV.strike)[0].replace(small ? 'attendu ' : '\n', ''); return i ? s.toLowerCase() : s; }).join(', ')}${small ? '' : ' ' + fp(e.p)}`, c: m[2]};
     });
-    // prix
-    const yp = Y(px);
-    ctx.strokeStyle = '#ffffff'; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(L, yp); ctx.lineTo(R, yp); ctx.stroke(); ctx.setLineDash([]);
-    labels.push({y: yp, c: '#ffffff', t: `prix ${fmtP(px)}`, dark: true});
-    LT.placeLabels(labels, 17, T + 8, B - 8).forEach(l => {
-      ctx.font = '600 11px ui-monospace, Menlo, monospace'; const tw = ctx.measureText(l.t).width + 10;
-      ctx.fillStyle = l.dark ? l.c : 'rgba(71,85,105,.9)'; ctx.fillRect(R + 6, l.ly - 8, Math.min(tw, W - R - 8), 16);
-      ctx.fillStyle = l.dark ? '#0b0e11' : '#e6e8ee'; ctx.textAlign = 'left'; ctx.fillText(l.t, R + 11, l.ly + 0.5, W - R - 16);
-      if (Math.abs(l.ly - l.y) > 2) { ctx.strokeStyle = l.c; ctx.beginPath(); ctx.moveTo(R, l.y); ctx.lineTo(R + 6, l.ly); ctx.stroke(); }
+    hl(px, L, '#fff', 1.3, [4, 3]);
+    x.font = '600 11.5px ' + F; x.fillStyle = '#fff'; x.beginPath(); if (x.roundRect) x.roundRect(1, Y(px) - 9, L - 5, 18, 4); else x.rect(1, Y(px) - 9, L - 5, 18); x.fill();
+    x.fillStyle = '#0a0d14'; x.textAlign = 'center'; x.fillText(fp(px), (L - 3) / 2, Y(px) + 0.5);
+    // étiquettes à droite des barres, reliées à leur trait
+    x.font = '600 11.5px ' + F;
+    V.spread(tags, 20, T, B).forEach(r => {
+      const l = R + 14, w = Math.min(W - l - 4, x.measureText(r.t).width + 18);
+      x.strokeStyle = r.c; x.beginPath(); x.moveTo(R, Math.round(r.y) + 0.5); x.lineTo(l, r.ly); x.stroke();
+      x.fillStyle = '#171d29'; x.beginPath(); if (x.roundRect) x.roundRect(l, r.ly - 9, w, 18, 4); else x.rect(l, r.ly - 9, w, 18); x.fill();
+      x.fillStyle = r.c; x.fillRect(l + 4, r.ly - 5, 3, 10); x.fillStyle = '#e8ebf2'; x.textAlign = 'left'; x.fillText(r.t, l + 11, r.ly + 0.5, w - 15);
     });
-    ctx.font = '11px ui-monospace, Menlo, monospace';
-    // échelle du bas : millions de dollars par 1 %
-    ctx.fillStyle = '#7d8596'; ctx.textAlign = 'center';
-    [[-mx, L + 30], [0, cx], [mx, R - 30]].forEach(([v, x]) => ctx.fillText(v ? musd(v) : '0', x, H - 14));
-    ctx.textAlign = 'left'; ctx.fillStyle = '#5f6778'; ctx.textAlign = 'center'; ctx.fillText(W < 560 ? '← négatif · dollars par 1 % · positif →' : '← gamma négatif · gamma de chaque strike, en dollars par 1 % de mouvement · gamma positif →', cx, H - 3);
-    // survol : détail du strike
+    // échelle du bas : dollars à acheter ou à vendre quand le prix bouge de 1 %
+    x.font = '11.5px ' + F; x.fillStyle = C.mut; x.textAlign = 'center';
+    [-mx, 0, mx].forEach(v => x.fillText(v ? usd(Math.abs(v)) : '0', X(v), B + 13));
+    x.fillStyle = '#aab4c7'; x.textAlign = 'left'; x.fillText('← accélère', L, B + 31); x.textAlign = 'right'; x.fillText('freine →', R, B + 31);
+    if (!small) { x.textAlign = 'center'; x.fillStyle = C.mut; x.fillText('pour 1 % de mouvement', mid, B + 31); }
     if (hv && hover) {
-      tip.hidden = false;
-      tip.innerHTML = `<b>${fmtP(hv.strike)}</b> · ${pct((hv.strike / px - 1) * 100)}<br>calls ${musd(hv.calls)} · puts ${musd(hv.puts)}<br>net <b class="${hv.net >= 0 ? 'up' : 'dn'}">${musd(hv.net)}</b> par 1 %`;
-      tip.style.left = Math.min(W - 190, hover.x + 14) + 'px'; tip.style.top = Math.max(4, hover.y - 30) + 'px';
-    } else tip.hidden = true;
+      const near = [...M.values()].filter(e => Math.abs(e.p - hv.strike) < 1).flatMap(e => e.n);
+      V.tip(`<div class="hd">Prix ${fp(hv.strike)} · ${pct((hv.strike / px - 1) * 100)}</div>${near.map(k => `<div class="nt">${esc(LV[k.kind][0])} : ${esc(LV[k.kind][1].replace(/^./, c => c.toLowerCase()))}</div>`).join('')}` +
+        V.tipRow(hv.net >= 0 ? BRAKE : PUSH, hv.net >= 0 ? 'freine' : 'accélère', usd(Math.abs(hv.net))) + `<div class="r"><span>options d'achat</span><b>${usd(Math.abs(hv.calls || 0))}</b></div><div class="r"><span>options de vente</span><b>${usd(Math.abs(hv.puts || 0))}</b></div>`, hover.cx, hover.cy);
+    } else if (hover) V.tip(null);
   }
 
-  // ---------- panneau de droite ----------
+  // ---------- les cartes ----------
+  // piste : bleue là où les options freinent, orange là où elles accélèrent ; repères plancher, bascule, plafond ; le prix en blanc
+  const signOf = (g, px) => { const s = Math.sign(g.total || 0); return !ok(g.flip) ? [s, s] : px >= g.flip ? [-s, s] : [s, -s]; };          // [en dessous, au-dessus] de la bascule
+  function domain(L, px) { const A = L.flatMap(g => [g.putWall, g.callWall, g.flip]).concat(px).filter(ok), a = Math.min(...A), b = Math.max(...A), p = (b - a) * 0.08 || px * 0.01; return [a - p, b + p]; }
+  function track(g, D, px, tag) {
+    const at = p => Math.max(0, Math.min(100, (p - D[0]) / (D[1] - D[0]) * 100)), [lo, hi] = signOf(g, px), f = ok(g.flip) ? at(g.flip) : 0, col = s => (s > 0 ? BRAKE : s < 0 ? PUSH : '#3b465c');
+    const mk = (p, k) => (ok(p) ? `<u style="left:${at(p).toFixed(1)}%;background:${LV[k][2]}" title="${LV[k][0]} ${fp(p)}"></u>` : '');
+    return `<div class="gk${tag ? '' : ' bare'}">${tag ? `<span class="gp" style="left:${Math.max(12, Math.min(88, at(px))).toFixed(1)}%">prix ${fp(px)}</span>` : ''}<div class="gt"><i style="left:0;width:${f.toFixed(1)}%;background:${col(lo)}"></i><i style="left:${f.toFixed(1)}%;right:0;background:${col(hi)}"></i>` +
+      `${mk(g.putWall, 'putwall')}${mk(g.callWall, 'callwall')}${mk(g.flip, 'flip')}<b style="left:${at(px).toFixed(1)}%"></b></div></div>`;
+  }
+  function regime(b, px) {
+    const s = b.sign, T = s > 0 ? ['Les options freinent le prix', 'Les vendeurs d\'options vendent les hausses et achètent les baisses : le prix tend à rester entre ses bornes.'] : s < 0 ? ['Les options accélèrent le prix', 'Les vendeurs d\'options suivent le mouvement : une cassure peut aller plus loin.'] : ['Effet neutre', 'Freins et accélérateurs s\'équilibrent au prix actuel.'];
+    const P = [['putwall', b.putWall], ['flip', b.flip], ['callwall', b.callWall]].filter(z => ok(z[1])).sort((a, c) => a[1] - c[1]);
+    return V.card({title: 'En ce moment', cls: s > 0 ? 'tacc' : s < 0 ? 'tmid' : '', help: 'Estimation : on suppose que les teneurs de marché ont acheté les options d\'achat et vendu les options de vente. Un contexte, pas un signal : son effet n\'a pas été mesuré sur le passé.',
+      body: `<div class="hero" style="color:${s > 0 ? C.accT || '#86b3ff' : s < 0 ? '#ff9c66' : ''}">${T[0]}</div><p class="rd">${T[1]}</p>${track(b, domain([b], px), px, true)}` +
+        `<div class="sts s3">${P.map(([k, p]) => `<div class="st" data-help="${esc(LV[k][1])}."><span><i class="dot" style="background:${LV[k][2]}"></i>${LV[k][0]}</span><b>${fp(p)}</b><small>${pct((p / px - 1) * 100)}</small></div>`).join('')}</div>`});
+  }
+  function flows(b) {
+    const F = [...(b.flows || [])].sort((a, c) => a.pct - c.pct); if (!F.length) return '';
+    const R = [...F].reverse().map(f => [f.pct, f.up]).concat(F.map(f => [-f.pct, f.down])), word = v => (v < 0 ? 'vendent' : 'achètent'), brake = (p, v) => p > 0 === v < 0, m = F.find(f => f.pct === 2) || F[0];
+    const say = (p, v) => `${p > 0 ? 'S\'il monte' : 'S\'il baisse'} de ${num(Math.abs(p), Math.abs(p) % 1 ? 1 : 0)} %, ils ${word(v)} ${usd(Math.abs(v))} : ça ${brake(p, v) ? 'freine' : 'accélère'}.`;
+    return V.card({title: 'Si le prix bouge', help: 'Bitcoin que les vendeurs d\'options devraient acheter ou vendre pour rester couverts, estimé pour plusieurs mouvements. Vendre dans la hausse ou acheter dans la baisse freine le prix ; l\'inverse l\'accélère.',
+      read: `${say(m.pct, m.up)} ${say(-m.pct, m.down)}`,
+      body: '<div class="fh gfh"><span>ils vendent</span><span>ils achètent</span></div>' + V.hbars(R.map(([p, v]) => ({label: `${p > 0 ? '+' : '−'}${num(Math.abs(p), Math.abs(p) % 1 ? 1 : 0)} %`, v, color: brake(p, v) ? BRAKE : PUSH, txt: usd(Math.abs(v))})), {div: true, cls: 'slim gfl'})});
+  }
+  function moves(b, px) {
+    const e = b.em || {}, d = data.dvol, W = [['24 heures', e.day], ['7 jours', e.week]].filter(z => z[1]), mx = Math.max(...W.map(z => z[1].pct), 1) * 1.04;
+    if (!W.length) return '';
+    return V.card({title: 'Mouvement attendu', help: 'Fourchette que le prix des options anticipe : environ deux chances sur trois que le prix reste dedans.',
+      body: W.map(([n, z]) => { const w = z.pct / mx * 50; return `<div class="rg"><div class="rh"><span>${n}</span><b>± ${num(z.pct, 1)} %</b></div><div class="rb"><i style="left:${(50 - w).toFixed(1)}%;width:${(2 * w).toFixed(1)}%"></i><s></s></div><div class="rl" style="padding:0 ${(50 - w).toFixed(1)}%"><span>${fp(z.down)}</span><span>${fp(z.up)}</span></div></div>`; }).join('') +
+        (d && ok(d.rank) ? `<div class="qh">Nervosité, sur 14 jours ${V.help('DVOL : la volatilité à 30 jours que paient les options sur Deribit, comparée à ses 14 derniers jours.')}</div>${V.scale(d.rank * 100, {left: 'calme', right: 'nerveux', txt: `DVOL ${num(d.value, 0)}`})}` : '')});
+  }
+  function details(b, px) {
+    const K = (b.levels || []).filter(k => k.kind !== 'strike' || (k.vwap && k.vwap.length)), row = k => `<div class="gl" title="${esc((LV[k.kind] || LV.strike)[1])}"><i class="dot" style="background:${(LV[k.kind] || LV.strike)[2]}"></i><span>${(LV[k.kind] || LV.strike)[0]}${k.vwap && k.vwap.length ? `<small>≈ ${esc(k.vwap.map(v => v.name).join(', '))}</small>` : ''}</span><b>${fp(k.price)}</b><em>${pct((k.price / px - 1) * 100)}</em></div>`;
+    const A = K.slice().sort((a, c) => c.price - a.price), out = [];
+    out.push(V.card({title: 'Tous les niveaux', body: `<div class="gls">${A.filter(k => k.price > px).map(row).join('')}<div class="lvp">${fp(px)}<span>prix</span></div>${A.filter(k => k.price <= px).map(row).join('')}</div>`}));
+    const G = SCOPES.map(([k, l]) => [k, l, (data.compare || {})[k]]).filter(z => z[2]);
+    if (G.length) { const D = domain(G.map(z => z[2]), px); out.push(V.card({title: 'Selon l\'échéance', help: 'Mêmes repères : plancher et plafond en bleu ciel, bascule en jaune, prix en blanc.', body: G.map(([k, l, g]) => `<div class="gr1${k === b.scope ? ' on' : ''}"><span>${l}</span>${track(g, D, px)}</div>`).join('')})); }
+    const E = data.expiries || [];
+    if (E.length) out.push(V.card({title: 'Options ouvertes par échéance', help: 'Max pain : le prix où le plus d\'options de cette échéance expireraient sans valeur. Les échéances tombent à 8 h UTC.', body: V.hbars(E.map(e => ({label: DAY.format(new Date(e.expiry)), sub: `max pain ${fp(e.maxPain)}`, v: e.oiUsd, color: '#9887ef', txt: usd(e.oiUsd), help: ok(e.putCall) ? `${num(e.putCall, 2)} option de vente pour une option d'achat${e.putCall > 1.15 ? ' : surtout des protections' : e.putCall < 0.85 ? ' : surtout des paris sur la hausse' : ''}` : ''})), {cls: 'slim'})}));
+    if ((b.sources || []).length) out.push(V.card({title: 'Bourses lues', body: V.seg(b.sources.map((s, i) => ({label: s.ex, v: s.share, color: ['#338ced', '#e76624', '#00a888'][i] || C.mut, txt: pc(s.share * 100)}))) + (b.othersError ? `<p class="dn small">${esc(b.othersError)}</p>` : ''), foot: 'Le CME et les options sur les ETF ne sont pas lus.'}));
+    return V.more('Plus de détails', out.join(''), open);
+  }
+  function side() {
+    const el = root.querySelector('.gexside'); sideAt = Date.now();
+    if (!data) { const h = V.card({title: 'En ce moment', body: err ? V.empty('Options indisponibles', err) : V.load('Lecture des options…')}); if (h !== sig) { sig = h; el.innerHTML = h; } return; }
+    let h; const b = data.brief, px = now();
+    try { h = regime(b, px) + flows(b) + moves(b, px) + details(b, px); } catch (e) { LT.showErr(e, 'vue Gamma'); h = V.card({body: V.empty('Cette partie a rencontré une erreur', e.message)}); }
+    if (h !== sig) { const y = el.scrollTop; sig = h; el.innerHTML = h; el.scrollTop = y; }
+  }
   function render() {
     if (!on || !root) return;
-    const side = root.querySelector('.gexopt'), reg = root.querySelector('.gexreg'), meta = root.querySelector('.gexmeta');
-    draw();
-    if (!data) { side.innerHTML = `<div class="gexcard muted">${esc(err || 'chargement…')}</div>`; reg.innerHTML = ''; meta.textContent = ''; return; }
-    const b = data.brief, px = livePx || data.price || b.spot;
-    const age = b.t ? Math.round((LT.serverNow() - b.t) / 60000) : null;
-    meta.textContent = `${age != null ? `options lues il y a ${age} min` : ''}${b.stale ? ' (anciennes)' : ''}${err ? ' · ' + err : ''}`;
-    reg.innerHTML = `<span class="gexchip ${b.sign > 0 ? 'up' : b.sign < 0 ? 'dn' : ''}">${b.sign > 0 ? 'gamma positif' : b.sign < 0 ? 'gamma négatif' : 'gamma neutre'} ${musd(b.total)} par 1 %</span>`;
-    const card = (t, body) => `<div class="gexcard"><div class="gexh">${t}</div>${body}</div>`;
-    const flips = b.flipDistPct != null ? `Prix ${b.flipDistPct >= 0 ? 'au-dessus' : 'en dessous'} de la bascule (${pct(b.flipDistPct)}).` : 'Pas de bascule dans la fourchette.';
-    const regime = card('Régime', `<div class="gexbig ${b.sign > 0 ? 'up' : b.sign < 0 ? 'dn' : ''}">${b.sign > 0 ? 'Marché plutôt amorti' : b.sign < 0 ? 'Marché plutôt amplifié' : 'Neutre'}</div>` +
-      `<p class="small">${esc(flips)} ${b.sign > 0 ? 'Les teneurs de marché vendraient les hausses et achèteraient les baisses : on joue plutôt les bornes.' : b.sign < 0 ? 'Les teneurs de marché suivraient le mouvement : les cassures peuvent aller plus loin.' : ''}</p>`);
-    const lv = (b.levels || []).filter(k => k.kind !== 'strike' || (k.vwap && k.vwap.length));
-    const levels = card('Niveaux', `<table class="gextab"><tr><th></th><th>prix</th><th>écart</th><th>taille</th></tr>` + lv.map(k =>
-      `<tr title="${esc(ROLE[k.kind] || '')}"><td><i class="gexdot" style="background:${COL[k.kind] || '#a78bfa'}"></i>${esc(NAME[k.kind] || k.label)}${k.alsoAbs ? ' <span class="muted">(plus fort Γ)</span>' : ''}` +
-      `${k.vwap && k.vwap.length ? `<div class="muted small">≈ ${esc(k.vwap.map(v => v.name).join(', '))}</div>` : ''}</td>` +
-      `<td>${fmtP(k.price)}</td><td class="${k.distPct >= 0 ? 'up' : 'dn'}">${pct(k.distPct)}</td><td>${k.gex != null && !['flip', 'maxpain', 'emup', 'emdn'].includes(k.kind) ? musd(k.gex) : ''}</td></tr>`).join('') + '</table>');
-    const fl = b.flows || [];
-    const flows = card('Ce que feraient les teneurs de marché', `<table class="gextab"><tr><th>si le prix…</th><th>monte</th><th>baisse</th></tr>` +
-      fl.map(f => `<tr><td>de ${String(f.pct).replace('.', ',')} %</td><td class="${f.up > 0 ? 'up' : 'dn'}">${f.up > 0 ? 'achat' : 'vente'} ${musd(Math.abs(f.up)).replace(/^[+−]/, '')}</td>` +
-        `<td class="${f.down > 0 ? 'up' : 'dn'}">${f.down > 0 ? 'achat' : 'vente'} ${musd(Math.abs(f.down)).replace(/^[+−]/, '')}</td></tr>`).join('') +
-      `</table><p class="muted small">Vente dans la hausse et achat dans la baisse : ils freinent. Achat dans la hausse : ils accélèrent.</p>`);
-    const em = b.em || {}, dv = data.dvol;
-    const moves = card('Mouvement attendu (options)', `<table class="gextab">` +
-      (em.day ? `<tr><td>24 heures</td><td>±${pct(em.day.pct).replace(/^[+−]/, '')}</td><td>${fmtP(em.day.down)} – ${fmtP(em.day.up)}</td></tr>` : '') +
-      (em.week ? `<tr><td>7 jours</td><td>±${pct(em.week.pct).replace(/^[+−]/, '')}</td><td>${fmtP(em.week.down)} – ${fmtP(em.week.up)}</td></tr>` : '') + '</table>' +
-      (dv ? `<p class="small">DVOL (volatilité implicite à 30 jours) <b>${dv.value.toFixed(1).replace('.', ',')}</b>${dv.chg24h != null ? ` · 24 h ${pct(dv.chg24h * 100)}` : ''}${dv.rank != null ? ` · plus haut que ${Math.round(dv.rank * 100)} % des 14 derniers jours` : ''}</p>` : '') +
-      `<p class="muted small">Environ 2 chances sur 3 que le prix reste dans la fourchette.</p>`);
-    const C = data.compare || {}, SC = [['all', 'toutes'], ['week', '7 jours'], ['front', 'prochaine']];
-    const cmp = card('Selon les échéances prises en compte', `<table class="gextab"><tr><th></th>${SC.map(([k, n]) => `<th${k === b.scope ? ' class="on"' : ''}>${n}</th>`).join('')}</tr>` +
-      [['régime', g => g ? `<span class="${g.total > 0 ? 'up' : 'dn'}">${musd(g.total)}</span>` : '—'], ['bascule', g => g ? fmtP(g.flip) : '—'], ['mur de calls', g => g ? fmtP(g.callWall) : '—'],
-        ['mur de puts', g => g ? fmtP(g.putWall) : '—'], ['plus fort Γ', g => g ? fmtP(g.absGamma) : '—']]
-        .map(([n, f]) => `<tr><td>${n}</td>${SC.map(([k]) => `<td${k === b.scope ? ' class="on"' : ''}>${f(C[k])}</td>`).join('')}</tr>`).join('') +
-      `</table><p class="muted small">Les niveaux de la prochaine échéance sont plus proches du prix et réagissent plus vite ; ceux de toutes les échéances tiennent plusieurs jours.</p>`);
-    const ex = data.expiries || [];
-    const exps = card('Échéances Deribit', `<table class="gextab"><tr><th>date</th><th>dans</th><th>ouvert</th><th>put / call</th><th>max pain</th></tr>` +
-      ex.map(e => `<tr><td>${esc(DAY.format(new Date(e.expiry)))}</td><td>${e.daysLeft < 1 ? Math.round(e.daysLeft * 24) + ' h' : Math.round(e.daysLeft) + ' j'}</td><td>${musd(e.oiUsd).replace(/^[+−]/, '')}</td>` +
-        `<td>${e.putCall != null ? e.putCall.toFixed(2).replace('.', ',') : '—'}</td><td>${fmtP(e.maxPain)}</td></tr>`).join('') +
-      `</table><p class="muted small">Échéances à 08:00 UTC. Put / call au-dessus de 1 : plus de puts (protections) que de calls.</p>`);
-    const srcs = card('Bourses', (b.sources || []).map(s => `<div class="gexsrc"><span>${esc(s.ex)}</span><span class="gexsbar"><i style="width:${Math.round((s.share || 0) * 100)}%"></i></span><span>${Math.round((s.share || 0) * 100)} %</span></div>`).join('') +
-      (b.othersError ? `<p class="dn small">${esc(b.othersError)}</p>` : '') + `<p class="muted small">Part de l'intérêt ouvert (en BTC) dans le calcul. Le CME et les options sur les ETF bitcoin ne sont pas lus.</p>`);
-    const note = card('Lecture complète', `<p class="small">${esc(data.note)}</p><p class="muted small">Prix du BTC ${fmtP(px)}. Hypothèse habituelle sur le sens des teneurs de marché (acheteurs des calls, vendeurs des puts) ; effet non mesuré sur le passé : contexte, hors score des idées.</p>`);
-    side.innerHTML = regime + levels + flows + moves + cmp + exps + srcs + note;
-  }
-
-  // ---------- V44 : liquidations et gros ordres des bourses ----------
-  async function loadCex() {
-    if (!on || cexBusy) return;
-    cexBusy = true;
-    try {
-      const r = await LT.api('/api/cexflow');
-      if (r.ok) { cex = r; cexErr = null; } else cexErr = r.why || 'indisponible';
-    } catch (e) { cexErr = 'terminal injoignable'; } finally { cexBusy = false; }
-    renderCex();
-  }
-  const mu = v => { const a = Math.abs(v || 0); return a >= 1e9 ? (a / 1e9).toFixed(2).replace('.', ',') + ' Md$' : a >= 1e6 ? (a / 1e6).toFixed(a >= 1e8 ? 0 : 1).replace('.', ',') + ' M$' : a >= 1e3 ? Math.round(a / 1e3) + ' k$' : a ? Math.round(a) + ' $' : '0'; };
-  const smu = v => (v > 0 ? '+' : v < 0 ? '−' : '') + mu(v);
-  const tmu = v => Math.abs(v || 0) >= 1e7 && Math.abs(v) < 1e9 ? Math.round(Math.abs(v) / 1e6) + ' M$' : mu(v);   // tableaux : sans décimale à partir de 10 M$
-  const tsmu = v => (v > 0 ? '+' : v < 0 ? '−' : '') + tmu(v);
-  const HMS = new Intl.DateTimeFormat('fr-FR', {hour: '2-digit', minute: '2-digit', second: '2-digit'});
-  const ago = t => { const m = Math.max(0, Math.round(((cex && cex.now) || Date.now()) - t) / 60000); return m < 60 ? `il y a ${Math.round(m)} min` : `il y a ${(m / 60).toFixed(m < 600 ? 1 : 0).replace('.', ',')} h`; };
-  const MINS = [[100000, '≥ 100 k$'], [500000, '≥ 500 k$'], [1000000, '≥ 1 M$'], [5000000, '≥ 5 M$']];
-  const LC = '#3ddc97', SC = '#ff6b6b';                                  // couleurs des longs et des shorts, comme sur le graphique
-
-  function cexWin() { const w = String(O().cexWin); return cex && cex.liq[w] ? w : '24'; }
-  function venueName(v, short) {
-    const x = (cex.venues || []).find(y => y.id === v);
-    return x ? `${x.name}${short ? '' : ` <span class="muted">${x.market === 'perp' ? 'perp' : 'spot'}</span>`}` : v;
-  }
-
-  function liqCard() {
-    const W = cex.windows.map(String), sel = cexWin(), ex = cex.liqEx || [], src = cex.sources || {};
-    const rows = W.map(h => {
-      const L = cex.liq[h], mv = (cex.moves || {})[h], tot = L.long + L.short, share = tot ? L.long / tot * 100 : 50;
-      const low = ex.filter(e => L.ex[e.id].cover < 0.9);
-      const tip = ex.map(e => `${e.name} : ${Math.round(L.ex[e.id].cover * 100)} % de la fenêtre enregistrée`).join(' · ');
-      return `<tr data-cxw="${h}" class="${h === sel ? 'on' : ''}" title="${esc(tip)}"><td>${h} h${low.length ? ' <span class="muted">≈</span>' : ''}</td>` +
-        `<td style="color:${LC}">${tmu(L.long)}</td><td style="color:${SC}">${tmu(L.short)}</td>` +
-        `<td><b>${tmu(tot)}</b><div class="cxbar"><i style="width:${share.toFixed(1)}%;background:${LC}"></i><i style="width:${(100 - share).toFixed(1)}%;background:${SC}"></i></div></td>` +
-        `<td class="${mv && mv.pct >= 0 ? 'up' : 'dn'}">${mv && mv.pct != null ? pct(mv.pct) : '—'}</td></tr>`;
-    }).join('');
-    const L = cex.liq[sel], mv = (cex.moves || {})[sel], tot = L.long + L.short, ls = tot ? L.long / tot : 0.5;
-    const verdict = tot < 1e6 ? 'Peu de liquidations : le levier n\'a presque pas été forcé.'
-      : ls >= 0.65 ? `Surtout des <b style="color:${LC}">longs</b> liquidés (${Math.round(ls * 100)} %) : des acheteurs à levier ont été forcés de vendre, ce qui pousse le prix vers le bas.`
-      : ls <= 0.35 ? `Surtout des <b style="color:${SC}">shorts</b> liquidés (${Math.round((1 - ls) * 100)} %) : des vendeurs à levier ont été forcés de racheter, ce qui pousse le prix vers le haut.`
-      : 'Des liquidations des deux côtés : le prix a balayé en haut et en bas.';
-    const range = mv ? ` BTC ${pct(mv.pct)} sur ${sel} h (plus bas ${fmtP(mv.lo)}, plus haut ${fmtP(mv.hi)}).` : '';
-    const per = `<table class="gextab"><tr><th>${sel} h</th><th>longs</th><th>shorts</th><th>enregistré</th></tr>` + ex.map(e => {
-      const r = L.ex[e.id], s = src['liq:' + e.id] || {}, cov = Math.round(r.cover * 100);
-      return `<tr title="${esc(s.error || (s.connected ? 'connecté' : ''))}"><td>${e.name}${s.connected === false ? ' <span class="dn">●</span>' : ''}</td><td style="color:${LC}">${mu(r.long)}</td>` +
-        `<td style="color:${SC}">${mu(r.short)}</td><td class="${cov < 90 ? 'muted' : ''}">${cov} %</td></tr>`;
-    }).join('') + '</table>';
-    const top = (L.top || [])[0];
-    const big = top ? `<p class="small">Plus grosse : <b style="color:${top.side === 'long' ? LC : SC}">${mu(top.usd)} de ${top.side === 'long' ? 'longs' : 'shorts'}</b> sur ${esc((ex.find(e => e.id === top.ex) || {}).name || top.ex)} vers ${fmtP(top.px)}, ${ago(top.t)}.</p>` : '';
-    return `<div class="gexcard"><div class="gexh">Liquidations BTC · perpétuels${cex.simulated ? ' · simulées' : ''}</div>` +
-      `<table class="gextab cxliq"><tr><th></th><th>longs</th><th>shorts</th><th>total</th><th>BTC</th></tr>${rows}</table>` +
-      `<p class="small">${verdict}${range}</p>${per}${big}` +
-      `<p class="muted small">Toucher une ligne pour le détail. Binance n'envoie au plus qu'une liquidation par seconde : son chiffre est un minimum. ` +
-      `Enregistré seulement quand le terminal tourne (OKX : les 24 dernières heures sont reprises au démarrage) ; « ≈ » : moins de 90 % de la fenêtre enregistrée.</p></div>`;
-  }
-
-  function ordCard() {
-    const o = O(), sel = cexWin(), min = MINS.some(m => m[0] === o.cexMin) ? o.cexMin : 1000000, src = cex.sources || {};
-    const ci = cex.classes.findIndex(c => c >= min), V = cex.orders[sel].venues;
-    const sum = (v, from) => { const c = V[v].c.slice(from); return {buy: c.reduce((a, x) => a + x[0], 0), sell: c.reduce((a, x) => a + x[1], 0), n: c.reduce((a, x) => a + x[2] + x[3], 0)}; };
-    const ids = (cex.venues || []).map(v => v.id), mk = id => ((cex.venues || []).find(v => v.id === id) || {}).market;
-    const by = {}; ids.forEach(v => { by[v] = sum(v, ci); });
-    const add = list => list.reduce((a, v) => ({buy: a.buy + by[v].buy, sell: a.sell + by[v].sell, n: a.n + by[v].n}), {buy: 0, sell: 0, n: 0});
-    const spot = add(ids.filter(v => mk(v) === 'spot')), perp = add(ids.filter(v => mk(v) === 'perp')), all = add(ids);
-    const allSizes = ids.reduce((a, v) => { const x = sum(v, 0); return a + x.buy + x.sell; }, 0);
-    const line = (name, x, cls, tip) => `<tr class="${cls || ''}"${tip ? ` title="${esc(tip)}"` : ''}><td>${name}</td><td class="up">${tmu(x.buy)}</td><td class="dn">${tmu(x.sell)}</td>` +
-      `<td class="${x.buy - x.sell >= 0 ? 'up' : 'dn'}"><b>${tsmu(x.buy - x.sell)}</b></td><td>${x.n}</td></tr>`;
-    const vrows = ids.map(v => {
-      const s = src[v] || {}, cov = V[v].cover, dead = !s.alive && cov < 0.05;
-      const tip = `${Math.round(cov * 100)} % de la fenêtre enregistrée${s.error ? ' · ' + s.error : ''}${s.msgs != null ? ` · ${s.msgs} morceaux d'ordres reçus depuis le démarrage` : ''}`;
-      if (dead) return `<tr class="muted" title="${esc(tip)}"><td>${venueName(v)}</td><td colspan="4">pas de données${s.error ? ' (' + esc(String(s.error).slice(0, 40)) + ')' : ''}</td></tr>`;
-      return line(venueName(v) + (cov < 0.9 ? ' <span class="muted">≈</span>' : ''), by[v], '', tip);
-    }).join('');
-    const net = all.buy - all.sell, nv = v => by[v].buy - by[v].sell, ranked = ids.filter(v => by[v].n).sort((a, b) => nv(b) - nv(a));
-    const most = ranked.find(v => nv(v) > 0), least = [...ranked].reverse().find(v => nv(v) < 0);
-    const vlab = v => `${venueName(v, true)} ${mk(v) === 'perp' ? 'perp' : 'spot'} (${smu(nv(v))})`;
-    const lab = (MINS.find(m => m[0] === min) || [0, ''])[1].replace('≥ ', '');
-    let verdict = all.n ? `Sur ${sel} h, les ordres de ${lab} et plus : <b class="${net >= 0 ? 'up' : 'dn'}">${net >= 0 ? 'acheteurs' : 'vendeurs'} nets de ${mu(net)}</b> ` +
-      `(achats ${mu(all.buy)}, ventes ${mu(all.sell)}, ${all.n} ordres). Comptant <b class="${spot.buy >= spot.sell ? 'up' : 'dn'}">${smu(spot.buy - spot.sell)}</b> · perpétuels <b class="${perp.buy >= perp.sell ? 'up' : 'dn'}">${smu(perp.buy - perp.sell)}</b>.`
-      : `Aucun ordre de ${lab} et plus sur ${sel} h.`;
-    if (most || least) verdict += ' ' + [most ? `Le plus acheteur : ${vlab(most)}` : 'Aucune bourse acheteuse nette', least ? `le plus vendeur : ${vlab(least)}` : 'aucune bourse vendeuse nette'].join(' ; ') + '.';
-    const share = allSizes ? ` Ces ordres font ${Math.round((all.buy + all.sell) / allSizes * 100)} % de tout le volume au marché lu.` : '';
-    const ctl = `<div class="cxctl">${cex.windows.map(h => `<button type="button" data-cxw="${h}" class="${String(h) === sel ? 'on' : ''}">${h} h</button>`).join('')}` +
-      `<select data-gx="cexMin" title="Taille minimale d'un ordre (en dollars)">${MINS.map(([v, n]) => `<option value="${v}"${v === min ? ' selected' : ''}>${n}</option>`).join('')}</select></div>`;
-    const list = (min >= 1000000 ? cex.recent1m : cex.recent).filter(x => x.usd >= Math.max(min, cex.bigMin)).slice(0, 12);
-    const tape = list.length ? `<div class="gexh cxsub">Derniers gros ordres${min < cex.bigMin ? ` (${mu(cex.bigMin)} et plus)` : ''}</div><div class="cxtape">` + list.map(x =>
-      `<div title="${esc(`${x.n} morceau${x.n > 1 ? 'x' : ''}, prix moyen ${fmtP(x.px)}`)}"><span class="muted">${HMS.format(new Date(x.t))}</span><span>${venueName(x.v)}</span>` +
-      `<b class="${x.s > 0 ? 'up' : 'dn'}">${x.s > 0 ? 'achat' : 'vente'} ${mu(x.usd)}</b><span class="muted">${fmtP(x.px)}</span></div>`).join('') + '</div>' : '';
-    const tops = (cex.orders[sel].top || []).filter(x => x.usd >= min).slice(0, 3);
-    const topTxt = tops.length ? `<p class="small">Les plus gros sur ${sel} h : ` + tops.map(x => `<b class="${x.s > 0 ? 'up' : 'dn'}">${x.s > 0 ? 'achat' : 'vente'} ${mu(x.usd)}</b> ${venueName(x.v, true)} ${mk(x.v) === 'perp' ? 'perp' : 'spot'} (${ago(x.t)})`).join(' · ') + '.</p>' : '';
-    return `<div class="gexcard"><div class="gexh">Gros ordres exécutés · BTC${cex.simulated ? ' · simulés' : ''}</div>${ctl}` +
-      `<table class="gextab cxord"><tr><th>bourse</th><th>achats</th><th>ventes</th><th>net</th><th>ordres</th></tr>${vrows}` +
-      line('Comptant', spot, 'cxsum') + line('Perpétuels', perp, '') + line('Total', all, 'cxsum') + '</table>' +
-      `<p class="small">${verdict}${share}</p>${topTxt}${tape}` +
-      `<p class="muted small">Ordres au marché : ceux qui prennent la liquidité affichée (un achat paie le prix des vendeurs, une vente celui des acheteurs). ` +
-      `Les morceaux d'un même ordre sont regroupés. Enregistré seulement quand le terminal tourne ; « ≈ » : moins de 90 % de la fenêtre enregistrée.</p></div>`;
-  }
-
-  function renderCex(force) {
-    if (!on || !root) return;
-    const el = root.querySelector('.gexcx');
-    if (!el) return;
-    const ae = document.activeElement;
-    if (!force && ae && ae.tagName === 'SELECT' && el.contains(ae)) return;      // ne pas fermer la liste ouverte
-    if (!cex) { el.innerHTML = `<div class="gexcard muted small">Liquidations et gros ordres : ${esc(cexErr || 'chargement…')}</div>`; return; }
-    try { el.innerHTML = liqCard() + ordCard(); } catch (e) { el.innerHTML = `<div class="gexcard muted small">Liquidations et gros ordres : ${esc(String(e))}</div>`; }
+    draw(); side();
+    const b = data && data.brief, age = b && b.t ? Math.max(0, Math.round((LT.serverNow() - b.t) / 60000)) : null;
+    root.querySelector('.gexmeta').textContent = [age != null ? (age < 1 ? 'options lues à l\'instant' : `options lues il y a ${age} min`) : '', b && b.stale ? 'lecture ancienne' : '', data && err ? err : ''].filter(Boolean).join(' · ');
   }
 
   function show() {
-    const was = on;
-    on = true;
-    render();
-    renderCex();
-    if (!was) {
-      load(true); clearInterval(timer); timer = setInterval(() => load(false), 20000); window.addEventListener('resize', draw);
-      loadCex(); clearInterval(cexTimer); cexTimer = setInterval(loadCex, 10000);
-    }
+    const was = on; on = true; scopes(); render();
+    if (!was) { load(true); clearInterval(timer); timer = setInterval(() => load(false), 20000); }
     setTimeout(draw, 120);
   }
-  function hide() { on = false; clearInterval(timer); timer = null; clearInterval(cexTimer); cexTimer = null; window.removeEventListener('resize', draw); }
+  function hide() { if (on) V.tip(null); on = false; hover = null; clearInterval(timer); timer = null; }
   let lastTick = 0;
-  function onTick(price, sym) {                                       // prix en direct du BTC : seule la ligne du prix bouge entre deux chargements
-    if (!on || sym !== 'BTCUSDT' || !(price > 0)) return;
+  function onTick(price, sym) {                                       // prix en direct du BTC : la ligne du prix suit ; les cartes toutes les 5 secondes
+    if (!on || !data || sym !== 'BTCUSDT' || !(price > 0)) return;
     livePx = price;
-    const now = Date.now();
-    if (now - lastTick < 700) return;
-    lastTick = now; draw();
+    const t = Date.now();
+    if (t - lastTick < 700) return;
+    lastTick = t; draw(); if (t - sideAt > 5000) side();
   }
-  return {init, show, hide, onTick, redraw: draw, active: () => on};
+  return {init, show, hide, onTick, redraw: draw, active: () => on, _: {track, domain, flows, signOf, set: (lt, d) => { LT = lt; data = d; }}};
 })();

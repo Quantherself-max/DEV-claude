@@ -140,7 +140,7 @@ class AppTest(unittest.TestCase):
 class PageTest(unittest.TestCase):
     def test_wired(self):
         d, p, a = read("desk.js"), read("panels.js"), read("app.js")
-        for s in ("spk: ['Niveaux clés comptant / perpétuel'", "'nodes', 'dpoc', 'spk', 'npoc'", "sel('vpMkt'", "vpMkt: vpMktOf(s)"):
+        for s in ("spk: ['Comptant contre perpétuels'", "'nodes', 'dpoc', 'spk', 'npoc'", "sel('vpMkt'", "vpMkt: vpMktOf(s)"):
             self.assertIn(s, d, s)
         for s in ("drawSpotKeys(L, h) {", "this.drawSpotKeys(L, h);", "static SPOT_PAL", "ext && ext.outline && ext.outline[k]", "ext = {spot: sp}"):
             self.assertIn(s, p, s)

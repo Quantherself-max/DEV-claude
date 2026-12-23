@@ -36,6 +36,105 @@ def load(dirs, label: str, kind: str = "backtest"):
         return None
 
 
+def _pt(x) -> str:
+    """Un ecart en points, en francais : 0.028 -> « 2,8 points »."""
+    v = f"{abs(x) * 100:.1f}".replace(".", ",")
+    return f"{v} point{'s' if abs(x) >= 0.02 else ''}"
+
+
+def badge(kind: str, r: dict) -> dict:
+    """V69 : ce qu'une etude a donne, en un mot et une phrase, calcule a partir de ses chiffres (page Backtest).
+    state : « ok » utile, « mid » a confirmer, « no » rejete."""
+    v = r.get("verdict") or {}
+    try:
+        if kind == "div":
+            lv = {k: (r["tfs"].get(k) or {}).get("level") for k in ("1d", "4h", "1h")}
+            st = "ok" if "validé" in lv.values() else "mid" if "prometteur" in lv.values() else "no"
+            return {"state": st, "short": "La règle des idées envoyées sur Telegram."}
+        if kind == "flow":
+            return {"state": "ok", "short": "Gagne sur des années jamais vues, et mieux que le hasard."} if v.get("validated") else {"state": "no", "short": "Perd sur des années jamais vues."}
+        if kind == "backtest":
+            if v.get("edge") and v.get("recentEdge"):
+                return {"state": "ok", "short": "Gagne encore sur la période récente."}
+            if v.get("edge"):
+                return {"state": "mid", "short": "Gagnait autrefois, plus sur les dernières années."}
+            return {"state": "no", "short": "Pas mieux que des entrées au hasard."}
+        if kind in ("strategy", "avwap"):
+            if v.get("edge"):
+                return {"state": "ok", "short": "Gagne après les frais, y compris sur des années jamais vues."}
+            return {"state": "mid", "short": "Un petit avantage, qui s'efface avec le temps."} if v.get("level") == "weak" else {"state": "no", "short": "Presque rien une fois les frais payés, et aucune preuve."}
+        if kind == "indicators":
+            n, k = (r.get("counts") or {}).get("indicators") or len(r.get("rows") or []), (r.get("counts") or {}).get("informative") or 0
+            return {"state": "ok", "short": f"{k} indicateur{'s' if k > 1 else ''} sur {n} annonce{'nt' if k > 1 else ''} vraiment la suite."} if k else {"state": "no", "short": f"Aucun des {n} indicateurs n'annonce la suite mieux que le hasard."}
+        if kind == "rotation":
+            return {"state": "ok", "short": "Le trajet du capital annonce une partie de la suite."} if v.get("informative") else {"state": "no", "short": "Savoir où va l'argent ne dit pas où ira le prix."}
+        if kind == "squeeze":
+            head = str(v.get("text") or "").split("À surveiller")[0]
+            if not v.get("informative"):
+                return {"state": "no", "short": "Rien de mieux que le hasard."}
+            return {"state": "ok", "short": "Le flux annonce le sens du prix."} if "rendement du prix" in head else {"state": "ok", "short": "Un volume anormal annonce un gros mouvement, mais pas son sens."}
+        if kind == "pockets":
+            a, b = r["attraction"][0], r["reaction"][0]
+            pull = a["ex"] > 0 and a["t"] >= 3 and a["oos"]["ex"] > 0
+            back = b["ex"] > 0 and b["t"] >= 3 and b["oos"]["ex"] > 0
+            text = ("Elles attirent le prix" if pull else "Elles n'attirent pas le prix") + (f", mais il y rebondit un peu plus souvent (+{_pt(b['ex'])})." if back and not pull else f" (+{_pt(a['ex'])})." if pull else ".")
+            return {"state": "ok" if pull else "mid" if back else "no", "short": text}
+        if kind == "tpo":
+            net = [x for x in r.get("summary") or [] if x.get("key") == "poor" and x.get("verdict") == "net"]
+            m = re.search(r"([\d,]+) % du temps, contre ([\d,]+) %", net[0]["text"]) if net else None
+            return {"state": "ok", "short": f"Un sommet ou un creux sans mèche est dépassé ensuite {m.group(1)} fois sur 100, contre {m.group(2)} quand il y a une mèche."} if m else {"state": "no", "short": "Aucun repère ne ressort nettement."}
+        if kind == "absorption":
+            net = [x for x in r.get("summary") or [] if x.get("verdict") == "net"]
+            return {"state": "mid", "short": "Un effet dans certains cas seulement."} if net else {"state": "no", "short": "Le prix ne se retourne pas plus que d'habitude."}
+    except (KeyError, TypeError, IndexError, ValueError, AttributeError):
+        pass
+    return {"state": "mid", "short": ""}                   # rapport incomplet : pas de conclusion inventee
+
+
+def figure(kind: str, r: dict):
+    """V69 : ce qu'il faut dessiner pour comprendre l'etude d'un coup d'oeil, ou None.
+    gain : gain moyen par trade, en % du capital pour 1 % risque ; share : [quoi, mesure, reference], en % des cas ; dots : k mesures sur n."""
+    text = str((r.get("verdict") or {}).get("text") or "")
+    try:
+        if kind in ("flow", "strategy", "avwap"):
+            m = r["strategy"] if kind == "flow" else r["best"]
+            return {"form": "gain", "rows": [["Années d'étude", m["is"]["expR"], m["is"]["n"]], ["Années jamais vues", m["oos"]["expR"], m["oos"]["n"]]]}
+        if kind == "backtest":
+            return {"form": "gain", "rows": [[e["label"].replace("-", " à "), e["expR"], e["n"]] for e in r["terminal"]["eras"]]}
+        if kind == "pockets":
+            a, b = r["attraction"][0], r["reaction"][0]
+            return {"form": "share", "ref": "un niveau au hasard", "rows": [["Touchée dans les 24 h", a["p"] * 100, a["exp"] * 100], ["Rebond au premier contact", b["p"] * 100, b["exp"] * 100]]}
+        if kind == "tpo":
+            m = re.search(r"([\d,]+) % du temps, contre ([\d,]+) %", next(x["text"] for x in r["summary"] if x.get("key") == "poor"))
+            return {"form": "share", "ref": "avec une mèche", "rows": [["Dépassé à la séance suivante"] + [float(v.replace(",", ".")) for v in m.groups()]]}
+        if kind == "absorption":
+            rows = []
+            for x in r["summary"]:
+                m = re.search(r"le prix (monte|baisse) ([\d,]+) % du temps, contre ([\d,]+) %", x["text"])
+                if m and len(rows) < 2 and m.group(1) not in [q[0] for q in rows]:
+                    rows.append([m.group(1)] + [float(v.replace(",", ".")) for v in m.groups()[1:]])
+            return {"form": "share", "ref": "après une bougie normale", "rows": [[f"Le prix {k} ensuite", a, b] for k, a, b in rows]} if rows else None
+        if kind == "indicators":
+            return {"form": "dots", "k": r["counts"]["informative"], "n": r["counts"]["indicators"], "what": "indicateurs"}
+        if kind == "rotation":
+            return {"form": "dots", "k": r["verdict"]["informative"], "n": int(re.search(r"Sur (\d+) mesures", text).group(1)), "what": "mesures"}
+        if kind == "squeeze":
+            return {"form": "dots", "k": r["verdict"]["informative"], "n": int(re.search(r"sur (\d+) dépassent", text).group(1)), "what": "mesures"}
+    except (KeyError, TypeError, IndexError, ValueError, AttributeError, StopIteration):
+        pass
+    return None
+
+
+def brief(dirs, label: str, kind: str):
+    """V69 : la conclusion d'une etude et son dessin, sans les tableaux (quelques Ko au lieu de presque 1 Mo)."""
+    r = load(dirs, label, kind)
+    if not r:
+        return None
+    p = r.get("period") or {}
+    return {"kind": kind, "label": r.get("label") or label, "computedAt": r.get("computedAt"), "period": {"start": p.get("start") or p.get("from"), "end": p.get("end") or p.get("to")},
+            "source": r.get("source"), "text": (r.get("verdict") or {}).get("text"), "badge": badge(kind, r), "figure": figure(kind, r)}
+
+
 def summaries(dirs):
     out = []
     for kind in KINDS:
@@ -45,7 +144,7 @@ def summaries(dirs):
             except (OSError, ValueError):
                 continue
             out.append({"kind": kind, "label": lab, "computedAt": r.get("computedAt"), "period": r.get("period"), "verdict": (r.get("verdict") or {}).get("text"),
-                        "source": r.get("source"), "own": "data_local" in str(f)})
+                        "source": r.get("source"), "own": "data_local" in str(f), "badge": badge(kind, r)})
     return sorted(out, key=lambda x: (KINDS.index(x["kind"]), x["label"]))
 
 

@@ -40,7 +40,7 @@ def daily(t0, t1, f):
     return [(t, f(t)) for t in range(t0, t1, DAY)]
 
 
-CAL_HTML = fed.sim_calendar_html(fed.fallback_meetings() + [fed.meeting(2027, 1, 26, 27, False), fed.meeting(2027, 4, 30, 1, True, 5)])
+CAL_HTML = fed.sim_calendar_html([m for m in fed.fallback_meetings() if m["start"] < ms(2027, 1, 1)] + [fed.meeting(2027, 1, 26, 27, False), fed.meeting(2027, 4, 30, 1, True, 5)])
 
 
 class FedSourceTests(unittest.TestCase):
@@ -54,7 +54,7 @@ class FedSourceTests(unittest.TestCase):
         self.assertEqual(fed.next_meeting(mts, ms(2026, 10, 28, 12))["end"], ms(2026, 10, 28))     # jour de la decision : encore « a venir »
         self.assertEqual(fed.last_meeting(mts, ms(2026, 10, 12))["end"], ms(2026, 9, 16))
         self.assertEqual(fed.parse_calendar("<html>rien</html>"), [])
-        self.assertTrue(all(m["sep"] == (m["start"] in (ms(2026, 3, 17), ms(2026, 6, 16), ms(2026, 9, 15), ms(2026, 12, 8))) for m in fed.fallback_meetings()))
+        self.assertTrue(all(m["sep"] == (m["start"] in (ms(2026, 3, 17), ms(2026, 6, 16), ms(2026, 9, 15), ms(2026, 12, 8))) for m in fed.fallback_meetings() if m["start"] < ms(2027, 1, 1)))
 
     def test_rss_statement_votes_and_what_changed(self):
         xml = fed.sim_rss([{"t": ms(2026, 9, 16, 18), "title": "Federal Reserve issues FOMC statement", "link": fed.FED + "/a.htm"},
@@ -132,7 +132,7 @@ class HubTests(unittest.TestCase):
                 return super().fed_text(path)
         h = ExternalHub(P(lambda: now), lambda: now, None, ())
         h.refresh(force=True)
-        self.assertEqual(h.fed["calSrc"], "liste intégrée (2026)")
+        self.assertEqual(h.fed["calSrc"], "liste intégrée (2026 et 2027)")
         self.assertTrue(any("calendrier" in e for e in h.fed["errors"]))
         self.assertEqual(fed.next_meeting(h.fed["meetings"], now)["end"], ms(2026, 10, 28))
 
@@ -299,7 +299,7 @@ class EstimateTests(unittest.TestCase):
         self.assertEqual(mv.lean(e, {"value": 0.32}, {"mae": 0.08}, cls)["dir"], 0)                 # moins d'une demi-erreur : pas de signal
         hot = mv.lean(e, {"value": 0.42}, {"mae": 0.08}, cls)
         self.assertEqual(hot["dir"], 1)
-        self.assertIn("CHAUD", hot["text"])
+        self.assertIn("plus haut que prévu, mauvais pour le Bitcoin", hot["text"])          # V69 : en mots simples
 
     def test_upcoming_list(self):
         f = self.series()
@@ -421,15 +421,16 @@ class ServiceTests(unittest.TestCase):
             svc.macro_month("2025-01")
         sent = []
 
-        class N:
-            def send(self, text):
-                sent.append(text)
+        class N:                                                                  # V69 : une image et sa legende
+            def send_photo(self, png, caption):
+                sent.append(caption if png.startswith(b"\x89PNG") else "image illisible")
+                return True, "envoye"
         app.notifier = N()
         app.macro_month_tick(force=True)
         self.assertEqual(sent, [])                                                # desactive par defaut
         app.cfg.macro_month_telegram, app.cfg.telegram_token, app.cfg.telegram_chat_id = True, "1:x", "1"
         app.macro_month_tick(force=True)
-        self.assertTrue(sent and sent[0].startswith("Analyse macro du mois : octobre 2026"))
+        self.assertTrue(sent and sent[0].startswith("📊 Bilan macro, octobre 2026"))
         n = len(sent)
         app.macro_month_tick(force=True)
         self.assertEqual(len(sent), n)                                            # une seule fois

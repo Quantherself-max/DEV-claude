@@ -107,12 +107,13 @@ class PageTest(unittest.TestCase):
         self.assertIn("'avwap', 'vwapb'].some(k => st.mainOpts[k])", app)
 
     def test_menu_in_columns(self):
+        # V69 : une fenêtre comme sur TradingView : recherche en haut, familles à gauche, indicateurs à droite
         desk, css = read("desk.js"), read("style.css")
         self.assertIn("const CATS = ['Niveaux', 'VWAP', 'Profils de volume', 'TPO', 'Volume et delta', 'Dérivés', 'Carnet et gros ordres', 'Options', 'Idées'];", desk)
         self.assertNotIn("'Flux d\\'ordres'", desk)                         # l'ancienne grande famille est partagée en trois modules
-        self.assertIn("'<div class=\"chgrid\">' + CATS.map(", desk)
-        self.assertIn("chooser.classList.toggle('wide', chooserMode !== 'win');", desk)
-        for s in (".ddp.chooser.wide{", ".chooser .chgrid{column-width:265px", ".chooser .chcat{break-inside:avoid"):
+        for s in ('type="search" data-chq', '<nav class="ch-n">', "CATS.map(c => nav(c, c, ", "nav('on', 'Sur le graphique', n) + nav('all', 'Tous')", "<span>Modèles</span>"):
+            self.assertIn(s, desk, s)
+        for s in (".chooser{position:fixed;", ".ch-n{flex:none;width:216px", ".ch-l{flex:1;"):
             self.assertIn(s, css, s)
 
     def test_version(self):

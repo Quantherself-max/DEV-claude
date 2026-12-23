@@ -675,6 +675,23 @@ def _cands(events, ex, rule=reaction):
     return out
 
 
+def trade_columns(trades: list, assets: list) -> dict:
+    """V69 : TOUS les trades de la strategie, en colonnes compactes, pour la courbe de resultats de la page Backtest : heures depuis t0 (entree),
+    actif (rang dans « assets »), sens (L achat, S vente), issue (t objectif, s stop, o duree ecoulee), duree en heures et gain en multiples du risque."""
+    tr = sorted(trades, key=lambda t: (t["t"], t["asset"]))
+    t0 = int(tr[0]["t"]) if tr else 0
+    return {"t0": t0, "t": [int((t["t"] - t0) // HOUR) for t in tr], "asset": "".join(str(assets.index(t["asset"])) for t in tr),
+            "side": "".join("L" if t["side"] == "long" else "S" for t in tr), "result": "".join({"tp": "t", "stop": "s"}.get(t["result"], "o") for t in tr),
+            "hours": [round(t["hours"]) for t in tr], "r": [round(t["r"], 3) for t in tr]}
+
+
+def hold_curve(ds, start: int, end: int, step: int = 7 * DAY) -> list:
+    """V69 : cours de l'actif chaque semaine sur la periode mesuree, base 1 au depart : « et si je l'avais simplement garde ? »."""
+    b = ds.b1h
+    px = [b.c[min(len(b.t) - 1, b.idx_at(t))] for t in range(int(start), int(end) + 1, step)]
+    return [round(p / px[0], 4) for p in px] if px and px[0] else []
+
+
 def study_div(assets: dict, costs=None, progress=None, controls: int = 60) -> dict:
     """assets : {nom: {"ds", "oi", "start", "end", "split"}}. Pour chaque unité de temps : tableau des 8 combinaisons (les deux réactions,
     apprentissage / test, chaque actif et l'ensemble), principes comparés, sortie choisie sur l'apprentissage de l'ensemble, stratégie jouée une
@@ -686,6 +703,7 @@ def study_div(assets: dict, costs=None, progress=None, controls: int = 60) -> di
            "rules": {"oiFlat": OI_FLAT, "cvdFlat": CVD_FLAT, "swingN": SWING_N, "swingLook": SWING_LOOK, "holdH": {k: HOLD[k] for k in DIV_TFS},
                      "stop": [STOP_MIN, STOP_MAX, STOP_PAD], "maxWeek": MAX_WEEK, "cooldownH": COOLDOWN_H}}
     out["period"] = {k: {"start": v["start"], "end": v["end"], "split": v["split"]} for k, v in assets.items()}
+    out["hold"] = {"stepDays": 7, **{k: hold_curve(v["ds"], v["start"], v["end"]) for k, v in assets.items()}}
     for tf in DIV_TFS:
         say(f"divergences {tf}")
         evs = {}
@@ -774,7 +792,8 @@ def study_div(assets: dict, costs=None, progress=None, controls: int = 60) -> di
                  "perWeek": round(len(trades) / max(1.0, sum((a["end"] - a["start"]) / (7 * DAY) for a in assets.values()) / len(assets)), 2),
                  "control": {"runs": len(exps), "expMean": round(sum(exps) / len(exps), 3) if exps else None,
                              "exp5": round(exps[int(0.05 * len(exps))], 3) if exps else None, "exp95": round(exps[min(len(exps) - 1, int(0.95 * len(exps)))], 3) if exps else None,
-                             "pctOos": pct},
+                             "pctOos": pct, "all": [round(v, 3) for v in exps]},
+                 "trades": trade_columns(trades, list(assets)),
                  "last": [{"t": t["t"], "asset": t["asset"], "side": t["side"], "state": skey(t["c"]["ev"]["st"]), "r": round(t["r"], 3), "result": t["result"],
                            "hours": round(t["hours"], 1)} for t in sorted(trades, key=lambda t: t["t"])[-30:]]}
         level = div_level(strat["is"], strat["oos"], pct)

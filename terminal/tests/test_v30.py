@@ -122,16 +122,19 @@ class PageTests(unittest.TestCase):
     HTML = (WEB / "index.html").read_text(encoding="utf-8")
     DESK = (WEB / "desk.js").read_text(encoding="utf-8")
     PANELS = (WEB / "panels.js").read_text(encoding="utf-8")
-    SIG = (WEB / "signals.js").read_text(encoding="utf-8")
+    RAIL = (WEB / "rail.js").read_text(encoding="utf-8")
     APP = (WEB / "app.js").read_text(encoding="utf-8")
 
     def test_right_panel_shows_only_trade_ideas(self):
-        side = self.HTML[self.HTML.index('<aside id="side">'):self.HTML.index('</aside>', self.HTML.index('<aside id="side">'))]
-        self.assertIn('id="sideIdeas"', side)
-        self.assertIn('<div class="sidelegacy" hidden>', side)                # l'ancien contenu n'est plus affiché
-        self.assertLess(side.index('id="sideIdeas"'), side.index('class="sidelegacy"'))
-        self.assertIn("side = document.getElementById('sideIdeas')", self.SIG)
-        self.assertIn("if (st.page === 'signals' || st.page === 'desk') Signals.render(r);", self.APP)
+        # V69 : le panneau de droite a cinq volets (un seul ouvert à la fois), dont les idées, tenues à jour tant que le graphique est affiché
+        nav = self.HTML[self.HTML.index('<nav id="rail"'):self.HTML.index('</nav>', self.HTML.index('<nav id="rail"'))]
+        for k in ("market", "ideas", "levels", "agenda", "objects"):
+            self.assertIn(f'data-rail="{k}"', nav)
+        side = self.HTML[self.HTML.index('<aside id="side"'):self.HTML.index('</aside>')]
+        self.assertIn('id="railBox"', side)
+        self.assertNotIn("sidelegacy", self.HTML)
+        self.assertIn("if (hasMod('Rail')) Rail.onSignals(r);", self.APP)
+        self.assertIn("onSignals", self.RAIL)
 
     def test_open_interest_and_delta_elements(self):
         self.assertIn("oi: ['Intérêt ouvert'", self.DESK)

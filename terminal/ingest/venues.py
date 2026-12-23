@@ -68,7 +68,8 @@ class Bybit:
         res = self._result(self.http.get("/v5/market/tickers", {"category": category, "symbol": symbol}, retries=2))
         x = need(res, "list", 0)
         return {"mark": D(x["markPrice"]), "index": D(x["indexPrice"]), "last": D(x["lastPrice"]), "funding": D(x["fundingRate"]),
-                "nextFunding": to_ms(x["nextFundingTime"]), "oi": D(x["openInterest"]), "oiUsd": D(x["openInterestValue"])}
+                "nextFunding": to_ms(x["nextFundingTime"]), "oi": D(x["openInterest"]), "oiUsd": D(x["openInterestValue"]),
+                "hours": int(x.get("fundingIntervalHour") or 8)}          # V69 : durée de la période de funding (4 h pour certaines paires)
 
     def risk_limit(self, symbol: str, category: str = "linear") -> list:
         """Paliers pour quant.perp.liquidation_price : [(notionnel maximal, taux de marge de maintien, montant de maintien)]."""
@@ -114,8 +115,8 @@ class Okx:
 
     def funding_now(self, inst: str) -> dict:
         x = need(self._data(self.http.get("/api/v5/public/funding-rate", {"instId": inst}, retries=2)), 0)
-        return {"t": to_ms(x["ts"]), "funding": D(x["fundingRate"]), "fundingTime": to_ms(x["fundingTime"]),
-                "nextFunding": to_ms(x["nextFundingTime"]) if x.get("nextFundingTime") else None,
+        t0, t1 = to_ms(x["fundingTime"]), to_ms(x["nextFundingTime"]) if x.get("nextFundingTime") else None
+        return {"t": to_ms(x["ts"]), "funding": D(x["fundingRate"]), "fundingTime": t0, "nextFunding": t1, "hours": round((t1 - t0) / 3_600_000) if t1 and t1 > t0 else 8,
                 "premium": D(x["premium"]) if x.get("premium") else None}
 
     def trades(self, inst: str, limit: int = 100) -> list:

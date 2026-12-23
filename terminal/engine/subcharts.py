@@ -170,6 +170,13 @@ def _periods(rows, now_rate=None, next_ms=None) -> list:
     return out
 
 
+def period_hours(rows) -> float:
+    """V69 : durée de la période de funding d'une paire, d'après ses deux derniers versements [(ms, taux)] : 8 h pour le BTC et le SOL, 4 h pour
+    le PUMP. Sans elle, un taux de 4 h était comparé à des seuils de 8 h (deux fois trop bas)."""
+    gap = (rows[-1][0] - rows[-2][0]) / H_MS if rows and len(rows) > 1 else 8.0
+    return min((1.0, 2.0, 4.0, 8.0), key=lambda h: abs(h - gap))
+
+
 def funding_bars(times, step_ms: int, rows, now_rate=None, now_ms=None, next_ms=None) -> dict:
     """V35 : le FUNDING (financement payé entre acheteurs et vendeurs à levier) pour chaque bougie du graphique, en % par 8 heures.
     rows : versements [(heure du versement ms, taux de la période)] ; now_rate : estimation du taux de la période en cours ; next_ms : heure

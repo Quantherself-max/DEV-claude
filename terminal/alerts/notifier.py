@@ -6,6 +6,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 
 LAST = {}                    # dernier envoi Telegram : {"ok", "t", "detail", "chat", "bot", "help"} (affiche dans le badge et le diagnostic)
 _lock = threading.Lock()
@@ -58,6 +59,10 @@ class ConsoleNotifier:
         print("\n[ALERTE]\n" + text + "\n")
         return True, "console"
 
+    def send_photo(self, png: bytes, caption: str = ""):
+        print(f"\n[IMAGE de {len(png) // 1024} Ko]\n{caption}\n")
+        return True, "console"
+
 
 class TelegramNotifier:
     name = "telegram"
@@ -65,14 +70,16 @@ class TelegramNotifier:
     def __init__(self, token: str, chat_id: str, api_base: str = "https://api.telegram.org", timeout: int = 15):
         self.token, self.chat_id, self.base, self.timeout = token, chat_id, api_base.rstrip("/"), timeout
 
-    def _call(self, method: str, payload: dict | None = None):
+    def _call(self, method: str, payload: dict | tuple | None = None):
+        """payload : dictionnaire (JSON), ou (corps, type) pour un envoi avec un fichier joint (V69)."""
         url = f"{self.base}/bot{self.token}/{method}"
-        data = json.dumps(payload).encode("utf-8") if payload is not None else None
-        req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=self.timeout) as r:
+        joined = isinstance(payload, tuple)
+        data, kind = payload if joined else (json.dumps(payload).encode("utf-8") if payload is not None else None, "application/json")
+        req = urllib.request.Request(url, data=data, headers={"Content-Type": kind})
+        with urllib.request.urlopen(req, timeout=max(60, self.timeout) if joined else self.timeout) as r:
             return json.loads(r.read().decode("utf-8"))
 
-    def call(self, method: str, payload: dict | None = None):
+    def call(self, method: str, payload: dict | tuple | None = None):
         """Comme _call, mais sans exception : (ok, resultat ou message d'erreur lisible)."""
         try:
             res = self._call(method, payload)
@@ -90,6 +97,17 @@ class TelegramNotifier:
 
     def send(self, text: str):
         ok, res = self.call("sendMessage", {"chat_id": self.chat_id, "text": text, "disable_web_page_preview": True})
+        detail = "envoye" if ok else res
+        _remember(ok, detail, self.chat_id, self.token)
+        return ok, detail
+
+    def send_photo(self, png: bytes, caption: str = ""):
+        """V69 : une image et sa legende (1 024 caracteres au plus), en « multipart » ecrit a la main : la bibliotheque standard suffit."""
+        edge = "liq" + uuid.uuid4().hex
+        field = lambda name, v: f'--{edge}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{v}\r\n'.encode("utf-8")
+        head = f'--{edge}\r\nContent-Disposition: form-data; name="photo"; filename="bilan.png"\r\nContent-Type: image/png\r\n\r\n'.encode("utf-8")
+        body = field("chat_id", self.chat_id) + field("caption", caption[:1024]) + head + png + f"\r\n--{edge}--\r\n".encode("utf-8")
+        ok, res = self.call("sendPhoto", (body, f"multipart/form-data; boundary={edge}"))
         detail = "envoye" if ok else res
         _remember(ok, detail, self.chat_id, self.token)
         return ok, detail

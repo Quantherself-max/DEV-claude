@@ -162,7 +162,7 @@ class ExternalTests(unittest.TestCase):
                                         fred="http://127.0.0.1:9", fed="http://127.0.0.1:9", imf="http://127.0.0.1:9"), lambda: NOW)
         t0 = time.time(); hub.refresh(force=True)
         self.assertEqual(set(hub.snapshot()["errors"]), {"calendar", "cg", "fng", "cross5", "crossD", "alt", "altD", "fred", "fed", "imf"})
-        self.assertEqual(hub.fed["calSrc"], "liste intégrée (2026)")                                    # reunions 2026 connues malgre la panne
+        self.assertEqual(hub.fed["calSrc"], "liste intégrée (2026 et 2027)")                                    # reunions 2026 connues malgre la panne
         self.assertEqual(hub.snapshot()["calendar"], {})
 
     def test_simulated_providers_cover_every_item(self):

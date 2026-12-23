@@ -84,8 +84,8 @@ class PageTest(unittest.TestCase):
             js = f.read()
         self.assertNotIn("sourcesCard", js)
         self.assertNotIn("État des sources", js)
-        self.assertIn("spotPerpCard", js)
-        self.assertIn("Comptant contre perpétuels", js)
+        self.assertIn("function flowCard()", js)                      # V69 : prix et achats nets, comptant et perpétuels sur le même graphique
+        self.assertIn("function moversCard()", js)                    # et qui fait bouger le prix
 
 
 if __name__ == "__main__":

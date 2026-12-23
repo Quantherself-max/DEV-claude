@@ -514,12 +514,14 @@ class Market:
             ctx["errors"]["cvd detaille"] = f"{type(e).__name__}: {str(e)[:100]}"
         pr = s.ctx["premium"]
         if pr:
-            f = pr["funding"] * 100
+            from engine.subcharts import period_hours
+            hours = period_hours(s.ctx["funding"])                        # V69 : ramené à 8 heures (le PUMP est payé toutes les 4 heures)
+            f = pr["funding"] * 100 * 8.0 / hours
             hist = [r for _, r in s.ctx["funding"]]
-            avg = sum(hist) / len(hist) * 100 if hist else None
+            avg = sum(hist) / len(hist) * 100 * 8.0 / hours if hist else None
             lab = ("élevé : les longs paient cher (foule acheteuse)" if f > 0.03 else
                    "négatif : les shorts paient (foule vendeuse)" if f < -0.005 else "neutre")
-            ctx["funding"] = {"now": f, "avg7d": avg, "label": lab, "next": pr["next_funding"]}
+            ctx["funding"] = {"now": f, "avg7d": avg, "label": lab, "next": pr["next_funding"], "hours": hours}
             ctx["basis"] = pct(pr["mark"], pr["index"])
         for key in ("ls_global", "ls_top"):
             ser = s.ctx[key]
@@ -1247,6 +1249,7 @@ class Service:
         self.mw_archive: dict = self._mw_load()
         self._mm_cache: dict = {}                    # analyses macro du mois (V25) : mois -> (instant, analyse, empreinte des sources)
         self._rg_study = None                        # mesure du bitcoin par regime macro (recalculee toutes les 6 h)
+        self._wd_study = None                        # V69 : mesure du bitcoin apres un vent macro favorable, neutre ou defavorable (toutes les 6 h)
         self.mm_archive: dict = self._mm_load()
         self.load_vp()
 
@@ -1590,6 +1593,7 @@ class Service:
         snap = self.ext.snapshot() if self.ext else {"calendar": {}, "cross5": {}, "crossD": {}, "fng": [], "cg": None,
                                                      "cg_hist": [], "alt": {}, "altD": {}, "errors": {}, "updated": {}}
         macro_state, new = macro_engine.analyse(now, snap, c5, c5b, symbol, self._daily(h1b))
+        macroweek.read_past(macro_state["past"])
         if new and self.ext:
             with self.ext.lock:
                 for k, v in new.items():
@@ -1646,17 +1650,51 @@ class Service:
             return self._daily(h1)
         return [(t // DAY * DAY, c) for t, c in (snap.get("altD") or {}).get("BTCUSDT") or []]
 
-    def _regime_study(self, snap, now) -> dict:
-        """Ce qu'a fait le bitcoin le mois suivant dans chaque regime macro (V25), recalcule toutes les 6 h ou quand l'emploi est publie."""
-        n = len((snap.get("fred") or {}).get("PAYEMS") or [])
-        st = self._rg_study
-        if st is None or time.time() - st[0] > 6 * 3600 or st[1] != n:
+    def _measure(self, slot: str, n: int, fn) -> dict:
+        """V69 : mesure historique gardee 6 h, ou jusqu'a l'arrivee d'un nouveau chiffre. Pas prete (page ouverte pendant que l'historique
+        du bitcoin se charge encore), elle est retentee au bout d'une minute : avant, elle restait vide pendant 6 h."""
+        st = getattr(self, slot)
+        if st is None or st[1] != n or time.time() - st[0] > (6 * 3600 if st[2].get("ready") else 60):
             try:
-                res = macroview.regime_study(macroview.Data(snap.get("fred") or {}), self._btc_long(snap), now)
+                res = fn()
             except Exception as e:
                 res = {"ready": False, "rows": [], "note": f"mesure impossible : {type(e).__name__}"}
-            self._rg_study = st = (time.time(), n, res)
+            st = (time.time(), n, res)
+            setattr(self, slot, st)
         return st[2]
+
+    def _drivers_study(self, snap, crypto, now) -> dict:
+        """Le bitcoin dans la semaine qui suit un moteur macro favorable ou defavorable (V18) ; le meme pour le bilan de la semaine et celui du mois."""
+        fred = snap.get("fred") or {}
+        return self._measure("_mw_study", len(fred.get("WALCL") or []), lambda: macroweek.drivers_study(fred, crypto.get("BTC") or [], now))
+
+    def _regime_study(self, snap, now) -> dict:
+        """Ce qu'a fait le bitcoin le mois suivant dans chaque regime macro (V25), recalcule quand l'emploi est publie."""
+        fred = snap.get("fred") or {}
+        return self._measure("_rg_study", len(fred.get("PAYEMS") or []), lambda: macroview.regime_study(macroview.Data(fred), self._btc_long(snap), now))
+
+    def _wind_study(self, snap, now) -> dict:
+        """V69 : ce qu'a fait le bitcoin 1 a 13 semaines apres un vent macro favorable, neutre ou defavorable."""
+        fred = snap.get("fred") or {}
+        return self._measure("_wd_study", len(fred.get("WALCL") or []), lambda: macroweek.wind_study(fred, self._btc_long(snap), now))
+
+    def _impact(self, snap, now, rep, end) -> dict | None:
+        """V69 : pour un bilan, ce qu'a fait le bitcoin apres un vent comme le sien, avec ses cours des trois mois precedents (pour le graphique)."""
+        try:
+            imp = macroweek.impact(self._wind_study(snap, now), rep["verdict"]["score"])
+            if imp:
+                px = [x for x in self._btc_long(snap) if x[0] < end][-92:]
+                imp.update({"past": [[t, p] for t, p in px], "price": px[-1][1] if px else None, "t": min(now, end)})
+            return imp
+        except Exception as e:
+            self.errors["impact macro"] = f"{type(e).__name__}: {str(e)[:120]}"
+            return None
+
+    def _with_impact(self, rep, now, end) -> dict:
+        """V69 : un bilan archive avant la V69 n'a pas la mesure de moyen terme : ajoutee a la lecture, l'archive reste telle quelle."""
+        if rep.get("impact") or not (rep.get("verdict") or {}).get("label"):
+            return rep
+        return {**rep, "impact": self._impact(self.ext.snapshot() if self.ext else {}, now, rep, end)}
 
     def _crypto_daily(self, snap) -> dict:
         """Clotures quotidiennes du bitcoin, de l'ether et de solana : paires suivies par le terminal (a jour), sinon paires alt/BTC de Binance."""
@@ -1690,23 +1728,17 @@ class Service:
         k = macroweek.week_key(ws)
         arch = self.mw_archive.get(k)
         if arch and arch.get("final"):
-            return arch
+            return self._with_impact(arch, now, ws + macroweek.WEEK)
         if ws < cur - self.MW_BACK * macroweek.WEEK and not arch:
             raise KeyError(f"pas de bilan archivé pour la semaine du {k}")
         stamp = tuple(sorted((self.ext.updated or {}).items())) if self.ext else ()   # une source s'est mise a jour : on recalcule
         hit = self._mw_cache.get(k)
-        if hit and time.time() - hit[0] < 300 and hit[2] == stamp:
+        if hit and time.time() - hit[0] < (300 if hit[1].get("impact") else 60) and hit[2] == stamp:
             return hit[1]
         with self._mw_lock:
             snap = self.ext.snapshot() if self.ext else {}
             crypto = self._crypto_daily(snap)
-            st = self._mw_study
-            if st is None or time.time() - st[0] > 6 * 3600 or st[1] != len((snap.get("fred") or {}).get("WALCL") or []):
-                try:
-                    study = macroweek.drivers_study(snap.get("fred") or {}, crypto.get("BTC") or [], now)
-                except Exception as e:
-                    study = {"ready": False, "rows": [], "note": f"mesure impossible : {type(e).__name__}"}
-                self._mw_study = st = (time.time(), len((snap.get("fred") or {}).get("WALCL") or []), study)
+            study = self._drivers_study(snap, crypto, now)
             rot = (snap.get("indicators") or {}).get("rotation")
             rtext = ""
             if rot:
@@ -1716,16 +1748,17 @@ class Service:
                 except Exception:
                     rtext = ""
             rep = macroweek.build(ws, now, snap.get("fred") or {}, snap.get("calendar") or {}, snap.get("crossD") or {}, crypto,
-                                  snap.get("cg_hist"), snap.get("fng"), rot, rtext, st[2],
+                                  snap.get("cg_hist"), snap.get("fng"), rot, rtext, study,
                                   reconstructed=None if ws == cur or arch is None else bool(arch.get("reconstructed")))
             try:                                     # V25 : vision d'ensemble (regime, surprises, Fed, semaine a venir), en tete du bilan
                 tv = min(now, ws + macroweek.WEEK)
                 rep["view"] = macroview.build(tv, snap.get("fred") or {}, snap.get("calendar") or {}, snap.get("fed") or {}, crypto, rep["verdict"],
-                                              st[2], self._regime_study(snap, now), lagged=ws != cur)
+                                              study, self._regime_study(snap, now), lagged=ws != cur)
                 rep["summary"] = macroweek.summary_text(rep)
             except Exception as e:
                 rep["view"] = None
                 self.errors["vision macro"] = f"{type(e).__name__}: {str(e)[:120]}"
+            rep["impact"] = self._impact(snap, now, rep, ws + macroweek.WEEK)
             rep["sources"] = {"fredErrors": snap.get("fredErrors") or {}, "errors": {k2: v for k2, v in (snap.get("errors") or {}).items()
                                                                                       if k2 in ("fred", "calendar", "crossD", "cg", "fng")},
                               "fredUpdated": (snap.get("updated") or {}).get("fred")}
@@ -1788,7 +1821,7 @@ class Service:
         k = macromonth.month_key(ms)
         arch = self.mm_archive.get(k)
         if arch and arch.get("final"):
-            return arch
+            return self._with_impact(arch, now, macromonth.next_month(ms))
         back = cur
         for _ in range(self.MM_BACK):
             back = macromonth.parse_month(macromonth.month_key(back - DAY))
@@ -1796,15 +1829,16 @@ class Service:
             raise KeyError(f"pas d'analyse archivée pour {macromonth.month_label(ms)}")
         stamp = tuple(sorted((self.ext.updated or {}).items())) if self.ext else ()
         hit = self._mm_cache.get(k)
-        if hit and time.time() - hit[0] < 600 and hit[2] == stamp:
+        if hit and time.time() - hit[0] < (600 if hit[1].get("impact") else 60) and hit[2] == stamp:
             return hit[1]
         with self._mw_lock:
             snap = self.ext.snapshot() if self.ext else {}
             crypto = self._crypto_daily(snap)
-            st = self._mw_study
+            study = self._drivers_study(snap, crypto, now)              # V69 : avant, vide tant que la page de la semaine n'avait pas ete ouverte
             rep = macromonth.build(ms, now, snap.get("fred") or {}, snap.get("calendar") or {}, snap.get("fed") or {}, snap.get("imf") or {},
-                                   snap.get("crossD") or {}, crypto, st[2] if st else None, self._regime_study(snap, now),
+                                   snap.get("crossD") or {}, crypto, study, self._regime_study(snap, now),
                                    reconstructed=None if ms == cur or arch is None else bool(arch.get("reconstructed")))
+            rep["impact"] = self._impact(snap, now, rep, macromonth.next_month(ms))
             rep["sources"] = {"fredErrors": snap.get("fredErrors") or {}, "fedErrors": (snap.get("fed") or {}).get("errors") or [],
                               "calendarSource": (snap.get("fed") or {}).get("calSrc") or "",
                               "errors": {k2: v for k2, v in (snap.get("errors") or {}).items() if k2 in ("fred", "calendar", "crossD", "fed", "imf")},
@@ -2165,6 +2199,18 @@ class Service:
         out = lecture_engine.build(d)
         out["symbol"] = symbol
         return out
+
+    def prices(self) -> dict:
+        """V69 : prix et variation sur 24 h de chaque paire (pastilles de la barre du haut) : aucune analyse, réponse de quelques octets."""
+        now, out = self.source.now_ms(), []
+        for sym, m in self.markets.items():
+            if not m.ready:
+                out.append({"symbol": sym, "ready": False})
+                continue
+            p = m.price()
+            c24 = next((k.c for k in reversed(m.store.h1) if k.t <= now - DAY), None)          # même calcul que la page (analysis)
+            out.append({"symbol": sym, "ready": True, "price": p, "change24": pct(p, c24)})
+        return {"ready": True, "t": now, "symbols": out}
 
     def overview(self) -> dict:
         """Vue d'ensemble : une carte par paire (prix, biais, niveaux essentiels, contexte) + macro, dominance, sentiment."""

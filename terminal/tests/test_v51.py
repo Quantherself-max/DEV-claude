@@ -164,9 +164,8 @@ class PageTest(unittest.TestCase):
     def test_layout_and_new_cards(self):
         with open(os.path.join(ROOT, "web", "qtab.js"), encoding="utf-8") as fh:
             js = fh.read()
-        for k in ("function whalesCard", "function oiChangeCard", "function hedgeCard", "function volCard", "function expiryCard", "data-qtab",   # V56 : sous-onglets
-                  "Principales accumulations", "Principales réductions", "&whale=${wmin}"):
-            self.assertIn(k, js)
+        for k in ("function whaleCard", "function oiCard", "function quadCard", "function optCard", "Gros ordres d\\'options, 24 h"):       # V69 : page refaite en trois questions
+            self.assertIn(k, js, k)
         self.assertNotIn("function optionsCard", js)
         self.assertNotIn("sourcesCard", js)
 

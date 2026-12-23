@@ -362,17 +362,16 @@ class SimAndWiring(unittest.TestCase):
         self.assertEqual(VERSION, str(API_LEVEL))
         app = (WEB / "app.js").read_text(encoding="utf-8")
         self.assertIn(f"const NEED_API = {API_LEVEL};", app)
-        self.assertIn("cexWin: 24, cexMin: 1000000", app)
-        gex = (WEB / "gex.js").read_text(encoding="utf-8")
-        for s in ("/api/cexflow", "function liqCard()", "function ordCard()", "data-cxw", 'data-gx="cexMin"', "setInterval(loadCex, 10000)",
-                  "Liquidations BTC · perpétuels", "Gros ordres exécutés · BTC", "le plus vendeur", '<div class="gexcx"></div><div class="gexopt"></div>'):
-            self.assertIn(s, gex)
-        css = (WEB / "style.css").read_text(encoding="utf-8")
-        self.assertIn(".gexcx,.gexopt{display:contents}", css)
+        q = (WEB / "qtab.js").read_text(encoding="utf-8")                          # V69 : liquidations et gros ordres des bourses sur la page Quant, avec leurs semblables
+        for s in ("'cexflow'", "function bigs(h)", "function whaleCard()", "function exLiq()", "Gros ordres sur le Bitcoin", "Positions fermées de force", "Bourse par bourse, 24 heures",
+                  "Les plus gros, 24 heures", "Binance n'envoie qu'une liquidation par seconde au plus : son total est un minimum."):
+            self.assertIn(s, q, s)
+        self.assertNotIn("/api/cexflow", (WEB / "gex.js").read_text(encoding="utf-8"))   # une seule lecture, sur une seule page
         srv = (Path(__file__).resolve().parent.parent / "server.py").read_text(encoding="utf-8")
         self.assertIn('u.path == "/api/cexflow"', srv)
-        r = subprocess.run(["node", "--check", str(WEB / "gex.js")], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
+        for f in ("gex.js", "qtab.js"):
+            r = subprocess.run(["node", "--check", str(WEB / f)], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
 
 
 if __name__ == "__main__":

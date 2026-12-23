@@ -232,12 +232,12 @@ class AppTest(unittest.TestCase):
 class PageTest(unittest.TestCase):
     def test_wired(self):
         q = read("qtab.js")
-        for s in ("['etf', 'ETF institutionnels']", "fetch('/api/etf')", "function etfPane()", "${t1}${t2}${t3}${t4}</div>${etfTile()}", "if (tab === 'etf') return etfPane();"):
+        for s in ("function etfCard()", "['etf', 'gex', 'cexflow'].map(u => LT.api('/api/' + u)", "Flux des ETF", "Fonds par fonds, 7 jours", "Dernière séance"):
             self.assertIn(s, q, s)
         h, a = read("index.html"), read("app.js")
         self.assertIn('id="etfKey" type="password"', h)
         self.assertIn("body.etfKey = $('#etfKey').value.trim()", a)
-        self.assertIn(".qetfs{display:flex", read("style.css"))
+        self.assertIn('data-set="etf"', h)                               # V69 : sa propre rubrique dans les réglages
         self.assertIn('if u.path == "/api/etf":', (ROOT / "server.py").read_text(encoding="utf-8"))
 
     def test_version(self):

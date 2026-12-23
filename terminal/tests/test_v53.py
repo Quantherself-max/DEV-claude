@@ -43,7 +43,7 @@ class PageTest(unittest.TestCase):
         self.assertNotIn("drawPanes", p)
         self.assertNotIn("paneP()", p)
         self.assertIn("candleBottom(h) { return Math.max(40, h - (this.axisOff ? 2 : 26)); }", p)   # V55 : l'échelle du temps peut être sous la dernière fenêtre
-        for s in ("data-nav=\"out\"", "data-nav=\"in\"", "data-nav=\"left\"", "data-nav=\"right\"", "data-nav=\"auto\"", "data-nav=\"reset\"", "data-winbtn"):
+        for s in ("data-nav=\"out\"", "data-nav=\"in\"", "data-nav=\"left\"", "data-nav=\"right\"", "data-nav=\"auto\"", "data-nav=\"reset\""):
             self.assertIn(s, p, s)
         # échelle automatique : une poche masquée ou une idée masquée n'écrase plus les bougies
         self.assertIn("(st.pools ? LT.shownPools(d).map(x => x.p.price) : [])", p)
@@ -51,11 +51,11 @@ class PageTest(unittest.TestCase):
 
     def test_desk_and_css(self):
         d = read("desk.js")
-        for s in ("function paneCfg()", "function setPane(k, on)", "function paneAct(k, a, val)", "function paneOpts(k, btn)", "function toggleWin(btn)",
-                  "paneCfg, paneShown, setPane, paneAct, paneOpts, toggleWin", "[data-elbtn],[data-winbtn]", "Fenêtres sous le graphique"):
+        for s in ("function paneCfg()", "function setPane(k, on)", "function paneAct(k, a, val)", "function paneOpts(k)",
+                  "paneCfg, paneShown, setPane, paneAct, paneOpts, openChooser", "[data-elbtn]", "data-wreset", "<em>fenêtre</em>"):       # V69 : une seule fenêtre « Indicateurs »
             self.assertIn(s, d, s)
         css = read("style.css")
-        for s in (".psubs{", ".psep{", ".pwin{", ".pwin.min .pchart{display:none}", ".pbody .pnav{", ".ddrow.flash"):
+        for s in (".psubs{", ".psep{", ".pwin{", ".pwin.min .pchart{display:none}", ".pbody .pnav{", ".ch-r.flash"):
             self.assertIn(s, css, s)
 
     def test_version(self):
@@ -74,7 +74,7 @@ class ResilienceTest(unittest.TestCase):
         self.assertLess(body.index("requestAnimationFrame(loop);"), body.index("p.tick()"))   # la prochaine image est demandée AVANT le dessin
         self.assertIn("try { p.tick(); } catch (e) { showErr(e, 'graphique ' + p.kind); }", body)
         for s in ("function showErr(e, where)", "window.addEventListener('error'", "window.addEventListener('unhandledrejection'", "Erreur dans la page du terminal",
-                  "const step = (name, fn) =>", "step('graphiques', () => createPanels());", "setTf, showErr};"):
+                  "const step = (name, fn) =>", "step('graphiques', () => createPanels());", "setTf, showErr, icons, "):
             self.assertIn(s, app, s)
         self.assertIn(".jserr{", read("style.css"))
 

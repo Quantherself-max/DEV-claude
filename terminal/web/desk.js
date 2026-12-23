@@ -1,67 +1,63 @@
-// Desk (V28) : un espace par instrument (onglets BTC, SOL, et « BTC + SOL » pour les setups qui vont ensemble), et un graphique à
-// ÉLÉMENTS : rien n'est dessiné sans avoir été choisi dans « ＋ Éléments » ; chaque élément choisi apparaît dans la légende en haut à
-// gauche du graphique (œil : masquer, croix : retirer). Trois vues par instrument, chacune avec ses propres éléments : Graphique (épuré
-// par défaut), Vierge (vide, à construire) et Heatmap (carnet d'ordres, BTC). Les confluences ne sont dessinées qu'à partir d'une note
-// sur 14 (9 par défaut). La heatmap du carnet (/api/heatmap) et la carte des liquidations (/api/liqmap, V29) sont dessinées sous les
-// bougies, sur tout le graphique : V29, mémoire longue (archives Binance avant le premier lancement) et 6 mois de liquidations estimées.
-// V35 : TES ONGLETS : « ＋ » dans la barre du Desk ajoute un graphique vierge (ou une copie du graphique affiché), que tu nommes et
-// construis avec « ＋ Éléments » ; il garde ses éléments et son unité de temps, les mêmes sur BTC et SOL. Élément « Funding » en barres.
-// V37 : options de l'intérêt ouvert (bougies ou variation, couleur « qui ouvre / qui ferme »), du delta (coin ou dollars exacts, CVD perpétuel,
-// spot ou les deux, remis à zéro chaque jour, semaine ou mois) et du funding (par 8 h, par an ou cumulé).
-// V53 : les fenêtres sous le graphique (intérêt ouvert, delta et CVD, funding, flux par taille spot et perpétuel) s'ajoutent et se retirent
-// avec « ▤ Fenêtres » ; chacune garde, dans le jeu d'éléments de la vue, son ordre, sa hauteur, sa lecture chiffrée et son état réduit.
+// Desk : les vues du graphique et leurs indicateurs. Rien n'est dessiné sans avoir été choisi dans la fenêtre « Indicateurs » (raccourci : /) ;
+// chaque indicateur choisi apparaît dans la légende en haut à gauche (œil : masquer, croix : retirer). Chaque paire garde ses vues et leurs
+// indicateurs. Les zones ne sont dessinées qu'à partir d'une note sur 14 (9 par défaut). La heatmap du carnet (/api/heatmap) et la carte des
+// liquidations (/api/liqmap) sont peintes sous les bougies.
+// V35 : TES VUES : « ＋ » dans la barre ajoute un graphique vierge (ou une copie de celui affiché), que tu nommes ; il garde ses indicateurs et
+// son unité de temps, les mêmes sur toutes les paires.
+// V53 : les indicateurs « fenêtre » (intérêt ouvert, delta, CVD, funding, liquidations, flux par taille) s'affichent sous le graphique, chacun
+// avec son ordre, sa hauteur, sa lecture chiffrée et son état réduit, gardés avec la vue.
+// V69 : pastilles de paires avec leur prix, fenêtre « Indicateurs » (recherche, familles, modèles), légende comme sur TradingView.
 const Desk = (() => {
   'use strict';
-  let LT = null, chooser = null, chooserBtn = null, chooserMode = 'el', heatTimer = null, legendMin = null;
+  let LT = null, chooser = null, veil = null, chooserBtn = null, heatTimer = null, legendMin = null;
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
   const EX = [['binance', 'Binance'], ['okx', 'OKX'], ['bybit', 'Bybit'], ['coinbase', 'Coinbase']];
   // catalogue : clé -> [nom, explication, famille, réservé au BTC]
   const EL = {
-    zones: ['Confluences', 'zones où des niveaux de sources différentes se superposent, notées sur 14', 'Niveaux'],
-    pools: ['Poches de liquidation', 'estimées par l\'intérêt ouvert', 'Niveaux'],
-    liqmap: ['Carte des liquidations', 'estimée depuis décembre 2021 (début des archives d\'intérêt ouvert de Binance) : où des positions à levier seraient liquidées ; une ligne s\'éteint quand le prix la touche', 'Niveaux'],
-    ppools: ['Plus hauts / plus bas', 'ordres d\'arrêt visibles dans le prix : veille, semaine, mois', 'Niveaux'],
-    npoc: ['POC vierges', 'des jours et semaines passés, jamais retraversés', 'Niveaux'],
-    sess: ['Profil du jour', 'volume par prix depuis 00 h UTC, POC, VAH, VAL', 'Profils de volume'],
-    sessW: ['Profil de la semaine', 'depuis lundi 00 h UTC', 'Profils de volume'],
-    sessM: ['Profil du mois', 'depuis le 1er à 00 h UTC', 'Profils de volume'],
-    sessQ: ['Profil du trimestre', 'depuis le 1er jour du trimestre, 00 h UTC (bougies d\'une heure)', 'Profils de volume'],
-    sessPM: ['Profil du mois précédent', 'le mois calendaire complet d\'avant', 'Profils de volume'],
-    sessY: ['Profil de l\'année', 'depuis le 1er janvier, 00 h UTC (bougies d\'une heure)', 'Profils de volume'],
-    sessPY: ['Profil de l\'année précédente', 'l\'année calendaire complète d\'avant', 'Profils de volume'],
-    sessA: ['Profil de tout l\'historique', 'toutes les bougies d\'une heure chargées (depuis 2019 pour le BTC) : les grandes zones de valeur', 'Profils de volume'],
-    nodes: ['Nœuds de volume', 'acceptation (HVN, bleu) et rejet (LVN, violet) du jour', 'Profils de volume'],
-    dpoc: ['POC, VAH et VAL évolutifs', 'du jour, tels qu\'ils ont évolué pendant la séance', 'Profils de volume'],
-    spk: ['Niveaux clés comptant / perpétuel', 'POC, VAH, VAL, nœuds et POC vierges pris sur un seul marché (ambre : le comptant seul, violet : les perpétuels seuls) et zones où le comptant pèse bien plus que d\'habitude ; périodes : les profils affichés, sinon jour et semaine', 'Profils de volume'],
-    tpoM: ['TPO du mois', 'single prints et poor highs / lows non réparés', 'TPO'],
-    tpoW: ['TPO de la semaine', 'tranches de 4 heures', 'TPO'],
-    tpoD: ['TPO du jour', 'tranches de 30 minutes', 'TPO'],
-    tpo4: ['TPO des séances de 4 heures', '', 'TPO'],
-    tpo1: ['TPO des séances d\'1 heure', 'beaucoup de marques : en 5 ou 15 minutes', 'TPO'],
-    vwap: ['VWAP du jour', 'et bandes à ±1 écart-type', 'VWAP'],
+    zones: ['Confluences', 'zones où plusieurs niveaux se superposent, notées sur 14', 'Niveaux'],
+    ppools: ['Plus hauts / plus bas', 'de la veille, de la semaine et du mois : des stops y attendent', 'Niveaux'],
+    pools: ['Poches de liquidation', 'estimées avec l\'intérêt ouvert : où des positions à levier seraient fermées de force', 'Niveaux'],
+    liqmap: ['Carte des liquidations', 'les mêmes positions, en carte de chaleur depuis décembre 2021 (estimation)', 'Niveaux'],
+    npoc: ['POC vierges', 'prix les plus échangés des jours et semaines passés, jamais retouchés', 'Niveaux'],
+    vwap: ['VWAP du jour', 'prix moyen du jour pondéré par le volume, avec sa bande ±1 écart-type', 'VWAP'],
     vwapW: ['VWAP de la semaine', '', 'VWAP'],
     vwapM: ['VWAP du mois', '', 'VWAP'],
     vwapY: ['VWAP de l\'année', '', 'VWAP'],
     avwap: ['VWAP ancrés', 'début d\'année, mois précédent et tes ancres', 'VWAP'],
-    vwapb: ['VWAP ancrés avec bandes', 'comme sur TradingView : semaine, semaine passée, mois, trimestre, trimestre passé et années, chacun avec sa bande à ±1 écart-type en couleur pâle (les bougies restent visibles)', 'VWAP'],
-    vol: ['Volume', 'barres de volume sous les bougies', 'Volume et delta'],
-    oi: ['Intérêt ouvert', 'en bougies ou en variation, sous le graphique (Binance, relevé toutes les 5 minutes et à l\'instant pour la bougie en cours) ; en option, la couleur dit qui ouvre et qui ferme ses positions', 'Dérivés'],
-    fund: ['Funding', 'en barres sous le graphique : le financement payé entre acheteurs et vendeurs à levier (Binance, % par 8 heures, pondéré par la durée ; la dernière barre est l\'estimation en cours) ; au-dessus de 0, les acheteurs paient ; en option, par an ou cumulé', 'Dérivés'],
-    delta: ['Delta perpétuel', 'en barres sous le graphique : acheteurs moins vendeurs agressifs de chaque bougie sur le perpétuel Binance, en coin ou en dollars exacts ; la couleur dit la force (pâle = faible, vive = forte, verte ou rouge = très forte)', 'Volume et delta'],
-    dspot: ['Delta comptant', 'la même chose sur le marché comptant (spot) Binance : l\'argent réel, sans levier', 'Volume et delta'],
-    cvd: ['CVD', 'dans sa propre fenêtre : le cumul du delta du perpétuel, du comptant, ou les deux (qui mène le mouvement), remis à zéro chaque jour, semaine ou mois au choix', 'Volume et delta'],
-    liq: ['Liquidations', 'en barres sous le graphique : shorts liquidés vers le haut (achats forcés), longs liquidés vers le bas (ventes forcées) ; Binance pour chaque paire, plus Bybit et OKX pour le BTC ; enregistrées par le terminal, 30 jours', 'Dérivés'],
-    heat: ['Heatmap du carnet', 'ordres en attente dans le temps (Binance, OKX, Bybit, Coinbase) ; avant tes propres photos : archives Binance, par tranches de 1 %', 'Carnet et gros ordres', true],
-    dom: ['Carnet d\'ordres', 'taille en attente et nombre d\'ordres à chaque prix, à droite', 'Carnet et gros ordres'],
-    big: ['Gros ordres agressifs', 'bulles : vert = acheteurs, rouge = vendeurs', 'Carnet et gros ordres'],
-    absorb: ['Absorptions', 'delta fort contre la bougie ; murs en direct', 'Carnet et gros ordres'],
-    sizes: ['Flux par taille d\'ordre', 'delta cumulé (achats moins ventes agressifs, en dollars) des petits ordres (particuliers), des moyens et des gros (institutions), sur le spot et le perpétuel Binance, comme « Volume By Side » d\'Aggr ; 3 groupes ou 5 tailles', 'Volume et delta'],
-    gex: ['Gamma des options (GEX)', 'murs de calls et de puts, bascule, plus fort gamma, max pain, mouvement attendu 24 h et zones de gamma positif / négatif (Deribit, Bybit, OKX) ; échéances et bourses au choix', 'Options', true],
-    plan: ['Idées envoyées', 'entrée, stop et objectifs figés à l\'envoi', 'Idées'],
+    vwapb: ['VWAP ancrés avec bandes', 'semaine, mois, trimestre et années, chacun avec sa bande pâle', 'VWAP'],
+    sess: ['Profil du jour', 'volume échangé à chaque prix, avec POC, VAH et VAL', 'Profils de volume'],
+    sessW: ['Profil de la semaine', '', 'Profils de volume'],
+    sessM: ['Profil du mois', '', 'Profils de volume'],
+    sessQ: ['Profil du trimestre', '', 'Profils de volume'],
+    sessPM: ['Profil du mois précédent', '', 'Profils de volume'],
+    sessY: ['Profil de l\'année', '', 'Profils de volume'],
+    sessPY: ['Profil de l\'année précédente', '', 'Profils de volume'],
+    sessA: ['Profil de tout l\'historique', 'depuis 2019 pour le BTC : les grandes zones de valeur', 'Profils de volume'],
+    nodes: ['Nœuds de volume', 'prix acceptés (bleu) et rejetés (violet) du jour', 'Profils de volume'],
+    dpoc: ['POC, VAH et VAL évolutifs', 'leur trajet pendant la journée', 'Profils de volume'],
+    spk: ['Comptant contre perpétuels', 'niveaux clés pris sur un seul des deux marchés', 'Profils de volume'],
+    tpoM: ['TPO du mois', 'passages rapides et extrêmes non réparés', 'TPO'],
+    tpoW: ['TPO de la semaine', '', 'TPO'],
+    tpoD: ['TPO du jour', '', 'TPO'],
+    tpo4: ['TPO des séances de 4 heures', '', 'TPO'],
+    tpo1: ['TPO des séances d\'1 heure', 'beaucoup de marques : en 5 ou 15 minutes', 'TPO'],
+    vol: ['Volume', 'barres sous les bougies', 'Volume et delta'],
+    delta: ['Delta perpétuel', 'acheteurs moins vendeurs agressifs de chaque bougie, marché à levier', 'Volume et delta'],
+    dspot: ['Delta comptant', 'la même chose avec l\'argent réel, sans levier', 'Volume et delta'],
+    cvd: ['CVD', 'le cumul du delta : qui mène, le comptant ou les perpétuels', 'Volume et delta'],
+    sizes: ['Flux par taille d\'ordre', 'petits ordres (particuliers), moyens et gros (institutions)', 'Volume et delta'],
+    oi: ['Intérêt ouvert', 'total des positions à levier ouvertes', 'Dérivés'],
+    fund: ['Funding', 'ce que les acheteurs à levier paient aux vendeurs (ou l\'inverse)', 'Dérivés'],
+    liq: ['Liquidations', 'positions fermées de force : shorts en haut, longs en bas', 'Dérivés'],
+    heat: ['Heatmap du carnet', 'les gros ordres en attente, dans le temps', 'Carnet et gros ordres', true],
+    dom: ['Carnet d\'ordres', 'la taille en attente à chaque prix, à droite du graphique', 'Carnet et gros ordres'],
+    big: ['Gros ordres', 'bulles : vert, un gros acheteur ; rouge, un gros vendeur', 'Carnet et gros ordres'],
+    absorb: ['Absorptions', 'gros volume qui n\'a pas fait bouger le prix', 'Carnet et gros ordres'],
+    gex: ['Options (gamma)', 'plafond, plancher, bascule et mouvement attendu', 'Options', true],
+    plan: ['Idées envoyées', 'entrée, stop et objectif des idées parties sur Telegram', 'Idées'],
   };
-  // V61 : le menu « ＋ Éléments » est rangé en cartes, une par module, sur plusieurs colonnes (avant : une seule longue colonne)
+  // V69 : fenêtre « Indicateurs » : recherche, familles à gauche, modèles prêts à l'emploi ; les réglages apparaissent sous un indicateur allumé
   const CATS = ['Niveaux', 'VWAP', 'Profils de volume', 'TPO', 'Volume et delta', 'Dérivés', 'Carnet et gros ordres', 'Options', 'Idées'];
-  const CAT_SUB = {'Volume et delta': 'qui achète, qui vend', 'Dérivés': 'intérêt ouvert, funding, liquidations', 'Carnet et gros ordres': 'ordres en attente et exécutés'};
   // V61 : VWAP ancrés avec bandes : ancres proposées (celles de ton modèle TradingView cochées au départ)
   const YR = new Date().getUTCFullYear();
   const VB = [['W', 'semaine'], ['pW', 'semaine passée'], ['M', 'mois'], ['pM', 'mois passé'], ['Q', 'trimestre'], ['pQ', 'trimestre passé'], ['Y', 'année ' + YR], ['pY', String(YR - 1)], ['ppY', String(YR - 2)], ['pppY', String(YR - 3)]];   // V63 : les années écrites en chiffres, et une de plus
@@ -69,7 +65,12 @@ const Desk = (() => {
   // V63 : une liste choisie avant la V63 reçoit l'année d'il y a trois ans en plus (une fois : dès qu'on coche ou décoche, la liste est la sienne)
   const vbKeys = s => Array.isArray(s.vbK) ? VB.map(v => v[0]).filter(k => s.vbK.includes(k) || (k === 'pppY' && !s.vbV)) : VB_DEF.slice();
   const VIEWS = {main: 'Graphique', blank: 'Vierge', heat: 'Heatmap'};
-  const PRESET = {main: {zones: true, sess: true, vwap: true, vol: true, plan: true}, blank: {}, heat: {heat: true, liqmap: false, big: true, vol: true, plan: true}};
+  const PRESET = {main: {zones: true, vwap: true, vol: true, plan: true}, blank: {}, heat: {heat: true, liqmap: false, big: true, vol: true, plan: true},
+    flow: {vwap: true, vol: true, big: true, plan: true, delta: true, cvd: true, oi: true}, volume: {vwap: true, vol: true, sess: true, sessW: true, npoc: true, plan: true},
+    liqs: {vol: true, pools: true, ppools: true, liqmap: true, oi: true, liq: true, plan: true}};
+  const MODELS = [['main', 'Conseillé', 'zones, VWAP, volume et idées'], ['flow', 'Order flow', 'delta, CVD, intérêt ouvert, gros ordres'], ['volume', 'Volume', 'profils du jour et de la semaine, POC vierges'],
+    ['liqs', 'Liquidations', 'poches, carte, intérêt ouvert'], ['blank', 'Graphique nu', 'tout retirer']];
+  const OLD_MAIN = ['zones', 'sess', 'vwap', 'vol', 'plan'];           // réglage d'origine avant la V69 : remplacé par le nouveau (plus léger) s'il n'a jamais été changé
   const VIEW_TF = {heat: '5m'};                                   // unité de temps de départ d'une vue (ensuite : la dernière choisie dans cette vue)
   const MO_KEYS = ['sess', 'sessW', 'sessM', 'sessQ', 'sessPM', 'sessY', 'sessPY', 'sessA', 'nodes', 'dpoc', 'spk', 'npoc', 'tpoM', 'tpoW', 'tpoD', 'tpo4', 'tpo1', 'vwap', 'vwapW', 'vwapM', 'vwapY', 'avwap', 'vwapb',
     'vol', 'heat', 'liqmap', 'oi', 'fund', 'delta', 'dspot', 'cvd', 'liq', 'sizes', 'dom', 'big', 'absorb', 'gex', 'zones'];
@@ -93,15 +94,20 @@ const Desk = (() => {
       if (!('liqmap' in w.sets.heat.els)) w.sets.heat.els.liqmap = false;
       w.v29 = 1;
     }
+    if (!w.v69) {                                     // V69 : vue Graphique allégée, seulement si ses éléments étaient encore ceux d'origine
+      const e = w.sets.main.els, ks = Object.keys(e);
+      if (ks.length === OLD_MAIN.length && OLD_MAIN.every(k => e[k] === true)) w.sets.main.els = {...PRESET.main};
+      w.v69 = 1;
+    }
     return w;
   }
   const heatSyms = () => (st().cfg && st().cfg.heatmapSymbols) || ['BTCUSDT'];
   const isBtc = sym => /^BTC/.test(sym || '');
   const viewOf = layout => isView(layout) ? layout : 'main';
   function curSet() { const S = st(), u = userTab(S.layout); if (u) return migrate55(u.set); return migrate55(wsOf(S.symbol || (S.cfg && S.cfg.symbols[0]) || 'BTCUSDT').sets[viewOf(S.layout)]); }
-  // V55 : un onglet qui avait des fenêtres sous le graphique passe une fois à la disposition « comme TradingView » : delta perpétuel, delta
+  // V55 : une vue qui avait des fenêtres sous le graphique passe une fois à la disposition « comme TradingView » : delta perpétuel, delta
   // comptant, CVD dans sa propre fenêtre, intérêt ouvert, liquidations, hauteurs égales. Le funding et le flux par taille restent dans la
-  // légende, masqués (un clic sur l'œil les remet). Les autres onglets ne changent pas.
+  // légende, masqués (un clic sur l'œil les remet). Les autres vues ne changent pas.
   function migrate55(s) {
     if (!s || s.v55) return s;
     s.v55 = 1;
@@ -195,31 +201,13 @@ const Desk = (() => {
       s.paneOrder = shown.concat(c.order.filter(x => !shown.includes(x)));
     } else return;
     LT.savePrefs(); relayout();
-    if (chooser && !chooser.hidden && chooserMode === 'win') fillChooser();
   }
-  function paneOpts(k, btn) {                         // ⚙ d'une fenêtre : le menu des éléments, ouvert à sa ligne
-    if (!chooser.hidden && chooserBtn === btn) { closeChooser(); return; }
-    chooserMode = 'el'; chooserBtn = btn; chooser.hidden = false; btn.classList.add('open'); fillChooser(); placeChooser();
-    const box = chooser.querySelector(`[data-chel="${k === 'szs' || k === 'szp' ? 'sizes' : k}"]`), row = box && box.closest('.ddrow');
-    if (row) { row.scrollIntoView({block: 'center'}); row.classList.add('flash'); setTimeout(() => row.classList.remove('flash'), 1400); }
-  }
-  function winHtml() {
-    const sh = paneShown(), c = paneCfg();
-    return `<div class="chhead"><b>Fenêtres sous le graphique</b><span class="spacer"></span><button class="mini" data-wreset title="Ordre, hauteurs et lectures d'origine">Rétablir</button></div>` +
-      PANE_KEYS.map(k => `<div class="ddrow"><label><input type="checkbox" data-wtog="${k}"${sh[k] ? ' checked' : ''}><span>${esc(PANE_NAMES[k])}` +
-        `${c.min[k] && sh[k] ? ' <em>(réduite)</em>' : ''}<small>${esc(PANE_SUB[k])}</small></span></label></div>`).join('') +
-      '<div class="ddnote">Dans la barre de chaque fenêtre : ⚙ ses réglages, ▲ ▼ son rang, ≡ sa lecture chiffrée (une ligne, le nom seul, deux lignes), − la réduire, ✕ la retirer. ' +
-      'La poignée au-dessus d\'une fenêtre change sa hauteur ; double-clic sur une poignée : hauteurs d\'origine.</div>' +
-      '<div class="ddnote">Graphique des prix : molette pour zoomer, glisser pour déplacer, glisser l\'échelle des prix pour étirer les bougies en hauteur, glisser l\'échelle du temps pour les élargir, double-clic sur une échelle pour revenir en automatique. Boutons − + ‹ › A ⟲ en bas du graphique.</div>';
-  }
-  function toggleWin(btn) {
-    if (!chooser.hidden && chooserBtn === btn) { closeChooser(); return; }
-    if (chooserBtn) chooserBtn.classList.remove('open');
-    chooserMode = 'win'; chooserBtn = btn; chooser.hidden = false; btn.classList.add('open'); fillChooser(); placeChooser();
+  function paneOpts(k) {                              // ⚙ d'une fenêtre : ses réglages, dans « Indicateurs »
+    openChooser('on', k === 'szs' || k === 'szp' ? 'sizes' : k);
   }
   function preset(name) {
     const s = curSet();
-    s.els = {...PRESET[name]};
+    s.els = {...(PRESET[name] || {})};
     changed(true);
   }
 
@@ -240,11 +228,10 @@ const Desk = (() => {
     if (!H) return 'chargement…';
     if (H.off) return esc(H.why || 'désactivée');
     const lg = H.long || {}, a = lg.archive || {}, own = [H.since, lg.since].filter(Boolean);
-    const out = [own.length ? `photos depuis le ${minFmt(Math.min(...own))}` : 'premières photos en cours'];
-    if (lg.archiveSince) out.push(`<span title="Avant tes propres photos : archives publiques de Binance depuis le ${dayFmt(lg.archiveSince)}, montant en attente par tranches de 1 % du prix (perpétuel Binance seulement)">avant : archives Binance (1 %)</span>`);
-    else if (a.running) out.push('archives Binance : téléchargement…');
-    else if (a.error) out.push('archives Binance injoignables pour l\'instant');
-    return out.join(' · ');
+    const txt = own.length ? `depuis le ${minFmt(Math.min(...own))}` : 'premières photos en cours';       // V69 : une date ; le détail des archives au survol
+    const why = lg.archiveSince ? `Avant tes propres photos du carnet : archives publiques de Binance depuis le ${dayFmt(lg.archiveSince)}, montant en attente par tranches de 1 % du prix (perpétuel Binance seulement)`
+      : a.running ? 'Archives de Binance : téléchargement en cours' : a.error ? 'Archives de Binance injoignables pour l\'instant' : 'Photos du carnet d\'ordres prises par ton terminal';
+    return `<span title="${esc(why)}">${txt}</span>`;
   }
   function liqStatus() {
     const H = st().liqMap;
@@ -258,24 +245,28 @@ const Desk = (() => {
   function legendItem(k, vis, s) {
     const [name] = EL[k], ok = allowed(k);
     let extra = '';
-    if (k === 'zones') extra = ` <label class="lg-sel" title="Note minimale pour qu'une zone soit dessinée">≥ <select data-lgrade>${[5, 6, 7, 8, 9, 10, 11, 12].map(v => `<option value="${v}"${v === s.minGrade ? ' selected' : ''}>${v}</option>`).join('')}</select>/14</label> <span class="lg-st">${zoneStatus()}</span>`;
-    else if (k === 'heat') extra = ok ? ` ${EX.map(([e, n]) => `<button class="lg-ex${s.heatEx.includes(e) ? ' on' : ''}" data-lex="${e}" title="Afficher ou retirer ${n}">${n}</button>`).join('')}${vis ? ` <span class="lg-st">${heatStatus()}</span>` : ''}` : ' <span class="lg-st">BTC seulement</span>';
-    else if (k === 'liqmap') extra = vis ? ` <span class="lg-st">${liqStatus()}</span>` : '';
-    else if (!ok) extra = ' <span class="lg-st">BTC seulement</span>';
-    return `<div class="lg-item${vis ? '' : ' off'}${ok ? '' : ' na'}" data-lk="${k}"><button class="lg-eye" data-leye="${k}" title="${vis ? 'Masquer' : 'Afficher'}">${vis ? EYE : EYE_OFF}</button>` +
-      `<span class="lg-name">${esc(name)}</span>${extra}<button class="lg-x" data-lx="${k}" title="Retirer du graphique">✕</button></div>`;
+    if (k === 'zones') extra = `<label class="lg-sel" title="Note minimale pour qu'une zone soit dessinée">≥ <select data-lgrade>${[5, 6, 7, 8, 9, 10, 11, 12].map(v => `<option value="${v}"${v === s.minGrade ? ' selected' : ''}>${v}</option>`).join('')}</select>/14</label><span class="lg-st">${zoneStatus()}</span>`;
+    else if (k === 'heat') extra = ok ? `${EX.map(([e, n]) => `<button class="lg-ex${s.heatEx.includes(e) ? ' on' : ''}" data-lex="${e}" title="Afficher ou retirer ${n}">${n}</button>`).join('')}${vis ? `<span class="lg-st">${heatStatus()}</span>` : ''}` : '<span class="lg-st">BTC seulement</span>';
+    else if (k === 'liqmap') extra = vis ? `<span class="lg-st">${liqStatus()}</span>` : '';
+    else if (!ok) extra = '<span class="lg-st">BTC seulement</span>';
+    else if (k === 'gex' && vis) { const g = (st().data || {}).gex, r = g && !g.error && g.levels ? Panel.gexLines(g) : null; extra = `<span class="lg-st"${r ? ` title="${esc(r[1])}"` : ''}>${r ? `<i class="dot" style="background:${g.sign > 0 ? '#4386f7' : g.sign < 0 ? '#e76624' : '#7c879d'}"></i>${r[0]}` : g && g.error ? 'indisponible' : 'lecture…'}</span>`; }   // V69
+    return `<div class="lg-item${vis ? '' : ' off'}${ok ? '' : ' na'}" data-lk="${k}"><span class="lg-name">${esc(name)}</span>${extra}` +
+      `<span class="lg-act"><button class="lg-eye" data-leye="${k}" title="${vis ? 'Masquer' : 'Afficher'}">${vis ? EYE : EYE_OFF}</button><button class="lg-x" data-lx="${k}" title="Retirer du graphique">✕</button></span></div>`;
   }
+  // V69 : comme sur TradingView : paire, unité de temps, prix de la bougie (panels.js, ohlc), puis la liste des indicateurs, dont les boutons
+  // (masquer, retirer) n'apparaissent qu'au survol
   function renderLegend() {
     if (!LT) return;
     const p = LT.panels().find(x => x.kind === 'main'); if (!p) return;
     const el = p.host.querySelector('.legend'); if (!el) return;
-    const s = curSet(), keys = Object.keys(EL).filter(k => k in s.els && !PANE_EL.includes(k)), view = viewOf(st().layout);   // V55 : les fenêtres ont leur propre tête (« ▤ Fenêtres » pour les remettre)
+    const s = curSet(), keys = Object.keys(EL).filter(k => k in s.els && !PANE_EL.includes(k)), view = viewOf(st().layout);   // V55 : les fenêtres ont leur propre tête
     if (legendMin === null) legendMin = window.innerWidth < 700;           // replié d'office sur un petit écran
-    const head = `<div class="lg-head"><button class="lg-fold" data-lfold title="${legendMin ? 'Déplier la légende' : 'Replier la légende'}">${legendMin ? '▸' : '▾'}</button>` +
-      `<b>${esc((st().symbol || '').replace('USDT', ''))}</b> <span>${esc(st().tf)}</span> <span class="lg-view">${esc(viewName(view))}</span>${legendMin ? ` <span class="lg-st">${keys.length} élément${keys.length > 1 ? 's' : ''}</span>` : ''}</div>`;
-    el.innerHTML = head + (legendMin ? '' : keys.length ? keys.map(k => legendItem(k, s.els[k] === true, s)).join('') :
-      `<div class="lg-empty">${view === 'blank' || userTab(view) ? 'Graphique vierge : ajoute ce que tu veux avec « ＋ Éléments ».' : 'Aucun élément : « ＋ Éléments » pour en ajouter.'}</div>`);
-    el.hidden = false;
+    const n = keys.length;
+    el.innerHTML = `<div class="lg-head"><b>${esc((st().symbol || '').replace('USDT', ''))} / USDT</b><span class="lg-tf">${esc((LT.TF_LABEL || {})[st().tf] || st().tf)}</span><span class="lg-src">Binance</span><span class="lg-ohlc"></span></div>` +
+      (n ? '' : `<div class="lg-empty">${view === 'blank' || userTab(view) ? 'Graphique vierge : ' : 'Aucun indicateur : '}<button type="button" class="lk" data-elbtn>ajouter un indicateur</button></div>`) +
+      (n && !legendMin ? keys.map(k => legendItem(k, s.els[k] === true, s)).join('') : '') +
+      (n ? `<button class="lg-fold" data-lfold title="${legendMin ? 'Déplier la liste des indicateurs' : 'Replier la liste des indicateurs'}">${legendMin ? `▾ ${n} indicateur${n > 1 ? 's' : ''}` : '▴'}</button>` : '');
+    el.hidden = false; p.lgO = null;
     if (!el.dataset.wired) {
       el.dataset.wired = '1';
       el.addEventListener('click', e => {
@@ -288,9 +279,10 @@ const Desk = (() => {
       el.addEventListener('change', e => { if (e.target.matches('[data-lgrade]')) { curSet().minGrade = +e.target.value; changed(false); } });
     }
     const vn = p.host.querySelector('.viewname'); if (vn) vn.textContent = viewName(view);
+    const cnt = document.querySelector('#indBtn .cnt'); if (cnt) { const all = Object.keys(EL).filter(k => s.els[k] === true && allowed(k)).length; cnt.textContent = all || ''; }
   }
 
-  // ---------- menu « ＋ Éléments » ----------
+  // ---------- fenêtre « Indicateurs » ----------
   function optsHtml(k, s) {
     if (k === 'zones') return `<select class="mini" data-copt="minGrade" title="Note minimale (sur 14) pour qu'une zone soit dessinée">${[5, 6, 7, 8, 9, 10, 11, 12].map(v => `<option value="${v}"${v === s.minGrade ? ' selected' : ''}>≥ ${v}/14</option>`).join('')}</select>`;
     if (k === 'big') return `<select class="mini" data-copt="bigMin" title="Taille minimale d'une bulle">${Panel.bigSteps(st().symbol).map((v, i) => `<option value="${i}"${i === s.bigMin ? ' selected' : ''}>≥ ${LT.fmtUsdShort(v)} $</option>`).join('')}</select>`;
@@ -298,7 +290,7 @@ const Desk = (() => {
     const unit = esc((st().symbol || '').replace('USDT', '')) || 'coin';
     if (k === 'oi') return '<span class="ddopts">' +
       sel('oiMode', 'Bougies de l\'intérêt ouvert, ou sa variation pendant chaque bougie (en barres)', [['candles', 'bougies'], ['chg', 'variation']], s.oiMode === 'chg' ? 'chg' : 'candles') +
-      sel('oiColor', 'Couleur selon qui ouvre et qui ferme (prix et intérêt ouvert ensemble), ou simplement hausse / baisse', [['pos', 'qui ouvre / ferme'], ['dir', 'hausse / baisse']], s.oiColor === 'dir' ? 'dir' : 'pos') + '</span>';
+      sel('oiColor', 'Couleur selon qui ouvre et qui ferme (prix et intérêt ouvert ensemble), ou simplement hausse / baisse', [['dir', 'hausse / baisse'], ['pos', 'qui ouvre / ferme']], s.oiColor === 'pos' ? 'pos' : 'dir') + '</span>';
     const uSel = () => sel('deltaUnit', 'Delta en coin, ou en dollars (exact : volume acheteur en dollars de Binance). Vaut pour le delta perpétuel, le delta comptant et le CVD.', [['coin', `en ${unit}`], ['usd', 'en dollars']], s.deltaUnit === 'usd' ? 'usd' : 'coin');
     if (k === 'delta') return '<span class="ddopts">' + uSel() +
       sel('deltaThr', 'Lignes « fort » (2 fois la normale) et « très fort » (4 fois) qui suivent la normale des 100 dernières bougies', [['0', 'sans seuils'], ['1', 'seuils fort / très fort']], s.deltaThr === true ? '1' : '0') + '</span>';
@@ -317,12 +309,12 @@ const Desk = (() => {
       sel('sizeReset', 'Le cumul repart de zéro au début de chaque jour, semaine ou mois (UTC), ou cumule tout le graphique', [['all', 'cumul du graphique'], ['D', 'cumul du jour'], ['W', 'cumul de la semaine'], ['M', 'cumul du mois']], ['D', 'W', 'M'].includes(s.sizeReset) ? s.sizeReset : 'all') +
       sel('sizeScale', 'Chaque courbe sur sa propre échelle (on compare les formes : qui achète, qui vend), ou toutes sur la même (on compare les montants)', [['own', 'une échelle par courbe'], ['shared', 'même échelle']], s.sizeScale === 'shared' ? 'shared' : 'own') + '</span>';
     if (k === 'gex') return '<span class="ddopts">' +
-      sel('gexScope', 'Options prises en compte : toutes les échéances (niveaux de fond), les 7 prochains jours, ou seulement la prochaine échéance (niveaux du jour, les plus nerveux)',
+      sel('gexScope', 'Options prises en compte : toutes les échéances (niveaux de fond), les 7 prochains jours, ou seulement la prochaine échéance (niveaux du jour)',
         [['all', 'toutes les échéances'], ['week', '7 prochains jours'], ['front', 'prochaine échéance']], ['week', 'front'].includes(s.gexScope) ? s.gexScope : 'all') +
       sel('gexSrc', 'Bourses d\'options : Deribit, Bybit et OKX ensemble, ou Deribit seul', [['all', 'toutes les bourses'], ['deribit', 'Deribit seul']], s.gexSrc === 'deribit' ? 'deribit' : 'all') +
-      sel('gexLevels', 'Niveaux essentiels (murs, bascule, plus fort gamma, mouvement attendu), ou aussi le max pain et les strikes chargés', [['ess', 'niveaux essentiels'], ['all', 'tous les niveaux']], s.gexLevels === 'all' ? 'all' : 'ess') +
-      sel('gexZones', 'Une fine bande au bord droit du graphique : verte là où le gamma total est positif (marché amorti), rouge là où il est négatif (marché amplifié)', [['off', 'sans zones'], ['on', 'zones en bande à droite']], s.gexZones === 'on' ? 'on' : 'off') +
-      sel('gexBars', 'Barres de gamma au bord gauche : le net de chaque strike, ou les calls et les puts séparés', [['net', 'barres nettes'], ['split', 'calls et puts']], s.gexBars === 'split' ? 'split' : 'net') +
+      sel('gexLevels', 'Niveaux essentiels (plafond, plancher, bascule, aimant, mouvement attendu), ou aussi le max pain et les paliers', [['ess', 'niveaux essentiels'], ['all', 'tous les niveaux']], s.gexLevels === 'all' ? 'all' : 'ess') +
+      sel('gexZones', 'Une fine bande au bord droit du graphique : bleue là où les options freinent le prix, orange là où elles l\'accélèrent', [['off', 'sans bande'], ['on', 'bande à droite']], s.gexZones === 'on' ? 'on' : 'off') +
+      sel('gexBars', 'Barres au bord gauche : l\'effet net à chaque prix, ou les options d\'achat et de vente séparées', [['net', 'effet net'], ['split', 'achat et vente séparés']], s.gexBars === 'split' ? 'split' : 'net') +
       '<a class="ddlink" href="/docs/guide_gamma.pdf" target="_blank" rel="noopener">Comprendre chaque niveau (PDF) →</a></span>';
     if (PROF_KEYS.includes(k)) return '<span class="ddopts">' + sel('vpMkt', 'Marché des profils (V67) : perpétuel Binance, comptant Binance (mêmes outils : POC, VAH, VAL, nœuds, POC évolutifs et vierges, delta par prix), ou les deux (le profil du comptant en contour ambre sur celui du perpétuel). Le réglage vaut pour tous les profils de ce graphique ; « tout l\'historique » reste au perpétuel.',
       [['perp', 'perpétuel'], ['spot', 'comptant'], ['both', 'perpétuel + comptant']], vpMktOf(s)) + sel('vpDelta', 'Delta à chaque prix (acheteurs agressifs moins vendeurs agressifs) : dans une colonne en face du profil (à droite : les acheteurs dominent, à gauche : les vendeurs), en bout de barre du profil (comme avant), ou sans delta. Le réglage vaut pour tous les profils de ce graphique.',
@@ -331,6 +323,13 @@ const Desk = (() => {
       VB.map(([key, n]) => `<label class="ddchk"><input type="checkbox" data-vbk="${key}"${on.includes(key) ? ' checked' : ''}>${esc(n)}</label>`).join('') + '<br>' +
       sel('vbMult', 'Largeur de la bande autour de chaque VWAP : ±1 écart-type (comme ton modèle), ±2, ou la ligne seule', [['1', 'bande ±1 écart-type'], ['2', 'bande ±2 écarts-types'], ['0', 'ligne seule']], ['0', '2'].includes(s.vbMult) ? s.vbMult : '1') +
       sel('vbFill', 'Couleur des bandes : pâle (les bougies restent bien visibles), moyenne, ou seulement les bords', [['pale', 'couleur pâle'], ['mid', 'couleur moyenne'], ['none', 'bords seuls']], ['none', 'mid'].includes(s.vbFill) ? s.vbFill : 'pale') + '</span>'; }
+    if (k === 'avwap') {                                                // V69 : tes dates d'ancrage (avant : onglet VP)
+      const V = st().vpd, A = V && V.anchors;
+      if (!A) setTimeout(() => { if (!chooser.hidden && st().vpd) fillChooser(); }, 900);
+      return '<span class="ddopts ddanc">' + (A || []).map((a, i) => `<span class="tg">${esc(String(a).split('-').reverse().join('/'))}<button type="button" data-anrm="${i}" title="Retirer cette ancre" aria-label="Retirer">×</button></span>`).join('') +
+        `<label class="ddchk">Ancrer au <input type="date" data-anadd min="2017-01-01" max="${new Date().toISOString().slice(0, 10)}"></label><span class="ddnote">Pour ancrer d'un clic sur une bougie : outil « VWAP ancré », à gauche du graphique.</span></span>`;
+    }
+    if (k === 'dom') return '<button type="button" class="mini" data-flowreset title="Remettre à zéro le volume échangé affiché à côté du carnet">↺ remettre les volumes à zéro</button>';
     if (k === 'absorb') return `<select class="mini" data-copt="absorbMode"><option value="fortes"${s.absorbMode === 'fortes' ? ' selected' : ''}>fortes</option><option value="toutes"${s.absorbMode === 'toutes' ? ' selected' : ''}>toutes</option></select>`;
     return '';
   }
@@ -344,117 +343,151 @@ const Desk = (() => {
       `<small>${OPEN.includes(t.status) ? 'en cours' : 'terminée'} · entrée ${esc(LT.fmtP(t.entry))}, stop ${esc(LT.fmtP(t.stop))}${t.hedgeOf ? ' · couverture' : ''}</small></span></label>`).join('') +
       (hidden ? `<button class="mini" data-pall="reset">Réafficher ${hidden > 1 ? `les ${hidden} idées masquées` : 'l\'idée masquée'}</button>` : '');
   }
+  let chCat = 'all', chQ = '';
+  const fold = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  function rowHtml(k, s) {
+    const ok = allowed(k), [name, sub] = EL[k], on = k in s.els;
+    return `<div class="ch-r${on ? ' on' : ''}${ok ? '' : ' na'}" data-row="${k}"><label><span class="ch-t"><b>${esc(name)}</b>${PANE_EL.includes(k) ? '<em>fenêtre</em>' : ''}${ok ? '' : '<em>BTC seulement</em>'}${sub ? `<small>${esc(sub)}</small>` : ''}</span>` +
+      `<input type="checkbox" class="sw" data-chel="${k}"${on ? ' checked' : ''}${ok ? '' : ' disabled'} aria-label="${esc(name)}"></label>${on && ok ? optsHtml(k, s) : ''}${k === 'plan' && on ? `<div class="ddplans">${planList()}</div>` : ''}</div>`;
+  }
+  function listHtml() {
+    const s = curSet(), all = Object.keys(EL), q = fold(chQ).trim();
+    let html = '';
+    if (q) {
+      const ks = all.filter(k => fold(EL[k].slice(0, 3).join(' ')).includes(q));
+      html = ks.length ? ks.map(k => rowHtml(k, s)).join('') : `<div class="ch-e">Rien ne correspond à « ${esc(chQ)} ».</div>`;
+    } else if (chCat === 'on') {
+      const ks = all.filter(k => k in s.els);
+      html = (ks.length ? ks.map(k => rowHtml(k, s)).join('') : '<div class="ch-e">Le graphique est nu. Choisis une famille à gauche, ou un modèle.</div>') +
+        (ks.some(k => PANE_EL.includes(k)) ? '<div class="ch-e"><button type="button" class="mini" data-wreset>Remettre les fenêtres dans l\'ordre et aux hauteurs d\'origine</button></div>' : '');
+    } else html = CATS.filter(c => chCat === 'all' || c === chCat).map(c => `<h4>${esc(c)}</h4>` + all.filter(k => EL[k][2] === c).map(k => rowHtml(k, s)).join('')).join('');
+    return html;
+  }
   function fillChooser() {
-    chooser.classList.toggle('wide', chooserMode !== 'win');
-    if (chooserMode === 'win') { chooser.innerHTML = winHtml(); return; }
-    const s = curSet(), view = viewOf(st().layout);
-    chooser.innerHTML = `<div class="chhead"><b>Éléments · ${esc(viewName(view))} ${esc((st().symbol || '').replace('USDT', ''))}</b><span class="spacer"></span>` +
-      `<button class="mini" data-preset="${view === 'heat' ? 'heat' : 'main'}" title="Le réglage conseillé, sans bruit">Conseillé</button><button class="mini" data-preset="blank" title="Tout retirer : graphique vierge">Tout retirer</button></div>` +
-      '<div class="chgrid">' + CATS.map(c => {
-        const ks = Object.keys(EL).filter(k => EL[k][2] === c), n = ks.filter(k => k in s.els).length;
-        return `<section class="chcat"><div class="ddh">${esc(c)}${CAT_SUB[c] ? `<small>${esc(CAT_SUB[c])}</small>` : ''}${n ? `<span class="chn">${n}</span>` : ''}</div>` + ks.map(k => {
-          const ok = allowed(k), [name, sub] = EL[k], present = k in s.els;
-          return `<div class="ddrow"><label class="${ok ? '' : 'off'}" title="${esc(name + (sub ? ' : ' + sub : ''))}"><input type="checkbox" data-chel="${k}"${present ? ' checked' : ''}${ok ? '' : ' disabled'}><span>${esc(name)}${!ok ? ' <em>(BTC seulement)</em>' : ''}${sub ? `<small>${esc(sub)}</small>` : ''}</span></label>${present && ok ? optsHtml(k, s) : ''}</div>` +
-            (k === 'plan' && present ? `<div class="ddplans">${planList()}</div>` : '');
-        }).join('') + '</section>';
-      }).join('') + '</div>' +
-      (userTab(view) ? '<div class="ddnote">Ton onglet garde ses éléments et son unité de temps, les mêmes sur chaque instrument. Le « ＋ » de la barre du Desk en ajoute un autre ; ✎ le renomme, ✕ le supprime.</div>' :
-        '<div class="ddnote">Chaque instrument et chaque vue (Graphique, Vierge, Heatmap) gardent leurs éléments. Le « ＋ » de la barre du Desk ajoute tes propres onglets.</div>') +
-      '<div class="ddnote">Dans le graphique, l\'œil masque un élément sans le retirer, la croix le retire.</div>' +
-      '<a class="ddlink" href="#/signals">Page Idées de trade →</a>';
+    const s = curSet(), n = Object.keys(EL).filter(k => k in s.els).length, view = viewOf(st().layout), ae = document.activeElement, typing = ae && ae.matches && ae.matches('.chooser [data-chq]');
+    const top = chooser.querySelector('.ch-l') ? chooser.querySelector('.ch-l').scrollTop : 0;
+    const nav = (k, t, c) => `<button type="button" data-cat="${esc(k)}" class="${!chQ && chCat === k ? 'on' : ''}">${esc(t)}${c ? `<i>${c}</i>` : ''}</button>`;
+    chooser.innerHTML = `<div class="ch-h"><b>Indicateurs</b><input type="search" data-chq placeholder="Rechercher : VWAP, liquidations, delta…" value="${esc(chQ)}" autocomplete="off" spellcheck="false"><button type="button" class="ch-x" data-chx title="Fermer (Échap)">✕</button></div>` +
+      '<div class="ch-b"><nav class="ch-n">' + nav('on', 'Sur le graphique', n) + nav('all', 'Tous') + '<span>Familles</span>' + CATS.map(c => nav(c, c, Object.keys(EL).filter(k => EL[k][2] === c && k in s.els).length)).join('') +
+      '<span>Modèles</span>' + MODELS.map(([k, t, d]) => `<button type="button" data-preset="${view === 'heat' && k === 'main' ? 'heat' : k}" title="Remplacer les indicateurs de cette vue : ${esc(d)}">${esc(t)}<small>${esc(d)}</small></button>`).join('') + '</nav>' +
+      `<div class="ch-l">${listHtml()}</div></div>`;
+    chooser.querySelector('.ch-l').scrollTop = top;
+    if (typing) { const i = chooser.querySelector('[data-chq]'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
   }
-  function placeChooser() {
-    if (!chooserBtn || chooser.hidden) return;
-    const r = chooserBtn.getBoundingClientRect(), vw = window.innerWidth, vh = window.innerHeight, below = vh - r.bottom - 12, above = r.top - 12;
-    if (below < 320 && above > below) {               // V53 : bouton en bas de l'écran (fenêtre sous le graphique) : le menu s'ouvre au-dessus
-      chooser.style.maxHeight = above + 'px';
-      chooser.style.top = Math.max(6, r.top - 4 - Math.min(chooser.scrollHeight, above)) + 'px';
-    } else {
-      chooser.style.maxHeight = Math.max(200, below) + 'px';
-      chooser.style.top = (r.bottom + 4) + 'px';
-    }
-    chooser.style.left = Math.max(6, Math.min(r.left, vw - chooser.offsetWidth - 6)) + 'px';
+  function placeChooser() { /* V69 : fenêtre centrée par la feuille de style */ }
+  function closeChooser() { if (chooser) { chooser.hidden = true; if (veil) veil.hidden = true; } if (chooserBtn) chooserBtn.classList.remove('open'); }
+  function openChooser(cat, row) {
+    if (cat) chCat = cat;
+    chQ = ''; chooserBtn = document.getElementById('indBtn');
+    chooser.hidden = false; veil.hidden = false; if (chooserBtn) chooserBtn.classList.add('open');
+    fillChooser();
+    const r = row && chooser.querySelector(`[data-row="${row}"]`);
+    if (r) { r.scrollIntoView({block: 'center'}); r.classList.add('flash'); setTimeout(() => r.classList.remove('flash'), 1400); }
+    else if (window.innerWidth > 900) chooser.querySelector('[data-chq]').focus();
   }
-  function closeChooser() { if (chooser) chooser.hidden = true; if (chooserBtn) chooserBtn.classList.remove('open'); }
-  function toggleChooser(btn) {
-    if (!chooser.hidden && chooserBtn === btn) { closeChooser(); return; }
-    if (chooserBtn) chooserBtn.classList.remove('open');
-    chooserMode = 'el'; chooserBtn = btn; chooser.hidden = false; btn.classList.add('open'); fillChooser(); placeChooser();
-  }
+  function toggleChooser() { if (chooser.hidden) openChooser(Object.keys(curSet().els).length ? null : 'all'); else closeChooser(); }
   function wireChooser() {
+    veil = document.createElement('div'); veil.className = 'ch-veil'; veil.hidden = true; document.body.appendChild(veil);
     chooser = document.createElement('div');
-    chooser.className = 'ddp chooser'; chooser.hidden = true; chooser.setAttribute('role', 'dialog'); chooser.setAttribute('aria-label', 'Éléments du graphique');
+    chooser.className = 'chooser'; chooser.hidden = true; chooser.setAttribute('role', 'dialog'); chooser.setAttribute('aria-label', 'Indicateurs du graphique');
     document.body.appendChild(chooser);
     chooser.addEventListener('change', e => {
       const t = e.target, s = curSet();
-      if (t.dataset.wtog) { setPane(t.dataset.wtog, t.checked); return; }
       if (t.dataset.vbk) { const cur = vbKeys(s); s.vbK = t.checked ? [...cur, t.dataset.vbk] : cur.filter(x => x !== t.dataset.vbk); s.vbV = 2; changed(); return; }   // V61 ; V63 : vbV
       if (t.dataset.chel) { if (t.checked) s.els[t.dataset.chel] = true; else delete s.els[t.dataset.chel]; changed([...PROF_KEYS, 'dom'].includes(t.dataset.chel)); }
       else if (t.dataset.copt) { s[t.dataset.copt] = ['vpMkt', 'absorbMode', 'fundMode', 'oiMode', 'oiColor', 'deltaUnit', 'cvdMode', 'cvdReset', 'gexScope', 'gexSrc', 'gexLevels', 'gexZones', 'gexBars', 'sizeMkt', 'sizeGroups', 'sizeReset', 'sizeScale', 'vpDelta', 'heatContrast', 'heatScale', 'vbMult', 'vbFill'].includes(t.dataset.copt) ? t.value : ['deltaCvd', 'deltaBars', 'deltaThr'].includes(t.dataset.copt) ? t.value === '1' : +t.value; changed(t.dataset.copt === 'vpDelta' || t.dataset.copt === 'vpMkt'); }
       else if (t.dataset.ptog != null) { LT.togglePlan(t.dataset.ptog); fillChooser(); }
+      else if (t.dataset.anadd != null) { const V = st().vpd; if (V && t.value) LT.saveVP(V.specs, [...V.anchors, t.value]).then(fillChooser); }
     });
+    chooser.addEventListener('input', e => { if (e.target.matches('[data-chq]')) { chQ = e.target.value; fillChooser(); } });
     chooser.addEventListener('click', e => {
-      const pr = e.target.closest('[data-preset]'), all = e.target.closest('[data-pall]');
-      if (e.target.closest('[data-wreset]')) paneAct(null, 'resetAll');
-      else if (pr) preset(pr.dataset.preset);
-      else if (all) { LT.planReset(); fillChooser(); }
+      const pr = e.target.closest('[data-preset]'), cat = e.target.closest('[data-cat]');
+      if (e.target.closest('[data-chx]')) closeChooser();
+      else if (e.target.closest('[data-wreset]')) { paneAct(null, 'resetAll'); fillChooser(); }
+      else if (e.target.closest('[data-flowreset]')) { LT.api('/api/flow/reset', {symbol: st().symbol}).then(() => { LT.pollFlow(); if (LT.toast) LT.toast('Volumes du carnet remis à zéro'); }).catch(() => {}); }
+      else if (cat) { chCat = cat.dataset.cat; chQ = ''; fillChooser(); chooser.querySelector('.ch-l').scrollTop = 0; }
+      else if (pr) { chCat = 'on'; chQ = ''; preset(pr.dataset.preset); fillChooser(); }
+      else if (e.target.closest('[data-pall]')) { LT.planReset(); fillChooser(); }
+      else if (e.target.closest('[data-anrm]')) { const V = st().vpd, i = +e.target.closest('[data-anrm]').dataset.anrm; if (V) LT.saveVP(V.specs, V.anchors.filter((a, j) => j !== i)).then(fillChooser); }
       else if (e.target.closest('.ddlink')) closeChooser();
     });
-    document.addEventListener('mousedown', e => { if (!chooser.hidden && !chooser.contains(e.target) && !e.target.closest('[data-elbtn],[data-winbtn]')) closeChooser(); });
-    document.addEventListener('keydown', e => { if (e.key === 'Escape') closeChooser(); });
-    window.addEventListener('resize', closeChooser);
+    veil.addEventListener('mousedown', closeChooser);
+    document.addEventListener('click', e => { if (e.target.closest('[data-elbtn]') && !e.target.closest('.pwin')) toggleChooser(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !chooser.hidden) { e.stopPropagation(); closeChooser(); } });
   }
 
-  // ---------- onglets d'instrument ----------
+  // ---------- paires (barre du haut) ----------
+  // V69 : une pastille par paire dans la barre du haut : nom, prix en direct, variation sur 24 h
   const base = s => s.replace('USDT', '');
   function renderTabs() {
     const S = st(), box = document.getElementById('instTabs');
     if (!box || !S.cfg) return;
-    const syms = S.cfg.symbols, pair = syms.length >= 2;
-    box.innerHTML = syms.map(s => `<button data-inst="${esc(s)}" class="${S.instTab === s ? 'on' : ''}" title="${esc(base(s))} : son graphique, ses idées, sa lecture">${esc(base(s))}</button>`).join('') +
-      (pair ? `<button data-inst="PAIR" class="pair${S.instTab === 'PAIR' ? ' on' : ''}" title="Les deux instruments côte à côte, avec les setups qui vont ensemble (couvertures)">${esc(base(syms[0]))} + ${esc(base(syms[1]))}</button>` : '');
+    const ov = {}; ((S.ov && S.ov.symbols) || []).forEach(x => { ov[x.symbol] = x; });
+    document.querySelectorAll('#layouts [data-layout]').forEach(b => { const no = !tabOk(b.dataset.layout); if (b.hidden !== no) b.hidden = no; });   // les vues possibles suivent la paire, dès le démarrage
+    const key = S.cfg.symbols.join();
+    if (box.dataset.key !== key) {
+      box.dataset.key = key;
+      box.innerHTML = S.cfg.symbols.map(s => `<button type="button" data-inst="${esc(s)}" title="Voir ${esc(base(s))}"><span class="pn">${esc(base(s))}</span><span class="pp"></span><span class="pc"></span></button>`).join('');
+    }
+    box.querySelectorAll('[data-inst]').forEach(b => {
+      const s = b.dataset.inst, o = ov[s] || {}, cur = s === S.symbol, px = cur && S.data && S.data.symbol === s ? LT.livePrice(S.data) : o.price, ch = o.change24;
+      b.classList.toggle('on', cur);
+      const t = px ? LT.fmtP(px) : '', c = ch == null ? '' : (ch >= 0 ? '+' : '−') + LT.num(Math.abs(ch), 2) + ' %', pp = b.children[1], pc = b.children[2];
+      if (pp.textContent !== t) pp.textContent = t;
+      if (pc.textContent !== c) { pc.textContent = c; pc.className = 'pc ' + (ch == null ? '' : ch >= 0 ? 'up' : 'dn'); }
+    });
   }
+  // V69 : changer de paire garde la vue et l'unité de temps affichées (comme TradingView) ; les vues réservées au BTC repassent au graphique
   function setTab(tab) {
     const S = st();
-    if (tab === 'PAIR') {
-      rememberTf(S.tf);
-      S.instTab = 'PAIR'; S.layout = 'pair';
-      if (S.page !== 'desk') location.hash = '#/desk';
-      renderTabs(); LT.applyLayout(); return;
-    }
-    if (S.instTab !== 'PAIR') rememberTf(S.tf);
+    if (!S.cfg || !S.cfg.symbols.includes(tab)) return;
+    if (S.page === 'desk' && tab === S.symbol && S.layout !== 'pair') return;
+    rememberTf(S.tf);
+    const lost = S.layout === 'heat' && !heatSyms().includes(tab), back = lost && wsOf(S.symbol).sets.main.tf;
+    if (S.layout === 'pair' || (S.layout === 'gex' && !isBtc(tab)) || lost) S.layout = 'main';
+    if (back) S.tf = back;                             // les 5 minutes de la Heatmap ne suivent pas sur le graphique de l'autre paire
     S.instTab = tab;
-    const w = wsOf(tab);
-    S.layout = w.layout || 'main';
+    const w = wsOf(tab); w.layout = S.layout;
+    if (isView(S.layout)) { const u = userTab(S.layout), set = u ? u.set : w.sets[viewOf(S.layout)]; if (set) set.tf = S.tf; }
     if (tab !== S.symbol) LT.switchSymbol(tab); else { apply(); LT.applyLayout(); }
-    const tf = curSet().tf;
-    if (tf && tf !== S.tf) LT.setTf(tf);
-    renderTabs();
+    if (back) LT.setTf(back);                          // le bouton de l'unité de temps suit
+    renderBar(); renderTabs();
   }
-  function onLayout(layout) {                         // une vue choisie dans la barre du Desk : retenue pour l'instrument, avec son unité de temps
+  function onLayout(layout) {                         // une vue choisie dans la barre : retenue pour l'instrument, avec son unité de temps
     const S = st();
-    if (S.instTab && S.instTab !== 'PAIR' && layout !== 'pair') wsOf(S.instTab).layout = layout;
+    if (S.symbol) wsOf(S.symbol).layout = layout;
     apply();
     const tf = curSet().tf;
     if (tf && tf !== S.tf) LT.setTf(tf);
   }
   function rememberTf(tf) { if (isView(st().layout)) curSet().tf = tf; }
 
-  // ---------- V35 : tes onglets (graphiques vierges à construire), dans la barre du Desk ----------
-  // V35.1 : TOUS les onglets de la barre (ceux d'origine et les tiens) se déplacent (glisser-déposer, clic droit, ou menu « ＋ ») et se
-  // retirent ; un onglet d'origine retiré se remet depuis le menu « ＋ » ; ordre et onglets retirés gardés avec les réglages.
-  let BUILTIN = null;                                  // onglets d'origine, lus dans la page au démarrage : [{id, name, title}]
+  // ---------- V35 : les vues de la barre du graphique, celles d'origine et les tiennes ----------
+  // V35.1 : toutes se déplacent (glisser-déposer, clic droit, ou menu « ＋ ») et se retirent ; une vue d'origine retirée se remet depuis le
+  // menu « ＋ » ; l'ordre et les vues retirées sont gardés avec les réglages.
+  let BUILTIN = null;                                  // vues d'origine, lues dans la page au démarrage : [{id, name, title}]
   const builtin = id => (BUILTIN || []).find(x => x.id === id) || null;
   const heatOk = () => heatSyms().includes(st().symbol);
+  const tabOk = id => id === 'heat' ? heatOk() : id === 'gex' ? isBtc(st().symbol) : id === 'pair' ? !st().cfg || st().cfg.symbols.length >= 2 : true;   // V69 : une vue sans données pour la paire n'est pas proposée
+  // V69 : une seule fois : « Vierge » (si elle est vide) et « Grille » sont rangées derrière « ＋ » ; elles se remettent de là
+  function tidy69() {
+    const S = st();
+    if (S.nav === 69) return;
+    S.nav = 69;
+    const used = Object.values(S.ws || {}).some(w => w && w.sets && w.sets.blank && Object.keys(w.sets.blank.els || {}).length), hide = [...(used ? [] : ['blank']), '3'];
+    S.tabHide = [...new Set([...(S.tabHide || []), ...hide])];
+    Object.values(S.ws || {}).forEach(w => { if (w && (w.layout === 'quant' || S.tabHide.includes(w.layout))) w.layout = 'main'; });
+    if (S.layout === 'quant' || S.tabHide.includes(S.layout)) S.layout = 'main';
+  }
   const hiddenTabs = () => (st().tabHide || []).filter(id => builtin(id));
-  function tabOrder() {                               // ordre de la barre : l'ordre gardé, puis ce qui manque (nouveaux onglets à la fin)
+  function tabOrder() {                               // ordre de la barre : l'ordre gardé, puis ce qui manque (nouvelles vues à la fin)
     const S = st(), ids = [...(BUILTIN || []).map(x => x.id), ...(S.utabs || []).map(u => u.id)];
     const out = (S.tabOrder || []).filter((id, i, arr) => ids.includes(id) && arr.indexOf(id) === i);
     ids.forEach(id => { if (!out.includes(id)) out.push(id); });
     S.tabOrder = out;
     return out;
   }
-  const shownTabs = () => { const hid = hiddenTabs(); return tabOrder().filter(id => !hid.includes(id) && (id !== 'heat' || heatOk())); };
+  const shownTabs = () => { const hid = hiddenTabs(); return tabOrder().filter(id => !hid.includes(id) && tabOk(id)); };
   const firstTab = () => shownTabs()[0] || 'main';
   const tabName = id => (userTab(id) || {}).name || (builtin(id) || {}).name || id;
   function renderBar() {
@@ -466,17 +499,17 @@ const Desk = (() => {
       const u = userTab(id), bi = builtin(id), b = document.createElement('button');
       b.dataset.layout = id; b.draggable = true;
       b.className = (u ? 'utab' : 'btab') + (S.layout === id ? ' on' : '');
-      b.title = (u ? `${u.name} : ton graphique (« ＋ Éléments » pour le construire) · double-clic : renommer` : bi.title) + ' · glisser pour déplacer · clic droit : déplacer ou supprimer';
+      b.title = (u ? `${u.name} : ton graphique · double-clic : renommer` : bi.title) + ' · clic droit : déplacer ou retirer';
       b.innerHTML = `<span class="uname">${esc(u ? u.name : bi.name)}</span>` + (u ? `<span class="uact" data-uren="${id}" title="Renommer">✎</span>` : '') +
-        `<span class="uact" data-udel="${id}" title="${u ? 'Supprimer cet onglet' : 'Retirer cet onglet de la barre (il se remet avec « ＋ »)'}">✕</span>`;
-      if (id === 'heat' && !heatOk()) b.hidden = true;
+        `<span class="uact" data-udel="${id}" title="${u ? 'Supprimer cette vue' : 'Retirer cette vue de la barre (elle se remet avec « ＋ »)'}">✕</span>`;
+      if (!tabOk(id)) b.hidden = true;
       box.appendChild(b);
     });
     const add = document.createElement('button');
     add.className = 'uadd'; add.dataset.uadd = '1'; add.textContent = '＋';
-    add.title = 'Ajouter un onglet (graphique vierge ou copie), remettre un onglet retiré, ranger la barre';
+    add.title = 'Ajouter une vue, remettre une vue retirée, ranger la barre';
     box.appendChild(add);
-    if (tabs.length >= MAX_TABS) add.title += ` · ${MAX_TABS} onglets personnels au plus`;
+    if (tabs.length >= MAX_TABS) add.title += ` · ${MAX_TABS} vues personnelles au plus`;
   }
   const renderUserTabs = renderBar;
   function addTab(copy) {
@@ -491,8 +524,7 @@ const Desk = (() => {
     tabs.push(u);
     openTab(u.id);
     if (!src) setTimeout(() => {                       // graphique vierge : le menu des éléments s'ouvre tout de suite
-      const p = LT.panels().find(x => x.kind === 'main'), btn = p && p.host.querySelector('[data-elbtn]');
-      if (btn && chooser.hidden) toggleChooser(btn);
+      if (chooser.hidden) openChooser('all');
     }, 250);
     return u;
   }
@@ -508,7 +540,7 @@ const Desk = (() => {
     if (!v) return;
     u.name = v; renderBar(); renderLegend(); LT.applyLayout();
   }
-  function leave(id) {                                // l'onglet ouvert disparaît : on passe au premier de la barre
+  function leave(id) {                                // la vue ouverte disparaît : on passe à la première de la barre
     const S = st();
     Object.values(S.ws || {}).forEach(w => { if (w && w.layout === id) w.layout = firstTab(); });
     if (S.layout === id) openTab(firstTab()); else { renderBar(); LT.applyLayout(); }
@@ -521,10 +553,10 @@ const Desk = (() => {
     leave(id);
     return true;
   }
-  function hideTab(id) {                              // onglet d'origine : retiré de la barre, remis depuis « ＋ »
+  function hideTab(id) {                              // vue d'origine : retirée de la barre, remise depuis « ＋ »
     const S = st();
     if (!builtin(id) || hiddenTabs().includes(id)) return false;
-    if (shownTabs().filter(x => x !== id).length < 1) { window.alert('Garde au moins un onglet dans la barre.'); return false; }
+    if (shownTabs().filter(x => x !== id).length < 1) { window.alert('Garde au moins une vue dans la barre.'); return false; }
     S.tabHide = [...hiddenTabs(), id];
     leave(id);
     return true;
@@ -534,7 +566,7 @@ const Desk = (() => {
     S.tabHide = hiddenTabs().filter(x => x !== id);
     openTab(id);
   }
-  function moveTab(id, to, after) {                   // to : un autre onglet (avant lui, ou après si after), ou -1 / +1 (voisin visible)
+  function moveTab(id, to, after) {                   // to : une autre vue (avant elle, ou après si after), ou -1 / +1 (voisin visible)
     const order = tabOrder().filter(x => x !== id), vis = shownTabs();
     if (to === -1 || to === 1) {
       const i = vis.indexOf(id), t = vis[i + to];
@@ -567,7 +599,7 @@ const Desk = (() => {
           if (d.tm === 'open') openTab(id);
           else if (d.tm === 'left' || d.tm === 'right') { moveTab(id, d.tm === 'left' ? -1 : 1); if (popFor === 'add') fillAdd(); }
           else if (d.tm === 'first' || d.tm === 'last') moveTab(id, d.tm);
-          else if (d.tm === 'ren') { const u = userTab(id); if (u) renameTab(id, window.prompt('Nom de l\'onglet (24 caractères au plus) :', u.name)); }
+          else if (d.tm === 'ren') { const u = userTab(id); if (u) renameTab(id, window.prompt('Nom de la vue (24 caractères au plus) :', u.name)); }
           else if (d.tm === 'del') askDelete(id);
         }
       });
@@ -582,21 +614,21 @@ const Desk = (() => {
   }
   function askDelete(id) {
     const u = userTab(id);
-    if (u) { if (window.confirm(`Supprimer l'onglet « ${u.name} » et ses éléments ?`)) deleteTab(id); }
+    if (u) { if (window.confirm(`Supprimer la vue « ${u.name} » et ses éléments ?`)) deleteTab(id); }
     else hideTab(id);
   }
   function addHtml() {
     const S = st(), canCopy = isView(S.layout), full = (S.utabs || []).length >= MAX_TABS, hid = hiddenTabs(), vis = shownTabs();
-    return '<div class="ddh">Nouvel onglet</div>' +
-      `<button class="mini" data-unew="blank"${full ? ' disabled' : ''}>Graphique vierge<small>${full ? `${MAX_TABS} onglets personnels au plus : supprimes-en un` : 'rien de dessiné : tu ajoutes tes éléments'}</small></button>` +
-      (canCopy ? `<button class="mini" data-unew="copy"${full ? ' disabled' : ''}>Copie de « ${esc(viewName(viewOf(S.layout)))} »<small>les mêmes éléments, que tu modifies ensuite</small></button>` : '') +
-      (hid.length ? '<div class="ddh">Onglets retirés</div>' + hid.map(id => `<button class="mini" data-urest="${id}">Remettre « ${esc(tabName(id))} »</button>`).join('') : '') +
+    return '<div class="ddh">Nouvelle vue</div>' +
+      `<button class="mini" data-unew="blank"${full ? ' disabled' : ''}>Graphique vierge<small>${full ? `${MAX_TABS} vues personnelles au plus : supprimes-en une` : 'rien de dessiné : tu ajoutes tes indicateurs'}</small></button>` +
+      (canCopy ? `<button class="mini" data-unew="copy"${full ? ' disabled' : ''}>Copie de « ${esc(viewName(viewOf(S.layout)))} »<small>les mêmes indicateurs, que tu modifies ensuite</small></button>` : '') +
+      (hid.length ? '<div class="ddh">Vues retirées</div>' + hid.map(id => `<button class="mini" data-urest="${id}">Remettre « ${esc(tabName(id))} »</button>`).join('') : '') +
       '<div class="ddh">Ranger la barre</div><div class="uorder">' + vis.map((id, i) =>
         `<div class="urow"><span>${esc(tabName(id))}</span><button class="mini" data-tm="left" data-tid="${id}" title="Vers la gauche"${i ? '' : ' disabled'}>◀</button>` +
         `<button class="mini" data-tm="right" data-tid="${id}" title="Vers la droite"${i < vis.length - 1 ? '' : ' disabled'}>▶</button>` +
         `<button class="mini" data-tm="del" data-tid="${id}" title="${userTab(id) ? 'Supprimer' : 'Retirer de la barre'}"${vis.length > 1 ? '' : ' disabled'}>✕</button></div>`).join('') + '</div>' +
-      '<button class="mini" data-ureset title="Tous les onglets d\'origine, dans leur ordre d\'origine (tes onglets restent, à la fin)">Remettre la barre d\'origine</button>' +
-      '<div class="ddnote">Tu peux aussi glisser un onglet pour le déplacer, ou faire un clic droit dessus.</div>';
+      '<button class="mini" data-ureset title="Toutes les vues d\'origine, dans leur ordre d\'origine (tes vues restent, à la fin)">Remettre la barre d\'origine</button>' +
+      '<div class="ddnote">Tu peux aussi glisser une vue pour la déplacer, ou faire un clic droit dessus.</div>';
   }
   let addBtn = null;
   function fillAdd() { if (pop && !pop.hidden && popFor === 'add' && addBtn) { const r = addBtn.getBoundingClientRect(); showPop(addHtml(), r.left, r.bottom + 4, 'add'); } }
@@ -609,32 +641,32 @@ const Desk = (() => {
   function showTabMenu(id, x, y) {
     const vis = shownTabs(), i = vis.indexOf(id), u = userTab(id), nm = esc(tabName(id));
     const btn = (tm, label, off) => `<button class="mini" data-tm="${tm}" data-tid="${id}"${off ? ' disabled' : ''}>${label}</button>`;
-    showPop(`<div class="ddh">Onglet « ${nm} »</div>` + btn('open', 'Ouvrir', st().layout === id) +
+    showPop(`<div class="ddh">Vue « ${nm} »</div>` + btn('open', 'Ouvrir', st().layout === id) +
       btn('left', 'Déplacer à gauche', i <= 0) + btn('right', 'Déplacer à droite', i < 0 || i >= vis.length - 1) +
       btn('first', 'Mettre en premier', i <= 0) + btn('last', 'Mettre en dernier', i < 0 || i >= vis.length - 1) +
-      (u ? btn('ren', 'Renommer') : '') + btn('del', u ? 'Supprimer cet onglet' : 'Retirer de la barre', vis.length <= 1) +
-      (u ? '' : '<div class="ddnote">Un onglet retiré se remet avec le « ＋ ».</div>'), x, y, 'tab');
+      (u ? btn('ren', 'Renommer') : '') + btn('del', u ? 'Supprimer cette vue' : 'Retirer de la barre', vis.length <= 1) +
+      (u ? '' : '<div class="ddnote">Une vue retirée se remet avec le « ＋ ».</div>'), x, y, 'tab');
   }
   function wireUserTabs() {
     const box = document.getElementById('layouts'); if (!box) return;
     BUILTIN = [...box.querySelectorAll('button[data-layout]')].map(b => ({id: b.dataset.layout, name: b.textContent.trim(), title: b.title}));
-    box.addEventListener('click', e => {                // avant le clic d'onglet de app.js : ✎, ✕ et ＋ ne changent pas de vue
+    box.addEventListener('click', e => {                // avant le clic de vue de app.js : ✎, ✕ et ＋ ne changent pas de vue
       const ren = e.target.closest('[data-uren]'), del = e.target.closest('[data-udel]'), add = e.target.closest('[data-uadd]');
       if (!ren && !del && !add) return;
       e.stopPropagation(); e.preventDefault();
       if (add) { showAddMenu(add); return; }
-      if (ren) { const u = userTab(ren.dataset.uren); if (u) renameTab(u.id, window.prompt('Nom de l\'onglet (24 caractères au plus) :', u.name)); return; }
+      if (ren) { const u = userTab(ren.dataset.uren); if (u) renameTab(u.id, window.prompt('Nom de la vue (24 caractères au plus) :', u.name)); return; }
       askDelete(del.dataset.udel);
     }, true);
     box.addEventListener('dblclick', e => {
       const b = e.target.closest('.utab'); const u = b && userTab(b.dataset.layout);
-      if (u) renameTab(u.id, window.prompt('Nom de l\'onglet (24 caractères au plus) :', u.name));
+      if (u) renameTab(u.id, window.prompt('Nom de la vue (24 caractères au plus) :', u.name));
     });
     box.addEventListener('contextmenu', e => {
       const b = e.target.closest('button[data-layout]'); if (!b) return;
       e.preventDefault(); showTabMenu(b.dataset.layout, e.clientX, e.clientY + 4);
     });
-    // glisser-déposer : l'onglet se pose avant ou après celui qu'il survole (moitié gauche / moitié droite)
+    // glisser-déposer : la vue se pose avant ou après celle qu'elle survole (moitié gauche / moitié droite)
     let drag = null;
     const clear = () => box.querySelectorAll('.dropl,.dropr,.dragging').forEach(x => x.classList.remove('dropl', 'dropr', 'dragging'));
     const side = (b, e) => { const r = b.getBoundingClientRect(); return e.clientX > r.left + r.width / 2; };
@@ -851,12 +883,8 @@ const Desk = (() => {
 
   function init(lt) {
     LT = lt;
-    wireChooser(); wireUserTabs(); renderBar();
-    document.addEventListener('click', e => {
-      const b = e.target.closest('#instTabs [data-inst]');
-      if (b) setTab(b.dataset.inst);
-    });
+    wireChooser(); wireUserTabs(); tidy69(); renderBar();
   }
-  return {init, apply, curSet, wsOf, rememberTf, isView, userTab, viewName, addTab, renameTab, deleteTab, hideTab, restoreTab, moveTab, resetBar, renderBar, renderUserTabs, firstTab, shownTabs, renderLegend, toggleChooser, closeChooser, renderTabs, setTab, onLayout, pollHeat, tick, heatTip, viewOf, VIEWS, EL, PRESET, freshSet,
-    paneCfg, paneShown, setPane, paneAct, paneOpts, toggleWin};
+  return {init, apply, curSet, wsOf, rememberTf, isView, userTab, viewName, addTab, renameTab, deleteTab, hideTab, restoreTab, moveTab, resetBar, renderBar, renderUserTabs, firstTab, shownTabs, renderLegend, toggleChooser, closeChooser, renderTabs, setTab, openTab, onLayout, pollHeat, tick, heatTip, viewOf, VIEWS, EL, PRESET, freshSet,
+    paneCfg, paneShown, setPane, paneAct, paneOpts, openChooser, setEl, MODELS, tidy69};
 })();
