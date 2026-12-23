@@ -1082,14 +1082,17 @@ class ServiceBitsTest(unittest.TestCase):
             self.assertIn("ZeroDivisionError", s._measure("_mw_study", 6, lambda: 1 / 0)["note"])
 
     def test_prices_of_every_pair(self):
-        from service import Service
+        from service import Market, Service
         s, now = Service.__new__(Service), utc(2026, 12, 23, 12)
-        K = lambda h, c: SimpleNamespace(t=now - h * 3_600_000, c=c)
+        K = lambda minutes, c: SimpleNamespace(t=now - minutes * 60_000, c=c, l=c - 1, h=c + 1)
         s.source = SimpleNamespace(now_ms=lambda: now)
-        s.markets = {"BTCUSDT": SimpleNamespace(ready=True, price=lambda: 110.0, store=SimpleNamespace(h1=[K(30, 90.0), K(24, 100.0), K(1, 105.0)])), "SOLUSDT": SimpleNamespace(ready=False)}
+        btc = SimpleNamespace(ready=True, price=lambda: 110.0, store=SimpleNamespace(m5=[K(1445, 90.0), K(1440, 100.0), K(5, 105.0)]))      # V70 : prix d'il y a 24 h à 5 minutes près
+        btc._price_at = lambda t: Market._price_at(btc, t)
+        s.markets = {"BTCUSDT": btc, "SOLUSDT": SimpleNamespace(ready=False)}
         a, b = s.prices()["symbols"]
         self.assertEqual((a["symbol"], a["price"]), ("BTCUSDT", 110.0))
         self.assertAlmostEqual(a["change24"], 10.0)
+        self.assertEqual((a["lo24"], a["hi24"]), (99.0, 110.0))                    # V70 : bornes des mêmes 24 heures, prix du moment compris
         self.assertEqual(b, {"symbol": "SOLUSDT", "ready": False})
 
     def test_funding_period_of_each_pair(self):
@@ -1102,7 +1105,7 @@ class ServiceBitsTest(unittest.TestCase):
             rows = [(k * h * H, 1e-4 * h / 8) for k in range(5)]
             store = SimpleNamespace(oi={}, oi_now=None, ctx={"premium": {"funding": 1e-4 * h / 8, "next_funding": 0}, "funding": rows})
             liq = SimpleNamespace(pools=lambda *a: {"pools": []}, levs=(10.0,), wts=(1.0,), mmr=0.005, steps=0)
-            app.service = SimpleNamespace(markets={"PUMPUSDT": SimpleNamespace(ready=True, price=lambda: 1.0, liq=liq, store=store)}, lock=threading.RLock())
+            app.service = SimpleNamespace(markets={"PUMPUSDT": SimpleNamespace(ready=True, price=lambda: 1.0, liq=liq, store=store, oi_change=lambda dt: None, live_range=lambda p: (p, p))}, lock=threading.RLock())
             app.source = SimpleNamespace(now_ms=lambda: 40 * H)
             self.assertAlmostEqual(app.lever_view("PUMPUSDT")["funding"]["annual"], 1e-4 * 3 * 365, 9)
 

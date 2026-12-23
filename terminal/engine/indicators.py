@@ -171,7 +171,7 @@ def build(od, start: int, end: int) -> tuple[list[int], dict[str, list], list]:
         "stable_30d": pct_change(st, 30), "stable_90d": pct_change(st, 90), "usdt_30d": pct_change(usdt, 30),
         "ssr": combine(lambda m, q: m / q, mcap, st),
         "netflow_30d": combine(lambda n, m: n / m, roll_sum(net, 30), mcap),
-        "puell": ratio(iss_usd, roll_mean(iss_usd, 365)),
+        "puell": combine(lambda a, b: a / b, iss_usd, roll_mean(iss_usd, 365)),      # V70 : le multiple lui-même (1 = la moyenne d'un an) ; il s'affichait diminué de 1
         "vix": vix, "vix_5d": pct_change(vix, 5),
         "brent_30d": pct_change(brent, 30), "natgas_30d": pct_change(gas, 30),
         "dxy_30d": pct_change(dxy, 30),

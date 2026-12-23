@@ -125,14 +125,15 @@ class RealToolsTest(unittest.TestCase):
         T = self.app.assistant.tools
         self.assertIsInstance(T, TT.TerminalTools)
         names = [d["name"] for d in T.defs()]
-        self.assertEqual(len(names), 13)
+        self.assertEqual(len(names), 14)                                      # V70 : + contrôle des données
         for d in T.defs():
             self.assertFalse(d["input_schema"]["additionalProperties"])
         args = {"niveaux_et_zones": {"paire": "SOLUSDT", "unite": "4h"}, "bougies": {"paire": "BTCUSDT", "unite": "1h", "nombre": 10},
                 "profils_volume": {"paire": "BTCUSDT", "periodes": ["D", "Y"]}, "tpo": {"paire": "BTCUSDT", "seance": "D"},
                 "quant": {"paire": "SOLUSDT"}, "options_btc": {}, "liquidations": {"paire": "BTCUSDT"},
                 "flux_par_taille": {"paire": "SOLUSDT", "unite": "1h"}, "idees_et_signaux": {"paire": "SOLUSDT"}, "macro": {"periode": "semaine"},
-                "divergences": {}, "strategie_et_regime": {"paire": "BTCUSDT"}, "gamma_options": {}}
+                "divergences": {}, "strategie_et_regime": {"paire": "BTCUSDT"}, "gamma_options": {},
+                "controle_des_donnees": {"paire": "BTCUSDT"}}
         for n in names:
             out = T.run(n, args[n])
             self.assertLessEqual(len(out), TT.LIMIT + 40, n)

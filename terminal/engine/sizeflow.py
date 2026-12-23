@@ -85,6 +85,13 @@ class SizeFlow:
             self.days[day] = a
             self.version += 1
 
+    def reset(self) -> None:
+        """V70 : tout effacer (empreinte refaite depuis le debut)."""
+        with self.lock:
+            self.days.clear()
+            self.cov, self._pend = [], None
+            self.version += 1
+
     def clear(self, a: int, b: int) -> None:
         """Remet a zero [a, b[ (minutes entieres) et retire sa couverture, avant de le remplacer par une archive complete."""
         with self.lock:

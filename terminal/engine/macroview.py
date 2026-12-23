@@ -170,7 +170,7 @@ def regime_study(D: Data, px: list, now: int) -> dict:
         k = bisect_right(ts, t) - 1
         return px[k][1] if k >= 0 and t - px[k][0] <= 4 * DAY else None
     by = {q: [] for q in QUADS}
-    allr = []
+    allr, first = [], None                           # V70 : premier mois vraiment mesure (le bitcoin commence bien avant les chiffres officiels)
     for m in month_starts(px[0][0] + 31 * DAY, now - 31 * DAY):
         nxt = next(month_starts(m + 32 * DAY, m + 32 * DAY))
         if nxt > now:
@@ -181,6 +181,7 @@ def regime_study(D: Data, px: list, now: int) -> dict:
             ret = (p1 / p0 - 1) * 100
             by[r["quad"]].append(ret)
             allr.append((r["quad"], ret))
+            first = first or m
     rows = []
     for q, rets in by.items():
         others = [x for k, x in allr if k != q]
@@ -188,7 +189,7 @@ def regime_study(D: Data, px: list, now: int) -> dict:
         rows.append({"quad": q, "label": QUADS[q][0], "n": len(rets), "mean": sum(rets) / len(rets) if rets else None,
                      "median": sorted(rets)[len(rets) // 2] if rets else None, "hit": sum(1 for x in rets if x > 0) / len(rets) * 100 if rets else None,
                      "t": tt, "verdict": ("pas assez de mois" if len(rets) < 6 else "écart net" if tt is not None and abs(tt) >= 2 else "≈ hasard")})
-    span = (datetime.fromtimestamp(px[0][0] / 1000, timezone.utc).strftime("%m/%Y"), datetime.fromtimestamp(now / 1000, timezone.utc).strftime("%m/%Y"))
+    span = (datetime.fromtimestamp((first or px[0][0]) / 1000, timezone.utc).strftime("%m/%Y"), datetime.fromtimestamp(now / 1000, timezone.utc).strftime("%m/%Y"))
     return {"ready": len(allr) >= 24, "rows": rows, "n": len(allr), "from": span[0], "to": span[1],
             "note": "Rendement du bitcoin le mois suivant, selon le quadrant du début du mois (chiffres déjà publiés à ce moment-là). « Écart net » : "
                     "différent des autres mois au seuil statistique habituel (Welch, 2) ; « ≈ hasard » : pas distinguable des autres mois. Peu de mois "

@@ -74,13 +74,19 @@ def align_spot(times, spot) -> tuple:
     return a, b
 
 
-def merge_points(live: dict, archive: dict, now_pt=None, now_ms=None) -> tuple:
+def merge_points(live: dict, archive, now_pt=None, now_ms=None, since: int = 0) -> tuple:
     """Relevés de l'adresse Binance (clé : ouverture de la bougie 5 min, valeur à sa fin) et des archives (clé : heure du relevé) ->
     (heures, valeurs) triées ; l'adresse passe devant les archives. V37 : now_pt = (heure, OI) à l'instant, ajouté après le dernier relevé
-    s'il est plus récent (et date de moins de 15 minutes) : la bougie en cours n'attend plus le relevé 5 min, publié avec du retard."""
-    pts = dict(archive)
-    for k, v in live.items():
-        pts[k + 300_000] = v
+    s'il est plus récent (et date de moins de 15 minutes) : la bougie en cours n'attend plus le relevé 5 min, publié avec du retard.
+    V70 : archive = un dictionnaire, ou une liste d'archives (data/oiarchive.Points), la première devant les suivantes ; `since` : relevés plus
+    anciens laissés de côté (un graphique de quelques jours n'a pas à trier cinq ans de relevés à chaque passage)."""
+    pts: dict = {}
+    for src in reversed(archive if isinstance(archive, (list, tuple)) else [archive]):
+        if hasattr(src, "series"):
+            pts.update(zip(*src.series(since)))
+        else:
+            pts.update((t, v) for t, v in src.items() if t >= since)
+    pts.update((k + 300_000, v) for k, v in live.items() if k + 300_000 >= since)
     ts = sorted(pts)
     vs = [pts[t] for t in ts]
     if now_pt and now_pt[1] and (not ts or now_pt[0] > ts[-1]) and (now_ms is None or now_ms - now_pt[0] <= 900_000):

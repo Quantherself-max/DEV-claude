@@ -220,7 +220,7 @@ class StatePageTest(unittest.TestCase):
             env.write_text("TERMINAL_HEATMAP_DAYS=180\nTERMINAL_SIZEFLOW_HISTORY_DAYS=180\nTERMINAL_FOOTPRINT_DAYS=62\n", encoding="utf-8")
             self.assertTrue(migrate_env(env, tmp))
             c = load_config(env)
-            self.assertEqual((c.heatmap_days, c.sizeflow_history_days, c.footprint_days), (180, 90, 62))
+            self.assertEqual((c.heatmap_days, c.sizeflow_history_days, c.footprint_days), (180, 90, 15))   # V70 : 62 jours de transactions exactes passent à 15
             env.write_text("TERMINAL_SIZEFLOW_HISTORY_DAYS=180\n", encoding="utf-8")   # remis à 180 par choix : on n'y touche plus
             self.assertFalse(migrate_env(env, tmp))
             self.assertEqual(load_config(env).sizeflow_history_days, 180)

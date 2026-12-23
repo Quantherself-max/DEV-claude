@@ -7,6 +7,7 @@ import os
 import time
 from pathlib import Path
 
+from data.files import write_text
 from engine import signals as sigeng
 
 SWEEP_LATE_MS = 30 * 60_000          # V68 : un balayage de poche plus vieux que 30 minutes n'est plus une alerte
@@ -98,8 +99,7 @@ class AlertEngine:
 
     def _save(self):
         try:
-            self.dir.mkdir(parents=True, exist_ok=True)
-            self.state_file.write_text(json.dumps(self.records), encoding="utf-8")
+            write_text(self.state_file, json.dumps(self.records))
         except OSError:
             pass
 
@@ -199,8 +199,7 @@ class AlertEngine:
 
     def _save_seen(self, seen):
         try:
-            self.dir.mkdir(parents=True, exist_ok=True)
-            (self.dir / "sweeps_seen.json").write_text(json.dumps(sorted(seen)[-500:]), encoding="utf-8")
+            write_text(self.dir / "sweeps_seen.json", json.dumps(sorted(seen)[-500:]))
         except OSError:
             pass
 
@@ -250,8 +249,7 @@ class AlertEngine:
 
     def _save_json(self, name, data):
         try:
-            self.dir.mkdir(parents=True, exist_ok=True)
-            (self.dir / name).write_text(json.dumps(data), encoding="utf-8")
+            write_text(self.dir / name, json.dumps(data))
         except OSError:
             pass
 
@@ -279,7 +277,7 @@ class AlertEngine:
                      if getattr(cfg, "signal_opposite", "hedge") == "never" else
                      " Une idée dans l'autre sens peut arriver pendant une idée en cours : elle la couvre sans l'annuler (chaque idée garde son stop et ses objectifs)."))
             text = ("✅ Terminal démarré. Tu ne recevras que les idées de trade "
-                    f"({cfg.signal_max_week} par semaine au maximum, qualité minimale {cfg.signal_min_score:.0f}/100) "
+                    f"({cfg.signal_max_week} par semaine au maximum) "
                     f"sur : {', '.join(cfg.symbols)}." + sens
                     if getattr(cfg, "signal_on", True) else "✅ Terminal démarré (idées de trade désactivées dans les réglages).")
         else:

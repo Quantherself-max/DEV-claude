@@ -27,7 +27,8 @@
   <div class="hstat">
     <button id="hStatus" class="hsbtn" title="État du terminal"><i id="hDot"></i><span id="hStatusTxt">chargement…</span></button>
     <div id="hStatusPop" class="hpop" hidden>
-      <div class="hrow"><span>Données</span><button id="srcBadge" class="badge" title="Changer la source dans les réglages">-</button></div>
+      <div id="ckBox"></div>
+      <div class="hrow"><span>Source des prix</span><button id="srcBadge" class="badge" title="Changer la source dans les réglages">-</button></div>
       <div class="hrow"><span>Prix en direct</span><span id="liveBadge" class="badge" hidden>● DIFFÉRÉ</span></div>
       <div class="hrow"><span>Telegram</span><button id="tgBadge" class="badge" title="Configurer Telegram dans les réglages">-</button></div>
       <div class="hrow"><span>Calculs</span><span id="status" class="muted">chargement...</span></div>
@@ -42,6 +43,7 @@
 <section class="page" data-page="desk">
   <div id="deskbar">
     <div id="tfs" class="tfs" role="group" aria-label="Unité de temps"></div>
+    <button id="perBtn" class="tbb" title="Période ou date : 1 mois, 1 an, tout l'historique, ou un jour précis ; échelle logarithmique" data-ic="agenda"></button>
     <i class="vsep" data-sep="tf"></i>
     <button id="ctypeBtn" class="tbb" title="Type de graphique et couleurs des bougies" data-ic="candles"></button>
     <button id="indBtn" class="tbb txt" data-elbtn title="Indicateurs : ajouter ou retirer ce qui est dessiné (raccourci : /)" data-ic="fx"><span>Indicateurs</span><i class="cnt"></i></button>
@@ -111,12 +113,12 @@
         <div class="line"><button id="testBinance">Tester la connexion</button><span id="binanceRes" class="muted"></span></div>
         <div id="binanceList" class="checks"></div>
         <label class="field">Paires <input id="symbols" placeholder="BTCUSDT,SOLUSDT" autocomplete="off"></label>
-        <label class="field">Historique d'analyse
-          <select id="histYears"><option value="0">Le plus long possible (depuis 2019)</option><option value="5">5 ans</option><option value="3">3 ans</option><option value="2">2 ans</option><option value="1">1 an</option></select></label>
-        <label class="field" title="Chaque transaction de Binance : profils de volume calculés sur ce qui s'est vraiment échangé, au prix près">Transactions exactes (profils au prix près)
-          <select id="fpDays"><option value="0">Désactivé (profils déduits des bougies)</option><option value="7">7 jours</option><option value="31">31 jours (mois en cours)</option><option value="62">62 jours (conseillé)</option><option value="120">120 jours</option><option value="400">400 jours (plusieurs Go à télécharger)</option></select></label>
+        <label class="field" title="Bougies d'une heure de Binance gardées en mémoire pour les statistiques, les probabilités et les idées. Le graphique et les profils de volume, eux, remontent toujours au début de la paire (juillet 2010 pour le bitcoin) : cet historique est livré avec le terminal">Bougies d'une heure en mémoire (statistiques)
+          <select id="histYears"><option value="0">Toutes (depuis 2019)</option><option value="5">5 ans</option><option value="3">3 ans</option><option value="2">2 ans</option><option value="1">1 an</option></select></label>
+        <label class="field" title="Chaque transaction de Binance : profils de volume calculés sur ce qui s'est vraiment échangé, au prix près. Les jours plus anciens gardent leur résumé exact : mêmes profils, sans les transactions">Transactions exactes (profils au prix près)
+          <select id="fpDays"><option value="0">Désactivé (profils déduits des bougies)</option><option value="7">7 jours</option><option value="15">15 jours (conseillé)</option><option value="31">31 jours</option><option value="62">62 jours (4 fois plus de mémoire)</option><option value="120">120 jours</option><option value="400">400 jours (plusieurs Go à télécharger)</option></select></label>
         <label class="field" title="Archives quotidiennes de Binance lues une fois, en tâche de fond : plusieurs dizaines de Mo par jour pour le BTC">Historique du flux par taille d'ordre
-          <select id="sizeHistDays"><option value="0">Désactivé (14 derniers jours seulement)</option><option value="90">90 jours</option><option value="180">180 jours (conseillé)</option><option value="365">1 an (gros téléchargement)</option><option value="730">2 ans (très gros téléchargement)</option></select></label>
+          <select id="sizeHistDays"><option value="0">Désactivé (14 derniers jours seulement)</option><option value="90">90 jours (conseillé, déjà livrés)</option><option value="180">180 jours (téléchargement)</option><option value="365">1 an (gros téléchargement)</option><option value="730">2 ans (très gros téléchargement)</option></select></label>
         <div id="fpState" class="muted small"></div>
       </section>
       <section data-set="tg" hidden>
@@ -235,6 +237,7 @@ window.addEventListener('error', function (e) {
 }, true);</script>
 <script src="vendor/lightweight-charts.standalone.production.js"></script>
 <script src="viz.js"></script>
+<script src="passe.js"></script>
 <script src="panes.js"></script>
 <script src="panels.js"></script>
 <script src="formes.js"></script>
@@ -250,6 +253,7 @@ window.addEventListener('error', function (e) {
 <script src="macro.js"></script>
 <script src="ideas.js"></script>
 <script src="backtest.js"></script>
+<script src="controle.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

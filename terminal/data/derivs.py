@@ -354,8 +354,12 @@ def gex_view(summaries: list[dict], now_ms: int, band: float = 0.25, grid: int =
     return g["deribit"]["all"]
 
 
+BASIS_MIN_DAYS = 2.0           # V70 : a moins de 2 jours de l'echeance, un ecart de quelques dollars donnait des dizaines de % par an
+
+
 def futures_basis(summaries: list[dict], now_ms: int) -> list[dict]:
-    """Base annualisee des futures datees : (mark / index - 1) x 365 / jours restants. Le perpetuel est renvoye avec son financement."""
+    """Base annualisee des futures datees : (mark / index - 1) x 365 / jours restants. Le perpetuel est renvoye avec son financement.
+    V70 : None a moins de BASIS_MIN_DAYS jours de l'echeance (chiffre sans signification) ; la lecture prend l'echeance suivante."""
     out = []
     for s in summaries:
         name = s.get("instrument_name", "")
@@ -370,7 +374,7 @@ def futures_basis(summaries: list[dict], now_ms: int) -> list[dict]:
         if exp is None or exp <= now_ms:
             continue
         days = (exp - now_ms) / DAY
-        out.append({"name": name, "perp": False, "expiry": exp, "daysLeft": days, "basis": mark / idx - 1.0, "annualized": (mark / idx - 1.0) * 365.0 / days, "oi": num(s.get("open_interest"))})
+        out.append({"name": name, "perp": False, "expiry": exp, "daysLeft": days, "basis": mark / idx - 1.0, "annualized": (mark / idx - 1.0) * 365.0 / days if days >= BASIS_MIN_DAYS else None, "oi": num(s.get("open_interest"))})
     return sorted(out, key=lambda r: (not r["perp"], r.get("expiry", 0)))
 
 

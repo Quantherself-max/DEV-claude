@@ -23,6 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from data import listing  # noqa: E402
 from engine import fine, history  # noqa: E402
 
 START = {"futures": "2019-09", "spot": "2017-08"}
@@ -112,6 +113,9 @@ def main(argv=None):
         fetch_metrics(sym, max(since, "2021-12"), a.out)
         if a.skip_klines:
             return
+    first = listing.first_ms(sym, a.market)                            # V70 : jamais avant le premier jour de la paire (PUMPUSDT : un autre jeton portait ce nom avant)
+    if first:
+        since = max(since, f"{datetime.fromtimestamp(first / 1000, timezone.utc):%Y-%m}")
     y0, m0 = (int(x) for x in since.split("-"))
     now = datetime.now(timezone.utc)
     raw = Path(a.out) / sym / "raw"
@@ -145,7 +149,7 @@ def main(argv=None):
         raise SystemExit("Aucune archive trouvee pour ce symbole / ce marche.")
     bars, state = fine.Bars(60_000), {}
     for f in files:
-        history.append_rows(bars, history.parse_rows(history.read_zip_rows(str(f))), state)
+        history.append_rows(bars, [r for r in history.parse_rows(history.read_zip_rows(str(f))) if r[0] >= first], state)
     folder = Path(a.out) / sym
     info = history.build_folder(bars, folder, {"symbol": sym, "market": a.market, "source": f"Binance Vision ({a.market}), volume acheteur agressif réel"})
     print(f"{len(bars):,} minutes ({datetime.fromtimestamp(info['from'] / 1000, timezone.utc):%Y-%m-%d} -> {datetime.fromtimestamp(info['to'] / 1000, timezone.utc):%Y-%m-%d}) -> {folder}")

@@ -4,7 +4,7 @@ Mêmes calculs que les profils des perpétuels (engine/sessionvp.build) : volume
 remplacé AU PRIX PRÈS par l'empreinte des transactions exactes du comptant là où elle existe (data/trades.TradeSync du marché spot,
 gardée sur TERMINAL_SIZEFLOW_DAYS jours, 14 par défaut), part acheteuse (volume acheteur agressif des bougies du comptant), POC, VAH,
 VAL, HVN, LVN, POC évolutifs. Périodes : jour, semaine, mois, trimestre, mois précédent, année, année précédente (bornes UTC
-identiques à celles des perpétuels). « Tout l'historique » reste aux perpétuels (le comptant n'est pas gardé depuis 2019).
+identiques à celles des perpétuels). « Tout l'historique » reste à l'historique long (data/longhist.py) : le comptant n'est gardé que depuis l'an dernier.
 Bougies du comptant lues sur l'API publique de Binance (/api/v3/klines) : 5 minutes sur 5 semaines, 1 heure depuis le 1er janvier de
 l'année précédente, une fois, puis seulement la fin toutes les minutes. Lecture en tâche de fond : la page n'attend jamais le réseau.
 POC vierges du comptant : jours (10 derniers) et semaines (6 dernières) dont le POC n'a pas été retraversé depuis, comparés à ceux des
@@ -15,6 +15,7 @@ import time
 from bisect import bisect_left
 
 from engine import sessionvp, spotvp, vpx
+from .store import REREAD
 
 M5, H1, DAY = 300_000, 3_600_000, 86_400_000
 KINDS = {"D": ("day", 0, 100), "W": ("week", 0, 100), "M": ("month", 0, 100), "Q": ("quarter", 0, 150), "PM": ("month", 1, 120),
@@ -75,8 +76,8 @@ class SpotProfiles:
             m5_from = min(vpx.period_bounds("month", 0, now)[0], now - M5_DAYS * DAY)
             h1_from = vpx.period_bounds("year", 1, now)[0]
             with self.lock:
-                m5_last = self.m5[-1].t if self.m5 and self.m5[0].t <= m5_from + DAY else None
-                h1_last = self.h1[-1].t if self.h1 and self.h1[0].t <= h1_from + DAY else None
+                m5_last = self.m5[-min(REREAD, len(self.m5))].t if self.m5 and self.m5[0].t <= m5_from + DAY else None
+                h1_last = self.h1[-min(REREAD, len(self.h1))].t if self.h1 and self.h1[0].t <= h1_from + DAY else None
             m5 = self.candles("5m", m5_last if m5_last is not None else m5_from, now)
             h1 = self.candles("1h", h1_last if h1_last is not None else h1_from, now)
             with self.lock:

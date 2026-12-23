@@ -7,8 +7,10 @@ Entrées (minute par minute, en dollars exacts : entiers de 10^-16 $, voir quant
 « Entrées » du comptant = achats au marché (l'acheteur paie le prix des vendeurs affichés) ; « sorties » = ventes au marché.
 
 Qui porte le prix : sur les minutes fermées de la fenêtre, régression de la variation du prix (minute par minute) sur le flux net du
-comptant et sur celui des perpétuels (coefficients standardisés). La part du mouvement expliquée par chaque marché est sa contribution
-au R² (mesure de Pratt : coefficient × corrélation, ramenée à zéro si elle est négative), divisée par la somme des deux. C'est une
+comptant et sur celui des perpétuels (coefficients standardisés). La part du mouvement expliquée par chaque marché est ce qu'il ajoute
+au R², en moyenne selon qu'il est compté le premier ou le second (mesure de Shapley, dite aussi LMG), divisée par la somme des deux.
+V70 : elle remplace la mesure de Pratt, qui tombait à zéro dès que les deux marchés achetaient ensemble (« 0 % / 100 % » au lieu de
+12 % / 88 %) ; et un marché qui vend pendant que le prix monte ne compte plus comme s'il le portait. C'est une
 mesure d'INFLUENCE sur le prix, pas de volume : les perpétuels échangent presque toujours bien plus que le comptant, mais ce n'est pas
 pour autant eux qui font bouger le prix.
 Deux contrôles indépendants :
@@ -66,13 +68,14 @@ def lead(r: list, s: list, p: list) -> dict | None:
     rs, rp, sp = _corr(r, s), _corr(r, p), _corr(s, p)
     if rs is None or rp is None:                    # un marché sans flux (ou un prix immobile) : on ne compare pas
         return None
+    ps, pp = max(0.0, rs) ** 2, max(0.0, rp) ** 2       # ce que chaque marché explique seul ; rien s'il va contre le prix
     if sp is None or 1 - sp * sp < 1e-6:          # flux identiques : régression impossible, corrélations simples
-        bs, bp = rs, rp
+        bs, bp, r2 = rs, rp, max(ps, pp)
     else:
         d = 1 - sp * sp
         bs, bp = (rs - rp * sp) / d, (rp - rs * sp) / d
-    cs, cp = max(0.0, bs * rs), max(0.0, bp * rp)
-    r2 = max(0.0, min(1.0, bs * rs + bp * rp))
+        r2 = max(ps, pp, min(1.0, bs * rs + bp * rp)) if ps and pp else max(ps, pp)
+    cs, cp = (ps + r2 - pp) / 2, (pp + r2 - ps) / 2     # moyenne des deux ordres : jamais négatif, et la somme fait le R²
     tot = cs + cp
     return {"n": len(r), "r2": r2, "corrSpot": rs, "corrPerp": rp, "corrFlows": sp, "betaSpot": bs, "betaPerp": bp,
             "spot": cs / tot if tot > 0 else None, "perp": cp / tot if tot > 0 else None}
@@ -86,9 +89,9 @@ def read(move, ld, basis, spot_net: float, perp_net: float, move_min: float = MO
     """Lecture d'une fenêtre : moteur du prix (comptant, perpétuels, les deux, aucun), sens, contrôle par l'écart perpétuel / comptant.
     `move_min` : variation en dessous de laquelle le prix est dit plat (plus large sur une heure ou quatre que sur 15 minutes)."""
     up = _sign(move or 0.0, move_min)
-    if ld is None or ld.get("spot") is None:
+    if ld is None:
         driver, why = "none", "pas encore assez de minutes pour mesurer qui mène"
-    elif ld["r2"] < R2_MIN:
+    elif ld.get("spot") is None or ld["r2"] < R2_MIN:
         driver, why = "none", f"les flux expliquent peu le prix (R² {ld['r2'] * 100:.0f} %)"
     else:
         driver = "spot" if ld["spot"] >= LEAD_CUT else "perp" if ld["spot"] <= 1 - LEAD_CUT else "both"
@@ -97,7 +100,7 @@ def read(move, ld, basis, spot_net: float, perp_net: float, move_min: float = MO
     if basis is not None and up and abs(basis["chg"]) >= BASIS_MIN:
         says = "perp" if _sign(basis["chg"]) == up else "spot"   # les perpétuels prennent de l'avance dans le sens du mouvement : le levier tire
     who = {"spot": "le comptant", "perp": "les perpétuels", "both": "les deux marchés"}
-    if ld is None or ld.get("spot") is None:          # rien de mesuré : on ne prétend pas qu'il n'y a « pas de moteur »
+    if ld is None:                                    # rien de mesuré : on ne prétend pas qu'il n'y a « pas de moteur »
         label = ("Hausse" if up > 0 else "Baisse" if up < 0 else "Prix plat") + " · qui mène : mesure en cours"
         tone = ""
     elif not up:

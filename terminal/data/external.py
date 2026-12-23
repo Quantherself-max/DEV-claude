@@ -19,6 +19,7 @@ from . import fed as fed_mod
 from . import fred as fred_mod
 from . import imf as imf_mod
 from .derivs import BYBIT, DERIBIT, HYPER, OKX, DerivMixin, SimDerivMixin, compare_view
+from .files import write_text
 from .opendata import OpenData
 
 FF_URL = "https://nfs.faireconomy.media"
@@ -215,6 +216,7 @@ class ExternalHub:
         self._fred_dirty = False
         self._fred_evt = 0
         self.opendata = OpenData(Path(data_dir) / "opendata") if data_dir else None
+        self._od_retry, self._od_fails = 0.0, 0             # V70 : prochain essai quand un jeu libre n'a pas pu etre lu (0 = rien a refaire)
         self._load()
 
     # --- persistance (calendrier + dominance) ---
@@ -247,9 +249,10 @@ class ExternalHub:
         try:
             self.dir.mkdir(parents=True, exist_ok=True)
             cut = self.now_ms() - 120 * 86_400_000
-            cal = {k: v for k, v in self.calendar.items() if v["t"] >= cut}
-            (self.dir / "macro_events.json").write_text(json.dumps(cal), encoding="utf-8")
-            (self.dir / "dominance_hist.json").write_text(json.dumps(self.cg_hist[-4000:]), encoding="utf-8")
+            with self.lock:
+                cal, hist = json.dumps({k: v for k, v in self.calendar.items() if v["t"] >= cut}), json.dumps(self.cg_hist[-4000:])
+            write_text(self.dir / "macro_events.json", cal)
+            write_text(self.dir / "dominance_hist.json", hist)
             if self._fred_dirty:
                 tmp = self.dir / "fred.json.tmp"
                 with self.lock:
@@ -298,12 +301,17 @@ class ExternalHub:
             self._run("dvol", self._dvol, force)
             self._run("futures", self._futures, force)
             self._run("perps", self._perps, force)
-            self._run("opendata", self._opendata, force)
+            self._run("opendata", self._opendata, force or 0 < self._od_retry <= time.time())
         self.save()
 
     def _calendar(self):
         evs = self.p.calendar()
         with self.lock:
+            if len(evs) >= 5:                                   # V70 : annonce reportee ou annulee : son ancienne heure ne reste plus a cote de la nouvelle
+                ids, ts = {e["id"] for e in evs}, [e["t"] for e in evs]
+                lo, hi = min(ts), max(ts)
+                for k in [k for k, v in self.calendar.items() if k not in ids and lo <= v["t"] <= hi and not v.get("reaction") and not v.get("actual")]:
+                    del self.calendar[k]
             for e in evs:
                 old = self.calendar.get(e["id"], {})
                 self.calendar[e["id"]] = {**old, **e}           # on garde la reaction mesuree deja enregistree
@@ -510,9 +518,10 @@ class ExternalHub:
         """Telechargement et calcul des indicateurs en chaine dans un fil a part : une connexion lente ne doit pas bloquer le rafraichissement du reste."""
         if not self.opendata or getattr(self, "_od_busy", False):
             return
-        self._od_busy = True
+        self._od_busy, self._od_retry = True, 0.0
 
         def work():
+            bad = ["erreur"]
             try:
                 from engine import indstudy, rotation            # import tardif : le hub reste leger tant qu'on n'a pas besoin des indicateurs
                 status = self.p.opendata_refresh(self.opendata)
@@ -525,13 +534,16 @@ class ExternalHub:
                     self.errors["opendata_rotation"] = f"{type(e).__name__}: {str(e)[:100]}"
                 with self.lock:
                     self.indicators = {"readings": reading, "rotation": money, "status": status, "t": self.now_ms()}
-                bad = [f"{k}: {v}" for k, v in status.items() if v.startswith("indisponible")]
+                bad = [f"{k}: {v}" for k, v in status.items() if v.startswith(("indisponible", "copie locale"))]
                 if bad and not reading:
                     raise DataError("jeux libres indisponibles : " + "; ".join(bad[:3]))
                 self.errors.pop("opendata_work", None)
             except Exception as e:
                 self.errors["opendata_work"] = f"{type(e).__name__}: {str(e)[:160]}"
             finally:
+                # V70 : un fichier manque : nouvel essai dans 15 min, puis 30, 60... (avant : 6 heures plus tard, meme si internet revenait tout de suite)
+                self._od_fails = self._od_fails + 1 if bad else 0
+                self._od_retry = time.time() + min(self.DUE["opendata"], 900 * 2 ** min(self._od_fails - 1, 5)) if bad else 0.0
                 self._od_busy = False
         if getattr(self, "sync_opendata", False):               # tests : pas de fil
             work()
@@ -571,7 +583,7 @@ class ExternalHub:
             if coin in self.derivs["dvol"]:
                 row["dvol"] = self.derivs["dvol"][coin]["value"]
             if coin in self.derivs["futures"]:
-                q = [r for r in self.derivs["futures"][coin]["rows"] if not r.get("perp")]
+                q = [r for r in self.derivs["futures"][coin]["rows"] if not r.get("perp") and r.get("annualized") is not None]
                 row["basisAnnNear"] = q[0]["annualized"] if q else None
             path = self.dir / "history" / "derivs"
             path.mkdir(parents=True, exist_ok=True)

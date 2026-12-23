@@ -9,15 +9,21 @@ des archives publiques de Binance (« metrics », data.binance.vision, toutes le
 heure (tranches de 0,15 % du prix, ±30 % autour du prix de l'heure).
 
 Ce moteur est SÉPARÉ de celui des poches : les poches, les confluences, les idées de trade et leurs scores ne changent pas.
-C'est une estimation (on ne connaît ni les leviers réels ni les prix d'entrée), comme les cartes de liquidation des sites spécialisés."""
+C'est une estimation (on ne connaît ni les leviers réels ni les prix d'entrée), comme les cartes de liquidation des sites spécialisés.
+
+V70 : la carte d'une paire tenait 35 Mo en mémoire et demandait des dizaines de millions d'additions à chaque démarrage. Le moteur tient
+maintenant le total de chaque tranche à jour au fil des niveaux (Totals), et les photos sont rangées par blocs de 64 heures, tranche par
+tranche, compressés : d'une heure à la suivante presque rien ne bouge (les tailles sont gardées AVANT le coefficient commun `g`, qui change à
+chaque heure). Même image, vingt fois moins de mémoire."""
 from __future__ import annotations
 import array
 import base64
 import math
 import threading
 import time
+import zlib
 
-from .liquidity import LiqEngine, band_of, band_price
+from .liquidity import LIQ_GRID, LiqEngine, band_of, band_price
 
 H1 = 3_600_000
 DAY = 86_400_000
@@ -40,35 +46,171 @@ def _at_or_after(s, t) -> int:
     return lo
 
 
+class Totals(LiqEngine):
+    """Le moteur des poches, avec en plus le total de chaque tranche de 0,15 % (longs et shorts, avant le coefficient `g`), tenu à jour à chaque
+    niveau créé ou éteint au lieu d'être refait en entier à chaque photo."""
+
+    def __init__(self, **kw):
+        super().__init__(max_snaps=2, **kw)
+        self.lb: dict[int, float] = {}
+        self.sb: dict[int, float] = {}
+
+    def band(self, i: int) -> int:
+        b = self._bandc.get(i)
+        if b is None:
+            b = self._bandc[i] = band_of(LIQ_GRID.price(i))
+        return b
+
+    def _add(self, side, price, amt):
+        super()._add(side, price, amt)
+        b, d = self.band(LIQ_GRID.idx(price)), self.lb if side == "long" else self.sb
+        d[b] = d.get(b, 0.0) + amt / self.g
+
+    def _left(self, d, sz, act, edge, gone) -> None:
+        """Après un balayage : tranches vidées retirées, celle qui reste entamée recomptée niveau par niveau (aucun reste d'arrondi)."""
+        for b in [b for b in d if gone(b)]:
+            del d[b]
+        if edge is not None:
+            b, tot = self.band(edge), 0.0
+            for i in act:
+                if self.band(i) != b:
+                    break
+                tot += sz[i]
+            d[b] = tot
+
+    def _sweep_long(self, low):
+        r = super()._sweep_long(low)
+        if r[0]:
+            top = self.lact[-1] if self.lact else None
+            lim = self.band(top) if top is not None else None
+            self._left(self.lb, self.lsz, reversed(self.lact), top, lambda b: lim is None or b > lim)
+        return r
+
+    def _sweep_short(self, high):
+        r = super()._sweep_short(high)
+        if r[0]:
+            low = self.sact[0] if self.sact else None
+            lim = self.band(low) if low is not None else None
+            self._left(self.sb, self.ssz, self.sact, low, lambda b: lim is None or b < lim)
+        return r
+
+    def _scale_down(self, f):
+        g = self.g * f
+        super()._scale_down(f)
+        if self.g != g:                                       # coefficient remis à 1 : les tailles ont été multipliées par l'ancien
+            for d in (self.lb, self.sb):
+                for b in d:
+                    d[b] *= g
+
+    def _bands_now(self):
+        g = self.g
+        return [{b: v * g for b, v in d.items()} for d in (self.lb, self.sb)]
+
+
+class Bloc:
+    """Jusqu'à 64 photos : heures, coefficients `g`, et les tailles (sans `g`) tranche par tranche, compressées."""
+    __slots__ = ("t", "g", "b0", "nl", "c0", "ns", "z")
+
+    def __init__(self, photos):
+        self.t = array.array("q", [p[0] for p in photos])
+        self.g = array.array("d", [p[1] for p in photos])
+        n, sides = len(photos), []
+        for k in (2, 3):
+            lo = min((min(p[k]) for p in photos if p[k]), default=0)
+            hi = max((max(p[k]) for p in photos if p[k]), default=-1)
+            a = array.array("f", bytes(4 * n * (hi - lo + 1)))
+            for j, p in enumerate(photos):
+                for b, v in p[k].items():
+                    a[(b - lo) * n + j] = v
+            sides.append((lo, hi - lo + 1, a))
+        (self.b0, self.nl, a), (self.c0, self.ns, b) = sides
+        self.z = zlib.compress(a.tobytes() + b.tobytes(), 6)
+
+    def matrix(self) -> array.array:
+        a = array.array("f")
+        a.frombytes(zlib.decompress(self.z))
+        return a
+
+    def photo(self, j: int, a: array.array):
+        """(heure, première tranche longs, tailles longs, première tranche shorts, tailles shorts, g) de la j-ième photo ; `a` = matrix()."""
+        n = len(self.t)
+        cut = self.nl * n
+        return self.t[j], self.b0, a[j:cut:n], self.c0, a[cut + j::n], self.g[j]
+
+    def raw(self) -> list:
+        """Les photos, comme elles sont entrées."""
+        a, out = self.matrix(), []
+        for j in range(len(self.t)):
+            t, b0, x, c0, y, g = self.photo(j, a)
+            out.append((t, g, {b0 + i: v for i, v in enumerate(x) if v > 0}, {c0 + i: v for i, v in enumerate(y) if v > 0}))
+        return out
+
+
 class LiqMap:
-    """photos : [(début de l'heure, première tranche longs, tailles longs, première tranche shorts, tailles shorts)], en pièces."""
+    """Photos de la carte, en pièces : `blocs` (compressés, Bloc) puis `tail`, les dernières heures : (début de l'heure, g, tailles longs,
+    tailles shorts), tailles sans `g`."""
+    SIZE = 64
 
     def __init__(self, days: int = 180, fine_days: int = FINE_DAYS):
         self.days = max(1, int(days))
         self.fine_days = max(1, int(fine_days))
         self._thin_t = 0
-        self.eng = LiqEngine(max_snaps=2)
-        self.snaps: list = []
+        self.eng = Totals()
+        self.blocs: list = []
+        self.tail: list = []
         self.fed = None                       # ouverture de la dernière bougie rangée
         self.oi_t = None                      # fin de la dernière heure dont l'intérêt ouvert est connu
         self.oi_first = None                  # première heure avec un intérêt ouvert
         self.missing: set = set()             # V68 : fins des heures récentes rangées sans leur intérêt ouvert (panne, vrai trou)
         self.lock = threading.Lock()
 
-    def _bands(self, price):
+    @property
+    def times(self) -> list:
+        return [t for b in self.blocs for t in b.t] + [p[0] for p in self.tail]
+
+    @property
+    def snaps(self) -> list:
+        """Toutes les photos dépliées (contrôles) : (début de l'heure, tailles longs, tailles shorts) par tranche, en pièces."""
+        rows = [p for b in self.blocs for p in b.raw()] + self.tail
+        return [(t, {b: v * g for b, v in x.items()}, {b: v * g for b, v in y.items()}) for t, g, x, y in rows]
+
+    def _photo(self, t, price):
+        """L'état des niveaux à ±30 % de `price`, tailles sans `g`."""
         lo_b, hi_b = band_of(price * (1 - SPAN)), band_of(price * (1 + SPAN))
-        out = []
-        for d in self.eng._bands_now():
-            keys = [b for b, v in d.items() if v > 0 and lo_b <= b <= hi_b]
-            if not keys:
-                out += [0, array.array("f")]
+        e = self.eng
+        return (t, e.g, *({b: v for b, v in d.items() if v > 0 and lo_b <= b <= hi_b} for d in (e.lb, e.sb)))
+
+    def _push(self, p) -> None:
+        self.tail.append(p)
+        if len(self.tail) >= self.SIZE:
+            self.blocs.append(Bloc(self.tail))
+            self.tail = []
+
+    def _drop(self, before: int) -> None:
+        """Photos plus vieilles que la durée gardée : par blocs entiers."""
+        while self.blocs and self.blocs[0].t[-1] < before:
+            del self.blocs[0]
+
+    def _thin(self, cut: int) -> None:
+        """Photos passées au-delà d'un an : une toutes les 4 heures (les petits blocs voisins sont réunis)."""
+        out, rest = [], []
+        for b in self.blocs:
+            if b.t[0] >= cut or (len(b.t) == self.SIZE and all(t % COARSE == 0 for t in b.t) and not rest):
+                if rest:
+                    out.append(Bloc(rest))
+                    rest = []
+                out.append(b)
                 continue
-            b0 = min(keys)
-            arr = array.array("f", bytes(4 * (max(keys) - b0 + 1)))
-            for b in keys:
-                arr[b - b0] = d[b]
-            out += [b0, arr]
-        return out
+            for p in b.raw():
+                if p[0] >= cut or p[0] % COARSE == 0:
+                    rest.append(p)
+                    if len(rest) >= self.SIZE:
+                        out.append(Bloc(rest))
+                        rest = []
+        if rest:
+            out.append(Bloc(rest))
+        self.blocs = out
+        self.tail = [p for p in self.tail if p[0] >= cut or p[0] % COARSE == 0]
 
     def feed(self, bars, oi_at, now_ms: int | None = None) -> int:
         """bars : bougies d'une heure FERMÉES, dans l'ordre ; oi_at(fin de l'heure) -> intérêt ouvert (pièces) ou None. Rend le nombre rangé."""
@@ -79,7 +221,7 @@ class LiqMap:
                 if self.fed is not None and k.t <= self.fed:
                     continue
                 if fine_from is None or k.t >= fine_from or k.t % COARSE == 0:
-                    self.snaps.append((k.t, *self._bands(k.o)))      # l'état au début de l'heure (toutes les 4 h avant la dernière année)
+                    self._push(self._photo(k.t, k.o))                # l'état au début de l'heure (toutes les 4 h avant la dernière année)
                 oi = oi_at(k.t + H1)
                 if oi is not None:
                     if self.oi_t is not None and k.t + H1 - self.oi_t > GAP:
@@ -92,18 +234,16 @@ class LiqMap:
                 self.eng.step(oi, k.h, k.l, k.c, k.v, k.tb if k.tb > 0 else None, None)
                 self.fed = k.t
                 n += 1
-            if now_ms is not None and self.snaps and self.snaps[0][0] < now_ms - self.days * DAY - DAY:
-                del self.snaps[:_at_or_after(self.snaps, now_ms - self.days * DAY)]
-            if now_ms is not None and now_ms - self._thin_t > DAY:  # une fois par jour : les photos qui passent au-delà d'un an sont espacées
-                self._thin_t = now_ms
-                cut = _at_or_after(self.snaps, now_ms - self.fine_days * DAY)
-                if any(s[0] % COARSE for s in self.snaps[:cut]):
-                    self.snaps[:cut] = [s for s in self.snaps[:cut] if s[0] % COARSE == 0]
+            if now_ms is not None:
+                self._drop(now_ms - self.days * DAY)
+                if now_ms - self._thin_t > DAY:              # une fois par jour : les photos qui passent au-delà d'un an sont espacées
+                    self._thin_t = now_ms
+                    self._thin(now_ms - self.fine_days * DAY)
         return n
 
     def since(self):
         with self.lock:
-            return self.snaps[0][0] if self.snaps else None
+            return self.blocs[0].t[0] if self.blocs else self.tail[0][0] if self.tail else None
 
     def query(self, t0: int, t1: int, lo: float, hi: float, cols: int = 300, rows: int = 250, price: float | None = None) -> dict:
         """Image temps x prix (lignes de prix régulières) : chaque colonne montre la dernière photo horaire (l'heure en cours : l'état
@@ -114,12 +254,32 @@ class LiqMap:
         if not (t1 > t0 and hi > lo > 0):
             return {"ready": False}
         with self.lock:
-            if not self.snaps:
+            if not self.blocs and not self.tail:
                 return {"ready": False, "why": "carte en préparation"}
-            snaps = self.snaps[max(0, _at_or_after(self.snaps, t0) - 1):_at_or_after(self.snaps, t1 + 1)]
-            live = (self.fed + H1, *self._bands(price)) if (price and self.fed is not None) else None
-        if live:
-            snaps.append(live)
+            blocs, tail = list(self.blocs), list(self.tail)          # jamais modifiés une fois rangés
+            if price and self.fed is not None:
+                tail.append(self._photo(self.fed + H1, price))
+        when = [(t, b, j) for b in blocs if b.t[-1] >= t0 - COARSE - H1 and b.t[0] <= t1 for j, t in enumerate(b.t)] + [(p[0], None, p) for p in tail]
+        when = when[max(0, _at_or_after(when, t0) - 1):_at_or_after(when, t1 + 1)]
+        if price and self.fed is not None and (not when or when[-1][0] != self.fed + H1):
+            when.append((self.fed + H1, None, tail[-1]))
+        cur: list = [None, None]                                     # le bloc déplié en ce moment
+        b_lo, b_hi = band_of(lo) - 1, band_of(hi) + 1
+
+        def photo(k):
+            """Les tranches visibles de la k-ième photo : [(tranche, taille sans g)] et g."""
+            _, b, j = when[k]
+            if b is None:
+                return [x for d in (j[2], j[3]) for x in d.items() if b_lo <= x[0] <= b_hi], j[1]
+            if cur[0] is not b:
+                cur[:] = [b, b.matrix()]
+            _, b0, x, c0, y, g = b.photo(j, cur[1])
+            out = []
+            for q0, q in ((b0, x), (c0, y)):
+                i0, i1 = max(0, b_lo - q0), min(len(q), b_hi - q0 + 1)
+                if i1 > i0:
+                    out += zip(range(q0 + i0, q0 + i1), q[i0:i1])
+            return out, g
         rowsz = (hi - lo) / rows
         dt = (t1 - t0) / cols
         fine_from = (self.fed or 0) - self.fine_days * DAY
@@ -138,29 +298,25 @@ class LiqMap:
                 alloc[b] = r
             return r
 
-        b_lo, b_hi = band_of(lo) - 1, band_of(hi) + 1
         px_of: dict = {}                                                   # V47 : prix de chaque tranche (montants en dollars)
         p = -1
         for ci in range(cols):
             tc = t0 + (ci + 1) * dt
-            while p + 1 < len(snaps) and snaps[p + 1][0] <= tc:
+            while p + 1 < len(when) and when[p + 1][0] <= tc:
                 p += 1
-            if p < 0 or tc - snaps[p][0] > max(2 * H1 if snaps[p][0] >= fine_from else COARSE + H1, dt):
+            if p < 0 or tc - when[p][0] > max(2 * H1 if when[p][0] >= fine_from else COARSE + H1, dt):
                 continue
-            _, b0l, al, b0s, ash = snaps[p]
-            for b0, arr in ((b0l, al), (b0s, ash)):
-                for i in range(max(0, b_lo - b0), min(len(arr), b_hi - b0 + 1)):
-                    v = arr[i]
-                    if v > 0:
-                        b = b0 + i
-                        pb = px_of.get(b)
-                        if pb is None:
-                            pb = px_of[b] = band_price(b)
-                        v *= pb                                    # V47 : en dollars, pas en pièces (sinon 2022, à 20 000 $, paraît 3 fois plus chargé)
-                        for j, f in rows_of(b):
-                            mat[j * cols + ci] += v * f
+            cells, g = photo(p)
+            for b, v in cells:
+                if v > 0:
+                    pb = px_of.get(b)
+                    if pb is None:
+                        pb = px_of[b] = band_price(b)
+                    v *= g * pb                                    # V47 : en dollars, pas en pièces (sinon 2022, à 20 000 $, paraît 3 fois plus chargé)
+                    for j, f in rows_of(b):
+                        mat[j * cols + ci] += v * f
         base = {"ready": True, "usd": True, "t0": t0, "t1": t1, "cols": cols, "rows": rows, "lo": lo, "rowsz": rowsz,
-                "since": snaps[0][0] if snaps else None, "oiSince": self.oi_first}
+                "since": when[0][0] if when else None, "oiSince": self.oi_first}
         nz = sorted(v for v in mat if v > 0)
         if not nz:
             return {**base, "empty": True, "ref": 0.0, "data": ""}

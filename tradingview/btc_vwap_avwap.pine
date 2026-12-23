@@ -34,8 +34,11 @@ a2T  = input.time(timestamp("20 Apr 2024 00:00 +0000"), "", inline = "a2", group
 a2C  = input.color(#EC407A, "", inline = "a2", group = G2)
 a3On = input.bool(true, "3", inline = "a3", group = G2)
 a3Nm = input.string("YTD", "", inline = "a3", group = G2)
-a3T  = input.time(timestamp("01 Jan 2026 00:00 +0000"), "", inline = "a3", group = G2)
+a3D  = input.time(timestamp("01 Jan 2026 00:00 +0000"), "", inline = "a3", group = G2)
 a3C  = input.color(#42A5F5, "", inline = "a3", group = G2)
+a3Y  = input.bool(true, "3 = 1er janvier de l'année en cours (automatique)", group = G2,
+     tooltip = "Coché : la VWAP n° 3 repart toute seule chaque 1er janvier (00:00 UTC). Décoché : elle part de la date choisie ci-dessus.")
+int a3T = a3Y ? timestamp("GMT+0", year(last_bar_time, "GMT+0"), 1, 1, 0, 0, 0) : a3D
 a4On = input.bool(true, "4", inline = "a4", group = G2)
 a4Nm = input.string("Event 10/10/25", "", inline = "a4", group = G2)
 a4T  = input.time(timestamp("10 Oct 2025 20:00 +0000"), "", inline = "a4", group = G2)
@@ -89,6 +92,10 @@ anchoredVwap(float src, int anchorTime) =>
     var float sV   = 0.0
     var float sPV2 = 0.0
     float v = nz(volume)
+    if time >= anchorTime and nz(time[1]) < anchorTime
+        sPV  := 0.0
+        sV   := 0.0
+        sPV2 := 0.0
     if time >= anchorTime
         sPV  += src * v
         sV   += v

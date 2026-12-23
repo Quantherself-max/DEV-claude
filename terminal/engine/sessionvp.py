@@ -77,6 +77,11 @@ def fill(k, k0: int, n: int, step: float, vol, buy, path: bool = True, fp=None, 
     return False
 
 
+def last_of_day(sel, i: int) -> bool:
+    """V70 : la bougie i est la dernière de sa journée (UTC) dans la liste."""
+    return i + 1 >= len(sel) or sel[i + 1].t // 86_400_000 != sel[i].t // 86_400_000
+
+
 def value_area(vol, poc: int):
     """(haut, bas) de la zone de valeur (70 % du volume) en indices de ligne, en ajoutant a chaque fois le cote le plus fourni."""
     n, tot = len(vol), sum(vol)
@@ -142,6 +147,21 @@ def nodes(vol, k0: int, step: float, poc: int):
     return hvn, lvn
 
 
+def levels_of(p: dict | None, top: int = 1) -> dict | None:
+    """V70 : les traits d'un profil dessiné : POC, zone de valeur, et ses `top` plus gros pics de volume en dehors de celui du POC (milieu de leur
+    ligne la plus échangée). Les traits et le profil donnent ainsi toujours les mêmes prix."""
+    if not p:
+        return None
+    step, poc, out = p["step"], p["poc"], []
+    for a, b, *_ in p["hvn"]:
+        if not a <= poc < b:
+            r = max((r for r in p["rows"] if a - step / 2 < r[0] < b - step / 2), key=lambda r: r[1], default=None)
+            if r is not None:
+                out.append((r[1], r[0] + step / 2))
+    out.sort(reverse=True)
+    return {"poc": poc, "vah": p["vah"], "val": p["val"], "hvn": [x for _, x in out[:top]]}
+
+
 def shape(vol, poc: int):
     """Forme du profil : « P » (volume en haut : rachats / achats tardifs), « b » (volume en bas : liquidation), « D » (equilibre)."""
     n, tot = len(vol), sum(vol)
@@ -158,10 +178,11 @@ def shape(vol, poc: int):
 
 
 def build(bars, target_rows: int = 100, marks: int = 3, path: bool = True, developing: bool = True, fp=None, span: int = 300_000, now=None,
-          memo: dict | None = None, memo_sig=None):
+          memo: dict | None = None, memo_sig=None, past: dict | None = None):
     """bars : bougies (t, o, h, l, c, v, tb) de la seance. Renvoie None s'il n'y a pas de volume. `fp` (V23) : empreinte des transactions,
     utilisee pour chaque bougie qu'elle couvre (volume au prix pres) ; « exact » = part du volume qui en vient. `memo` : cumul des bougies
-    FERMEES garde d'un appel a l'autre (seules les nouvelles bougies sont ajoutees) tant que le pas, les lignes et `memo_sig` ne changent pas."""
+    FERMEES garde d'un appel a l'autre (seules les nouvelles bougies sont ajoutees) tant que le pas, les lignes et `memo_sig` ne changent pas.
+    `past` (V70) : {numéro du jour : engine/vap.Day}, journées entières au volume déjà connu à chaque prix, ajoutées d'un bloc à leur fin."""
     sel = [k for k in bars if k.v > 0]
     if not sel:
         return None
@@ -179,7 +200,12 @@ def build(bars, target_rows: int = 100, marks: int = 3, path: bool = True, devel
         vol, buy, dev, ex_v = [0.0] * n, [0.0] * n, [], 0.0
     for i in range(i0, len(sel)):
         k = sel[i]
-        if fill(k, k0, n, step, vol, buy, path, fp, span, now):
+        x = past.get(k.t // 86_400_000) if past else None
+        if x is not None:
+            if last_of_day(sel, i):
+                x.add_rows(k0, n, step, vol, buy)
+            ex_v += k.v if x.x else 0.0
+        elif fill(k, k0, n, step, vol, buy, path, fp, span, now):
             ex_v += k.v
         if developing and (i % every == every - 1 or i == len(sel) - 1):
             pj = max(range(n), key=lambda j: vol[j])

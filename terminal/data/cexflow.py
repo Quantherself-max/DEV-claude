@@ -519,14 +519,17 @@ class CexFeeds:
 
     # --- abonnements ---
     def _open_bybit(self, c, market):
+        self.errors.pop("bybit_" + market, None)             # V70 : nouvelle connexion, nouvel abonnement : l'ancienne erreur ne reste plus affichée
         args = ["publicTrade.BTCUSDT"] + [f"publicTrade.{x}" for x in self.x_bybit] + (["allLiquidation.BTCUSDT"] if market == "perp" else [])
         c.send_text(json.dumps({"op": "subscribe", "args": args}))
 
     def _open_okx(self, c):
+        self.errors.pop("okx", None)
         args = [{"channel": "trades", "instId": i} for i in ("BTC-USDT-SWAP", "BTC-USD-SWAP", "BTC-USDT", *self.x_okx_swap, *self.x_okx_spot)]
         c.send_text(json.dumps({"op": "subscribe", "args": args + [{"channel": "liquidation-orders", "instType": "SWAP"}]}))
 
     def _open_coinbase(self, c):
+        self.errors.pop("coinbase", None)
         c.send_text(json.dumps({"type": "subscribe", "product_ids": ["BTC-USD", *self.x_coinbase], "channels": ["matches"]}))
 
     def _open_bitstamp(self, c):

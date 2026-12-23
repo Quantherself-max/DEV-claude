@@ -31,14 +31,14 @@ from data.live import LiveFeed
 from data.orderflow import OrderFlow, SimFlow
 from data.social import Influencers, clean_handles
 from data.simulated import SimulatedSource
-from service import ALERT_TFS, TFS, Service, chart_bars
+from service import ALERT_TFS, TFS, Service
 from prefsync import PrefSync, env_shareable
 from updater import Updater, UpdateError
 
 mimetypes.add_type("font/woff2", ".woff2")                       # V69 : police de la page (inconnue des vieux Python)
 WEB = Path(__file__).resolve().parent / "web"
-VERSION = "69"                                                   # V68 : lu tel quel par updater.py (ce numero decide de la mise a jour) : garder cette forme, et l'augmenter a chaque version
-API_LEVEL = 69                                                   # adresses /api que les pages web de cette version attendent (la page compare)
+VERSION = "70"                                                   # V68 : lu tel quel par updater.py (ce numero decide de la mise a jour) : garder cette forme, et l'augmenter a chaque version
+API_LEVEL = 70                                                   # adresses /api que les pages web de cette version attendent (la page compare)
 CODE_SKIP = {"data_local", "__pycache__", "tests", "serveur", ".update", ".git", "node_modules"}
 
 
@@ -161,8 +161,9 @@ def default_liqmaps(cfg, source, service) -> dict:
     if days <= 0:
         return {}
     from data import oiarchive
+    from data.recentpack import Recent
     from engine.liqmap import LiqMapKeeper
-    out = {}
+    out, pack = {}, Recent()                                           # V70 : relevés livrés avec le terminal : rien à télécharger jusqu'à leur date
     for sym in cfg.symbols:
         market = lambda sym=sym: service.markets.get(sym)
         if cfg.source != "binance":
@@ -176,8 +177,8 @@ def default_liqmaps(cfg, source, service) -> dict:
             out[sym] = LiqMapKeeper(sym, market, oiarchive.SimOiArchive(sym, first, min(days, arch_days), now=clock), days, now=clock)
         else:
             folder = str(Path(cfg.data_dir) / "history" / sym / "raw_metrics")
-            arch = oiarchive.OiArchive(sym, folder, arch_days)
-            out[sym] = LiqMapKeeper(sym, market, arch, days, deep=oiarchive.DeepOi(sym, folder))
+            arch = oiarchive.OiArchive(sym, folder, arch_days, seed=pack.oi(sym))
+            out[sym] = LiqMapKeeper(sym, market, arch, days, deep=oiarchive.DeepOi(sym, folder, seed=pack.oi(sym, "oi1h")))
     return out
 
 
@@ -185,10 +186,11 @@ def default_trades(cfg, source, feed):
     """V23 : transactions exactes de chaque paire (archives Binance Vision + API publique + flux en direct). Seulement avec Binance."""
     if cfg.source != "binance" or getattr(cfg, "footprint_days", 0) <= 0 or not hasattr(source, "_get"):
         return {}
-    from data.trades import TradeSync
+    from data.trades import Gate, TradeSync
     get = lambda path, params: source._get(path, params, retries=2, timeout=20)
+    gate = Gate()                                                # V70 : une seule file pour l'API, toutes paires réunies
     fd = getattr(cfg, "sizeflow_days", 14)
-    out = {s: TradeSync(s, Path(cfg.data_dir) / "footprint", cfg.footprint_days, get, flow_days=fd) for s in cfg.symbols}
+    out = {s: TradeSync(s, Path(cfg.data_dir) / "footprint", cfg.footprint_days, get, flow_days=fd, gate=gate) for s in cfg.symbols}
     spot = {}
     if fd > 0 and hasattr(source, "spot_base"):                  # V39 : transactions du marche spot, pour le flux par taille d'ordre
         sget = lambda path, params: source._get(path, params, host=source.spot_base, retries=2, timeout=20)
@@ -199,11 +201,34 @@ def default_trades(cfg, source, feed):
     out.update({f"{s}:spot": ts for s, ts in spot.items()})       # la meme liste les demarre, les arrete et affiche leur etat
     hd = getattr(cfg, "sizeflow_history_days", 0)
     if hd > 0 and fd > 0:                                        # V40.1 : historique a l'heure du flux par taille (grandes unites de temps)
+        from data.recentpack import Recent
         from data.sizehist import SizeHistory
+        pack = Recent()
         for s in cfg.symbols:
             for market, ts in (("perp", out.get(s)), ("spot", spot.get(s))):
                 if ts is not None:
-                    out[f"{s}:hist:{market}"] = SizeHistory(s, market, Path(cfg.data_dir) / "sizehist", hd, minute=ts)
+                    out[f"{s}:hist:{market}"] = SizeHistory(s, market, Path(cfg.data_dir) / "sizehist", hd, minute=ts,
+                                                            seed=lambda m=market, sym=s: pack.sizes(m, sym))
+    return out
+
+
+def default_longs(cfg, source, service) -> dict:
+    """V70 : historique long de chaque paire (data/longhist.py) : le fichier livré avec le terminal (data/packs), complété sur cet ordinateur
+    un jour fini à la fois. Une paire sans fichier garde ses calculs sur les bougies d'une heure. Seulement sur les données réelles."""
+    if cfg.source != "binance":
+        return {}
+    from data import listing
+    from data.longhist import LongHistory
+    out = {}
+    for sym in cfg.symbols:
+        L = LongHistory(sym, Path(cfg.data_dir) / "longhist", first_ms=listing.first_ms(sym))
+        if L.ready:
+            out[sym] = L
+            service.markets[sym].long = L
+            if service.markets[sym].trades is not None:
+                service.markets[sym].trades.long = L
+        elif L.error:
+            service.errors[f"historique long {sym}"] = L.error
     return out
 
 
@@ -262,11 +287,16 @@ def default_quant(cfg, source, service, feed, flow, cex):
         out.update({"bourses:" + k: c for k, c in (getattr(cex, "clients", None) or {}).items()})
         return out
 
+    def fund_hours(sym):                                             # V70 : période de funding de la paire, d'après ses derniers versements
+        from engine.subcharts import period_hours
+        m = service.markets.get(sym)
+        return period_hours(m.store.ctx.get("funding")) if m is not None else 8.0
+
     optflow = None
     if getattr(cfg, "whales_on", True):                              # V51 : baleines des options BTC (ingest/optflow.py)
         from ingest.optflow import OptionsFlow
         optflow = OptionsFlow(cfg.data_dir, min_usd=getattr(cfg, "whale_usd", 1_000_000.0))
-    hub = QuantHub(cfg.symbols, books=books, footprint=footprint, liqs=liqs, ws_clients=ws_clients, optflow=optflow)
+    hub = QuantHub(cfg.symbols, books=books, footprint=footprint, liqs=liqs, ws_clients=ws_clients, optflow=optflow, fund_hours=fund_hours)
     if feed is not None:
         feed.quant = hub
     if cex is not None and hasattr(cex, "tap"):
@@ -326,11 +356,15 @@ class App:
         old_liq = getattr(self, "liqmaps", {})
         old_cex = getattr(self, "cex", None)
         old_quant = getattr(self, "quant", None)
+        old_keep = getattr(self, "keeper", None)
         source, service, alerts, notifier, feed, flow = build_parts(cfg, self.make_source, self.make_feed, self.make_hub)
         self.flow = flow
         self.cex = default_cex(cfg, source, service, feed)
         self.liqbars = self._liqbars(cfg, source, feed)           # V55 : liquidations par minute (fenêtre « Liquidations »)
         self.quant = default_quant(cfg, source, service, feed, flow, self.cex)
+        self.longs = default_longs(cfg, source, service)          # V70 : toute la vie de chaque paire, livrée avec le terminal
+        from data.longhist import LongKeeper
+        self.keeper = LongKeeper(self.longs, service.markets.get, lambda s, a, b: source.candles(s, "1m", a, b), source.now_ms)
         self.heat = default_heat(cfg, source, service, flow)
         self.liqmaps = default_liqmaps(cfg, source, service)
         for sym, kp in self.liqmaps.items():                  # V31 : intérêt ouvert archivé pour les idées (poches formées il y a plus de 29 jours)
@@ -345,6 +379,8 @@ class App:
         self._fund = {}                                   # V35 : versements de funding par symbole (historique Binance)
         self._spot = {}                                   # V37 : bougies spot par (symbole, unité de temps) : CVD du spot
         self._size_cache = {}                             # V39 : flux par taille d'ordre par (symbole, unité de temps)
+        self._watched = 0.0                               # V70 : heure du dernier contrôle en tâche de fond (watch_data)
+        self._checks = {}                                 # V70 : dernier contrôle des données de chaque paire (checkup)
         self.assistant = Assistant(cfg, lambda: self.service, cfg.data_dir)
         from alerts.terminaltools import TerminalTools
         self.assistant.tools = TerminalTools(self)                    # V52 : l'assistant lit lui-même chaque partie du terminal
@@ -365,6 +401,8 @@ class App:
             old_cex.stop()
         if old_quant:
             old_quant.stop()
+        if old_keep:
+            old_keep.stop()
         if feed and self.running:
             feed.start()
         if flow and self.running:
@@ -380,6 +418,7 @@ class App:
                 self.cex.start()
             if self.quant:
                 self.quant.start()
+            self.keeper.start()
         self._chat_restart()
 
     def _liqbars(self, cfg, source, feed):
@@ -447,7 +486,50 @@ class App:
             L.append(f"Idées en cours : {names}" + (" (couverture : chaque idée garde son stop et ses objectifs)." if b["mixed"] else
                                                     " (une idée dans l'autre sens peut arriver, en couverture)." if b["mode"] != "never" else
                                                     " (rien dans l'autre sens tant qu'elles ne sont pas terminées)."))
+        L.append("Données : " + self.data_line())
         return "\n".join(L)
+
+    def data_line(self) -> str:
+        """V70 : le contrôle des données en une ligne, pour /etat (la paire la plus mal en point décide)."""
+        got = [self.checkup(s) for s, m in self.service.markets.items() if m.ready]
+        if not got:
+            return "chargement en cours."
+        c = max(got, key=lambda x: ("ok", "info", "wait", "warn", "bad").index(x["state"]))
+        head = c["text"][0].lower() + c["text"][1:]
+        if not c["issues"]:
+            return head.replace("données ", "") + f" ({c['sources']} sources suivies, {c['checks']} recoupements)."
+        return f"{head} ({c['symbol'].replace('USDT', '')}) : " + " ; ".join(f"{i['name']}, {i['text']}" for i in c["issues"][:2]) + "."
+
+    def checkup(self, sym: str) -> dict:
+        """V70 : chaque source est-elle à jour, les chiffres sont-ils justes (data/checkup.py) ? Refait au plus toutes les 5 secondes par paire.
+        `others` : les autres paires qui ont un problème, en une ligne chacune."""
+        from data import checkup
+        if sym not in self.service.markets:
+            raise KeyError(f"symbole inconnu : {sym}")
+
+        def one(s):
+            c = self._checks.get(s)
+            if c is None or c[0] is not self.service or time.time() - c[1] > (5 if s == sym else 30):
+                self._checks[s] = c = (self.service, time.time(), checkup.gather(self, s))
+            return c[2]
+        out = dict(one(sym))
+        out["others"] = [{"symbol": s, "state": o["state"], "text": f"{o['issues'][0]['name']} : {o['issues'][0]['text']}"} for s in self.service.markets if s != sym
+                         for o in (one(s),) if o["state"] in ("bad", "warn") and o["issues"]]
+        return out
+
+    def watch_data(self, every: float = 300.0) -> None:
+        """V70 : le même contrôle, même page fermée, toutes les 5 minutes : des bougies manquantes ou qui ne concordent pas sont relues aussitôt."""
+        if time.time() - self._watched < every:
+            return
+        self._watched = time.time()
+        for s, m in self.service.markets.items():
+            try:
+                redo = self.checkup(s)["redo"] if m.ready else None
+                if redo is not None and m.store.reread(redo):
+                    self._checks.pop(s, None)
+                self.service.errors.pop(f"contrôle {s}", None)
+            except Exception as e:                               # le contrôle ne doit jamais arrêter le terminal
+                self.service.errors[f"contrôle {s}"] = f"{type(e).__name__}: {str(e)[:120]}"
 
     # --- idees du moment : envoyee ou pas, et pourquoi (V25.3) ---
     def idea_state(self, sym: str, idea: dict, warm=None) -> dict:
@@ -580,6 +662,7 @@ class App:
             self.cex.start()
         if self.quant:
             self.quant.start()
+        self.keeper.start()
         self._chat_restart()
 
     def shutdown(self):
@@ -603,6 +686,7 @@ class App:
             self.cex.stop()
         if getattr(self, "quant", None):
             self.quant.stop()
+        self.keeper.stop()
         if self.tgchat:
             self.tgchat.close()
 
@@ -612,9 +696,7 @@ class App:
         self.prefs = PrefSync(cfg.data_dir, self.env_path, cfg.sync_dir)
         try:
             self.prefs.align()
-            upd = self.prefs.env_to_apply()
-            if upd and self.env_path.exists():
-                write_env(self.env_path, upd)
+            if self.prefs.pull(write_env):
                 new = load_config(self.env_path)
                 new.port, new.host, new.data_dir = cfg.port, cfg.host, cfg.data_dir
                 self.prefs.align()
@@ -629,10 +711,8 @@ class App:
             return False
         self._env_check = time.time()
         with self.prefs_lock:
-            upd = self.prefs.env_to_apply()
-            if not upd or not self.env_path.exists():
+            if not self.prefs.pull(write_env):
                 return False
-            write_env(self.env_path, upd)
         cfg = load_config(self.env_path)
         cfg.port, cfg.host, cfg.data_dir = self.cfg.port, self.cfg.host, self.cfg.data_dir
         self.reload(cfg)
@@ -700,6 +780,12 @@ class App:
             self.reload(cfg)
         return self.prefs_state()
 
+    @staticmethod
+    def _paid_since(rows, now: int) -> bool:
+        """V70 : un versement de funding vient de tomber (la période est finie depuis 5 secondes) et n'est pas encore dans la liste : on le
+        demande sans attendre, au lieu de montrer jusqu'à 5 minutes l'estimation de la période suivante à sa place."""
+        return len(rows) > 1 and now >= 2 * rows[-1][0] - rows[-2][0] + 5000
+
     def funding_rows(self, sym: str, t0: int) -> tuple:
         """V35 : versements de funding de Binance depuis t0 (ms), gardés en mémoire : on ne redemande que la suite (toutes les 5 minutes)
         ou le début manquant. Rend (versements, erreur)."""
@@ -716,7 +802,7 @@ class App:
                     got = self.source.funding_history(sym, t0, (old[0][0] - 1) if old else now)
                     c["rows"] = sorted({t: r for t, r in list(got) + list(old)}.items())
                     c["from"], c["at"] = t0, wall
-                elif wall - c["at"] > 300:
+                elif wall - c["at"] > (20 if self._paid_since(c["rows"], now) else 300):
                     last = c["rows"][-1][0] if c["rows"] else t0
                     got = self.source.funding_history(sym, last + 1, now)
                     c["rows"] = sorted({t: r for t, r in list(c["rows"]) + list(got)}.items())
@@ -730,7 +816,7 @@ class App:
     def spot_rows(self, sym: str, tf: str, t0: int) -> tuple:
         """V37 : bougies SPOT de la même paire depuis t0, gardées en mémoire ; on ne redemande que la fin (au plus toutes les 20 secondes)
         ou le début manquant. Rend (bougies, erreur)."""
-        from data.store import merge
+        from data.store import REREAD, merge
         with self.fund_lock:
             c = self._spot.get((sym, tf)) or {"rows": [], "from": None, "at": 0.0, "err": None, "tried": 0.0}
             self._spot[(sym, tf)] = c
@@ -745,7 +831,7 @@ class App:
                 rows = self.source.spot_candles(sym, tf, t0, now)
                 frm = t0
             else:
-                tail = self.source.spot_candles(sym, tf, rows[-1].t if rows else t0, now)
+                tail = self.source.spot_candles(sym, tf, rows[-min(REREAD, len(rows))].t if rows else t0, now)      # V70 : les dernières fermées aussi
                 merge(rows, tail)
                 frm = c["from"]
             rows = rows[-6000:]
@@ -928,9 +1014,10 @@ class App:
         with self.service.lock:
             price = m.price()
             eng = m.liq
-            res = eng.pools(price, price * self.LEVER_BANDS[-1], 0.4, 0.0, 10 ** 6, 101.0)   # paquets de 0,4 %
+            res = eng.pools(price, price * self.LEVER_BANDS[-1], 0.4, 0.0, 10 ** 6, 101.0, m.live_range(price))   # paquets de 0,4 %
             oi_pts = sorted(m.store.oi.items())
             oi_now = m.store.oi_now
+            d1, d7 = m.oi_change(86_400_000), m.oi_change(7 * 86_400_000)      # V70 : même mesure que le panneau Marché
             prem, fund_rows = dict(m.store.ctx.get("premium") or {}), list(m.store.ctx.get("funding") or [])
             levs, wts, mmr = tuple(eng.levs), tuple(eng.wts), eng.mmr
         pools = res.get("pools") or []
@@ -961,18 +1048,9 @@ class App:
         cur = (int(oi_now[0]), float(oi_now[1])) if oi_now else (oi_pts[-1] if oi_pts else None)
         oi = None
         if cur:
-            def at(t):
-                best = None
-                for tt, v in oi_pts:
-                    if tt <= t:
-                        best = v
-                    else:
-                        break
-                return best
             hist = [v for t, v in oi_pts if t >= now - 30 * 86_400_000]
-            o24, o7 = at(now - 86_400_000), at(now - 7 * 86_400_000)
             oi = {"coins": cur[1], "usd": cur[1] * price, "t": cur[0], "unit": unit,
-                  "chg24h": cur[1] / o24 - 1 if o24 else None, "chg7d": cur[1] / o7 - 1 if o7 else None,
+                  "chg24h": d1 / 100 if d1 is not None else None, "chg7d": d7 / 100 if d7 is not None else None,
                   "rank30": round(100.0 * sum(1 for v in hist if v < cur[1]) / len(hist)) if len(hist) >= 50 else None,
                   "days": (now - oi_pts[0][0]) / 86_400_000 if oi_pts else 0}
         fu, fund_h = prem.get("funding"), period_hours(fund_rows)         # V69 : période de 4 heures pour le PUMP
@@ -1036,26 +1114,25 @@ class App:
         if not m.ready:
             return {"symbol": sym, "tf": tf, "ready": False}
         with self.service.lock:
-            cs = m.chart_candles(tf)[-chart_bars(tf):]
+            cs = m.perp_candles(tf)
             live = dict(m.store.oi)
             oi_now = m.store.oi_now
             prem = dict(m.store.ctx.get("premium") or {})
         fr, ferr = self.funding_rows(sym, cs[0].t) if (fund and cs) else ([], None)
         sp, serr = self.spot_rows(sym, tf, cs[0].t) if (spot and cs) else ([], None)
         kp = self.liqmaps.get(sym)
-        arch = kp.archive.points() if kp is not None and kp.archive is not None else {}
-        deep = kp.deep.points() if kp is not None and kp.deep is not None else {}
-        if deep:                                                     # V33 : années précédentes, une valeur par heure (les relevés 5 minutes passent devant)
-            arch = {**deep, **arch}
-        key = (sym, tf, len(cs), cs[-1].t if cs else 0, cs[-1].c if cs else 0, cs[-1].v if cs else 0, len(live), len(arch), fund, len(fr),
+        arch = [kp.archive.points() if kp is not None and kp.archive is not None else {},
+                kp.deep.points() if kp is not None and kp.deep is not None else {}]      # V33 : années précédentes, une valeur par heure (les relevés 5 minutes passent devant)
+        key = (sym, tf, len(cs), cs[-1].t if cs else 0, cs[-1].c if cs else 0, cs[-1].v if cs else 0, len(live), sum(map(len, arch)), fund, len(fr),
                prem.get("funding"), ferr, tuple(oi_now) if oi_now else None, spot, len(sp), sp[-1].v if sp else 0, serr,
                liq, self.liqbars.revision(sym) if (liq and getattr(self, "liqbars", None) is not None) else 0)
         hit = self._ind_cache.get((sym, tf, fund, spot, liq))
         if hit and hit[0] == key:
             return hit[1]
         now = self.source.now_ms()
-        ts, vs = subcharts.merge_points(live, arch, oi_now, now)     # V37 : + l'intérêt ouvert à l'instant
         times = [k.t for k in cs]
+        since = times[0] - 4 * INTERVAL_MS[tf] if times else 0       # V70 : seulement les relevés que le graphique montre
+        ts, vs = subcharts.merge_points(live, arch, oi_now, now, since)     # V37 : + l'intérêt ouvert à l'instant
         oi = subcharts.oi_candles(times, INTERVAL_MS[tf], ts, vs)
         d, cvd = subcharts.deltas(cs)
         du, exact = subcharts.deltas_usd(cs)                         # V37 : delta en dollars (exact quand Binance le donne)
@@ -1063,7 +1140,7 @@ class App:
         pos = subcharts.positions(cs, oi, d, win)                    # V37 : qui ouvre, qui ferme
         out = {"symbol": sym, "tf": tf, "ready": True, "unit": sym.replace("USDT", ""), "times": [t // 1000 for t in times],
                "oi": oi, "delta": d, "cvd": cvd, "deltaUsd": du, "deltaExact": exact, "close": [k.c for k in cs],
-               "oiSince": ts[0] if ts else None, "realDelta": any(x is not None for x in d),
+               "oiSince": min([t for t in (x.first() if hasattr(x, "first") else min(x, default=None) for x in arch + [live]) if t is not None], default=None), "realDelta": any(x is not None for x in d),
                "oiLive": bool(oi_now and ts and ts[-1] == int(oi_now[0])), "oiAt": ts[-1] if ts else None, **pos}
         if spot:                                                     # V37 : delta et CVD du marché spot (Binance)
             sd, sdu = subcharts.align_spot(times, sp)
@@ -1097,7 +1174,7 @@ class App:
         if not m.ready:
             return {"symbol": sym, "tf": tf, "ready": False}
         with self.service.lock:
-            cs = m.chart_candles(tf)[-chart_bars(tf):]
+            cs = m.perp_candles(tf)
         if not cs:
             return {"symbol": sym, "tf": tf, "ready": False}
         step, times = INTERVAL_MS[tf], [k.t for k in cs]
@@ -1192,6 +1269,7 @@ class App:
         states = {s: service.get_state(s, self.cfg.alert_tf) for s, m in service.markets.items() if m.ready}
         if not states:
             return
+        self.watch_data()
         macro = None
         if self.cfg.alert_macro and self.cfg.alert_mode == "all":
             try:
@@ -1515,7 +1593,7 @@ class App:
                              "chatId": c.telegram_chat_id, "envFile": str(self.env_path), **self.telegram_state()},
                 "alertMinScore": c.alert_min_score, "alertTf": c.alert_tf, "alertCooldownHours": c.alert_cooldown_hours,
                 "alertMode": c.alert_mode, "alertSweep": c.alert_sweep, "alertMacro": c.alert_macro, "alertZones": c.alert_zones, "historyYears": c.history_years,
-                "footprintDays": c.footprint_days, "sizeHistDays": getattr(c, "sizeflow_history_days", 180), "trades": {s: t.status() for s, t in getattr(self, "trades", {}).items()},
+                "footprintDays": c.footprint_days, "sizeHistDays": getattr(c, "sizeflow_history_days", 90), "trades": {s: t.status() for s, t in getattr(self, "trades", {}).items()},
                 "signalOn": c.signal_on, "signalMinScore": c.signal_min_score, "signalMaxWeek": c.signal_max_week, "signalMaxPerSymbol": c.signal_max_per_symbol,
                 "signalLeverage": c.signal_leverage, "signalTrendGate": c.signal_trend_gate, "signalDirection": c.signal_direction, "signalOpposite": c.signal_opposite,
                 "macroWeekTelegram": c.macro_week_telegram, "macroMonthTelegram": c.macro_month_telegram,
@@ -1774,7 +1852,11 @@ def make_handler(app: App):
                 if u.path == "/api/profiles":                         # V50 : profils longs (trimestre, année, mois et année précédents, tout)
                     sym = (q.get("symbol") or [app.cfg.symbols[0]])[0].upper()
                     kinds = [k for k in (q.get("kinds") or [""])[0].split(",") if k][:8]
-                    return self._json(_slim(app.service.get_profiles(sym, kinds)))
+                    return self._json(_slim(app.service.get_profiles(sym, kinds, (q.get("mode") or ["rel"])[0], (q.get("log") or [""])[0] == "1")))
+                if u.path == "/api/bars":                             # V70 : bougies plus anciennes que « before » (secondes), quand on remonte le graphique
+                    sym = (q.get("symbol") or [app.cfg.symbols[0]])[0].upper()
+                    before = int(float((q.get("before") or ["0"])[0] or 0)) * 1000 or app.source.now_ms()
+                    return self._json(app.service.get_bars(sym, (q.get("tf") or ["1h"])[0], before, int(float((q.get("n") or ["1500"])[0] or 1500))))
                 if u.path == "/api/spotprofiles":                     # V67 : profils du comptant et niveaux clés comparés aux perpétuels
                     sym = (q.get("symbol") or [app.cfg.symbols[0]])[0].upper()
                     kinds = [k for k in (q.get("kinds") or [""])[0].split(",") if k][:8]
@@ -1944,12 +2026,15 @@ def make_handler(app: App):
                 if u.path == "/api/alerts":
                     return self._json({"telegram": app.cfg.telegram_on, "log": app.alerts.log[-20:][::-1],
                                        "errors": app.service.errors})
+                if u.path == "/api/checkup":                         # V70 : contrôle permanent des données (menu d'état)
+                    return self._json(app.checkup((q.get("symbol") or [app.cfg.symbols[0]])[0].upper()))
                 if u.path == "/api/health":
                     return self._json({"ok": True, "uptime": time.time() - app.started, "version": VERSION, "api": API_LEVEL, "root": str(ROOT),
                                        "stale": app.code_stale,
                                        "ready": {s: m.ready for s, m in app.service.markets.items()},
                                        "errors": app.service.errors, "lastUpdate": app.service.last_update,
                                        "feed": app.feed.status() if app.feed else None,
+                                       "history": {s: L.status() for s, L in app.longs.items()},
                                        "trades": {s: t.status() for s, t in app.trades.items()}})
             except KeyError as e:
                 return self._json({"error": str(e)}, 404)

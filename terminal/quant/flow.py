@@ -56,6 +56,8 @@ class TickCvd:
             if len(self.bars) > self.keep + 8:
                 for k in sorted(self.bars)[:len(self.bars) - self.keep]:
                     del self.bars[k]
+        elif not b[N]:
+            b[O] = b[H] = b[L] = b[C] = px_u     # V70 : barre vide créée par une coupure (`gap`) : son ouverture et son plus bas restaient à 0
         if px_u > b[H]:
             b[H] = px_u
         if px_u < b[L]:

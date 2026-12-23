@@ -188,7 +188,7 @@ class Grouper:
     def __init__(self, min_usd: float = WHALE_USD):
         self.min_usd = min_usd
         self.open: dict = {}
-        self.seen: set = set()
+        self.seen: dict = {}                    # V70 : dans l'ordre d'arrivée, pour oublier les plus anciens
 
     def feed(self, trades: list) -> list:
         """Ajoute des transactions brutes ; renvoie les baleines devenues complètes."""
@@ -197,7 +197,7 @@ class Grouper:
             tid = str(raw.get("trade_id"))
             if tid in self.seen:
                 continue
-            self.seen.add(tid)
+            self.seen[tid] = None
             g = leg_of(raw)
             if g is None or g["amount"] <= 0:
                 continue
@@ -218,7 +218,8 @@ class Grouper:
             if sum(g["amount"] for g in legs) * idx >= self.min_usd:
                 out.append(build_order(legs, k.startswith("B:")))
         if len(self.seen) > 200_000:                                       # mémoire bornée : seuls les identifiants récents servent
-            self.seen = set(list(self.seen)[-50_000:])
+            for k in list(self.seen)[:-50_000]:
+                del self.seen[k]
         return out
 
 

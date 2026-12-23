@@ -142,7 +142,7 @@ def options_chips(d: dict):
     if dv:
         note = ("Volatilité implicite haute : le marché paie cher sa protection." if dv["rank"] > 0.8 else "Volatilité implicite basse : couverture bon marché, mouvement possible." if dv["rank"] < 0.2 else "Dans la normale des 2 dernières semaines.")
         out.append(chip("dvol", "Dérivés", f"Volatilité implicite {coin} (DVOL)", f"{fr(dv['value'], 1)} · {fr(dv['rank'] * 100, 0)}e centile sur {fr(dv['days'], 0)} j · {fr((dv.get('chg24h') or 0) * 100, 1, True)} % en 24 h", note, ""))
-    fut = [r for r in (d.get("futures") or []) if not r.get("perp")]
+    fut = [r for r in (d.get("futures") or []) if not r.get("perp") and r.get("annualized") is not None]
     if fut:
         q = fut[0]
         a = q["annualized"] * 100

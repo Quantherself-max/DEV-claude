@@ -6,6 +6,7 @@ touche (journal des balayages) ; quand l'OI baisse, les niveaux restants sont re
 C'est une estimation (proxy), pas de vraies liquidations."""
 from __future__ import annotations
 import math
+from array import array
 from bisect import insort
 
 from .grid import Grid, rnd
@@ -23,6 +24,28 @@ def band_of(price: float) -> int:
 
 def band_price(b: int, off: float = 0.0) -> float:
     return math.exp((b + off) * _BAND)
+
+
+class Bands:
+    """Tailles par tranche de prix d'une photo : {tranche: taille}, serre (V70 : 12 octets par tranche au lieu d'une centaine dans un dictionnaire)."""
+    __slots__ = ("k", "v")
+
+    def __init__(self, d: dict):
+        self.k, self.v = array("i", d), array("d", d.values())
+
+    def items(self):
+        return zip(self.k, self.v)
+
+    def values(self):
+        return self.v
+
+    def __len__(self):
+        return len(self.k)
+
+    def __eq__(self, other):
+        return isinstance(other, Bands) and self.k == other.k and self.v == other.v
+
+    __hash__ = None
 
 
 class LiqEngine:
@@ -43,7 +66,7 @@ class LiqEngine:
         self.sweep_min_frac = sweep_min_frac
         self.max_events = max_events
         self.events: list[dict] = []  # balayages significatifs (journal)
-        self.snaps: list = []         # (t_ms, {bande: taille longs}, {bande: taille shorts}) : une par heure
+        self.snaps: list = []         # (t_ms, tailles longs, tailles shorts) par bande de prix (Bands) : une par heure
         self.max_snaps = max_snaps
         self._slot = None
         self._bandc: dict[int, int] = {}
@@ -123,7 +146,7 @@ class LiqEngine:
 
     def _snap(self, ts):
         lo, sh = self._bands_now()
-        self.snaps.append((ts, lo, sh))
+        self.snaps.append((ts, Bands(lo), Bands(sh)))
         if len(self.snaps) > self.max_snaps:
             del self.snaps[0]
 
@@ -238,7 +261,7 @@ class LiqEngine:
         return self.raw_long * self.g, self.raw_short * self.g
 
     # --- poches ---
-    def _pools_side(self, sz, act, side, close, win_abs, clust_pct):
+    def _pools_side(self, sz, act, side, close, win_abs, clust_pct, live=None):
         tol = clust_pct / 100.0
         out = []
         cs = cw = base = lo = hi = 0.0
@@ -249,7 +272,7 @@ class LiqEngine:
                 i = act[k]
                 p = LIQ_GRID.price(i)
                 s = sz[i] * self.g
-                elig = abs(p - close) <= win_abs
+                elig = abs(p - close) <= win_abs and not (live and (p >= live[1] if side == "long" else p <= live[0]))
             fin = k == n
             if cs > 0 and (fin or (elig and p > base * (1.0 + tol))):
                 out.append({"price": cw / cs, "size": cs, "lo": lo, "hi": hi, "side": side})
@@ -263,11 +286,13 @@ class LiqEngine:
                 cw += s * p
         return out
 
-    def pools(self, close, win_abs, clust_pct=0.25, keep_pct=35.0, per_side=3, magnet_pct=70.0):
+    def pools(self, close, win_abs, clust_pct=0.25, keep_pct=35.0, per_side=3, magnet_pct=70.0, live=None):
         """Poches dans la fenetre autour du prix, filtrees : >= keep_pct de la plus grosse, per_side max par
-        cote ; 'magnet' = la plus forte de chaque cote si >= magnet_pct. Renvoie un dict."""
-        allp = (self._pools_side(self.lsz, self.lact, "long", close, win_abs, clust_pct) +
-                self._pools_side(self.ssz, self.sact, "short", close, win_abs, clust_pct))
+        cote ; 'magnet' = la plus forte de chaque cote si >= magnet_pct. Renvoie un dict.
+        V70 : `live` = (plus haut, plus bas) de la bougie en cours : un niveau qu'elle a deja touche a saute, il n'est plus montre (il restait
+        jusqu'a la cloture des 5 minutes : pendant une poussee, des positions deja fermees etaient annoncees comme menacees)."""
+        allp = (self._pools_side(self.lsz, self.lact, "long", close, win_abs, clust_pct, live) +
+                self._pools_side(self.ssz, self.sact, "short", close, win_abs, clust_pct, live))
         if not allp:
             return {"pools": [], "total": 0, "sum_long": 0.0, "sum_short": 0.0}
         mx = max(p["size"] for p in allp)

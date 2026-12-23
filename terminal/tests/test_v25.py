@@ -200,6 +200,12 @@ class RegimeTests(unittest.TestCase):
         self.assertTrue(all(r["n"] > 0 for r in st["rows"]))                    # les quatre regimes sont visites
         self.assertTrue(all(r["verdict"] in ("pas assez de mois", "écart net", "≈ hasard") for r in st["rows"]))
         self.assertFalse(mv.regime_study(mv.Data(f), px[:100], self.NOW)["ready"])
+        # V70 : le bitcoin commence bien avant les chiffres officiels : memes mois mesures, et la date annoncee est celle du premier mois mesure
+        old = daily(ms(2010, 7, 17), self.NOW, lambda t: 10000 * math.exp(t / 3e11) * (1 + 0.1 * math.sin(t / 2e9)))
+        both = mv.regime_study(mv.Data(f), old, self.NOW)
+        self.assertGreater(both["n"], st["n"])
+        self.assertEqual(st["from"], "02/2019")
+        self.assertGreaterEqual(int(both["from"][3:]), 2016)
 
 
 class SurpriseAndFedTests(unittest.TestCase):

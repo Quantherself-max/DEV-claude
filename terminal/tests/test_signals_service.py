@@ -114,7 +114,8 @@ class ServiceSignalsTests(unittest.TestCase):
         self.assertIsNone(re.search(r"\b(PDL|PDH|PWL|PWH|PML|PMH)\b", names), names)
 
     def test_period_profiles_use_five_minute_candles_when_they_cover_the_period(self):
-        from engine import vpx
+        """V70 : les traits POC, VAH, VAL sont ceux des profils dessinés, faits sur bougies de 5 minutes."""
+        from engine import sessionvp
         m = self.svc.markets["BTCUSDT"]
         self.assertTrue(m.store.m5_old, "les bougies 5 min plus anciennes (70 jours) sont chargees")
         m5 = m.store.fine_m5()
@@ -124,13 +125,18 @@ class ServiceSignalsTests(unittest.TestCase):
         now = self.svc.source.now_ms()
         ws = sg.week_start(now)
         lv = {l["name"]: l["price"] for l in st["levels"]}
-        closed = [k for k in m5 if k.t + 300_000 <= now]
-        ref = vpx.build(closed, ws, now + 300_000, rows_cap=160, hvn_n=1)
-        self.assertIn("wPOC", lv)
-        self.assertAlmostEqual(lv["wPOC"], ref["poc"], places=6)
-        pw = vpx.build(closed, ws - 7 * 86_400_000, ws, rows_cap=160, hvn_n=1)
-        self.assertIn("pwPOC", lv)
-        self.assertAlmostEqual(lv["pwPOC"], pw["poc"], places=6)
+        w = m.session_profile("W")
+        self.assertEqual((w["source"], w["start"]), ("5 min", ws))
+        self.assertAlmostEqual(lv["wPOC"], w["poc"], places=6)
+        day = [k for k in m5 if k.t >= now // 86_400_000 * 86_400_000]
+        if len(day) >= 3:                                        # (pas de POC du jour pendant le premier quart d'heure)
+            self.assertAlmostEqual(lv["dPOC"], sessionvp.build(day, 100, fp=m.fp, now=now)["poc"], places=6)
+        pw = sessionvp.build([k for k in m5 if ws - 7 * 86_400_000 <= k.t < ws], 100)
+        pm = m.extra_profile("PM")
+        self.assertEqual(pm["source"], "5 min")
+        for name, p in (("pw", pw), ("pm", pm), ("py", m.extra_profile("PY"))):
+            for k in ("POC", "VAH", "VAL"):
+                self.assertAlmostEqual(lv[name + k], p[k.lower()], places=6, msg=name + k)
 
     def test_live_view_of_the_users_strategy(self):
         v = self.svc.strategy("BTCUSDT")

@@ -1,20 +1,30 @@
 """ATR (moyenne de Wilder, comme ta.atr de Pine) et changement d'echelle de temps."""
 from __future__ import annotations
 from datetime import datetime, timezone
-from dataclasses import dataclass
 
 
-@dataclass
 class Candle:
-    t: int          # ouverture, ms epoch UTC
-    o: float
-    h: float
-    l: float
-    c: float
-    v: float = 0.0  # volume (coin)
-    tb: float = 0.0  # volume acheteur agressif (taker buy), 0 si inconnu
-    q: float = 0.0   # V23 : volume en dollars (somme prix x quantite de chaque transaction) : q / v = prix moyen EXACT de la bougie ; 0 si inconnu
-    bq: float = 0.0  # V37 : volume acheteur agressif en dollars (delta en dollars EXACT : 2 x bq - q) ; 0 si inconnu
+    """Une bougie. V70 : champs fixes (`__slots__`) au lieu d'un dictionnaire par bougie, un quart de memoire en moins (le terminal en garde plus de
+    200 000).
+    t : ouverture, ms epoch UTC ; o, h, l, c : prix ; v : volume (coin) ; tb : volume acheteur agressif (taker buy), 0 si inconnu ;
+    q (V23) : volume en dollars (somme prix x quantite de chaque transaction) : q / v = prix moyen EXACT de la bougie ; 0 si inconnu ;
+    bq (V37) : volume acheteur agressif en dollars (delta en dollars EXACT : 2 x bq - q) ; 0 si inconnu."""
+    __slots__ = ("t", "o", "h", "l", "c", "v", "tb", "q", "bq")
+
+    def __init__(self, t, o, h, l, c, v=0.0, tb=0.0, q=0.0, bq=0.0):
+        self.t, self.o, self.h, self.l, self.c = t, o, h, l, c
+        self.v, self.tb, self.q, self.bq = v, tb, q, bq
+
+    def row(self) -> tuple:
+        return self.t, self.o, self.h, self.l, self.c, self.v, self.tb, self.q, self.bq
+
+    def __eq__(self, other):
+        return self.row() == other.row() if other.__class__ is self.__class__ else NotImplemented
+
+    __hash__ = None
+
+    def __repr__(self):
+        return "Candle(" + ", ".join(f"{k}={x!r}" for k, x in zip(self.__slots__, self.row())) + ")"
 
 
 def rma_atr(candles, n: int = 14) -> float:

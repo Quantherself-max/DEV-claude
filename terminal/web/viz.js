@@ -306,8 +306,9 @@ const VIZ = (() => {
         h += `<text x="${q.x > 0 ? m + pw - 2 : m + 2}" y="${sy > 0 ? 14 : H - 6}" text-anchor="${q.x > 0 ? 'end' : 'start'}"><tspan class="${q.on ? 'qn' : 'qt'}">${esc(q.name)}</tspan>${q.sub && (all || (one && q.on)) ? `<tspan dx="6" class="ax">${esc(q.sub)}</tspan>` : ''}</text>`;
       });
     });
-    h += `<text x="${m + pw - 7}" y="${cy - 6}" class="ax" text-anchor="end">${esc(s.xName)} →</text><text x="${cx + 7}" y="${mt + 14}" class="ax">↑ ${esc(s.yName)}</text>`;
-    const P = s.pts.map(p => [r1(px(p.x)), r1(py(p.y))]);
+    const P = s.pts.map(p => [r1(px(p.x)), r1(py(p.y))]), busy = (x0, x1, y0, y1) => P.some((p, i) => p[0] + (i === P.length - 1 && p[0] <= W * 0.7 ? 90 : 9) > x0 && p[0] - 9 < x1 && p[1] + 9 > y0 && p[1] - 9 < y1);      // V70 : le nom d'un axe change de côté s'il tombe sur un point
+    const under = busy(m + pw - 66, m + pw, cy - 18, cy), left = busy(cx + 4, cx + 46, mt, mt + 18) && !busy(cx - 46, cx - 4, mt, mt + 18);
+    h += `<text x="${m + pw - 7}" y="${cy + (under ? 15 : -6)}" class="ax" text-anchor="end">${esc(s.xName)} →</text><text x="${cx + (left ? -7 : 7)}" y="${mt + 14}" class="ax"${left ? ' text-anchor="end"' : ''}>↑ ${esc(s.yName)}</text>`;
     h += `<path d="M${P.map(p => p.join(',')).join('L')}" class="ln" stroke="${C.line}" stroke-opacity=".4" stroke-dasharray="2 4" style="stroke-width:1.5"/>`;
     P.forEach((p, i) => { const last = i === P.length - 1; h += `<circle cx="${p[0]}" cy="${p[1]}" r="${last ? 7 : 3}" fill="${last ? '#fff' : C.line}" fill-opacity="${last ? 1 : 0.25 + 0.5 * i / P.length}" class="${last ? 'dt' : ''}"/>`; });
     const e = P[P.length - 1]; if (e && s.now !== false) h += `<g class="qg"><text x="${e[0] + (e[0] > W * 0.7 ? -12 : 12)}" y="${e[1] + 4}" class="vv" text-anchor="${e[0] > W * 0.7 ? 'end' : 'start'}">${esc(s.now || 'maintenant')}</text></g>`;

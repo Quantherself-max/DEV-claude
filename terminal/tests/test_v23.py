@@ -220,8 +220,8 @@ class ExactVwapTests(unittest.TestCase):
         res = vwapx.series([k1] + fine, [D0 + 3_600_000 + i * 300_000 for i in range(12)], 300_000, [], kinds=("D",),
                            fine_from=D0 + 3_600_000, fine_ms=300_000)
         v = res["vwap"]["D"]
-        self.assertIsNone(v[0])                                               # premiere bougie de la periode : ligne coupee (comme avant)
-        self.assertAlmostEqual(v[1], (920 + 100.0 + 101.0) / 12.0)            # puis a jour a chaque bougie 5 min
+        self.assertAlmostEqual(v[0], (920 + 100.0) / 11.0)                    # V70 : a jour des la premiere bougie (avant : vide)
+        self.assertAlmostEqual(v[1], (920 + 100.0 + 101.0) / 12.0)            # puis a chaque bougie 5 min
         self.assertAlmostEqual(v[5], (920 + sum(100.0 + i for i in range(6))) / 16.0)
 
 

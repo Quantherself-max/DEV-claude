@@ -14,6 +14,7 @@ import os
 import time
 import urllib.error
 import urllib.request
+from array import array
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -112,14 +113,16 @@ def ffill(series: list[tuple[int, float]], start: int, end: int) -> dict[int, fl
 
 
 class OpenData:
-    """Telecharge (si la copie a plus de `ttl_hours`) puis lit les jeux libres."""
+    """Telecharge (si la copie a plus de `ttl_hours`) puis lit les jeux libres.
+    V70 : les fichiers sont lus au fil de l'eau et seules les colonnes demandees restent en memoire, serrees (16 octets par jour). Avant, toutes les
+    lignes de tous les fichiers y restaient sous forme de dictionnaires : plus de 200 Mo pour une vingtaine de courbes."""
 
     def __init__(self, folder, base: str = RAW, ttl_hours: float = 12.0, files: dict | None = None):
         self.dir = Path(folder)
         self.base = base.rstrip("/")
         self.ttl = ttl_hours * 3600.0
         self.files = dict(files or FILES)
-        self._cache: dict[str, list[dict]] = {}
+        self._cache: dict[tuple, tuple] = {}                 # (fichier, colonne) -> (jours, valeurs)
 
     def path(self, name: str) -> Path:
         return self.dir / f"{name}.csv"
@@ -146,38 +149,43 @@ class OpenData:
                 tmp = p.with_suffix(".tmp")
                 tmp.write_bytes(data)
                 os.replace(tmp, p)
-                self._cache.pop(name, None)
+                for k in [k for k in self._cache if k[0] == name]:
+                    del self._cache[k]
                 res[name] = "ok"
             except (urllib.error.URLError, TimeoutError, ConnectionError, ValueError, OSError) as e:
                 res[name] = "copie locale (erreur : " + type(e).__name__ + ")" if p.exists() else "indisponible (" + type(e).__name__ + ")"
         return res
 
-    def rows(self, name: str) -> list[dict]:
-        if name not in self._cache:
-            p = self.path(name)
-            self._cache[name] = read_csv(p) if p.exists() else []
-        return self._cache[name]
+    def rows(self, name: str):
+        """Lignes du fichier, lues une par une (rien n'est garde)."""
+        p = self.path(name)
+        if p.exists():
+            with open(p, encoding="utf-8", errors="replace", newline="") as f:
+                yield from csv.DictReader(f)
+
+    def _serie(self, name: str, what: str, make) -> list[tuple[int, float]]:
+        key = (name, what)
+        hit = self._cache.get(key)
+        if hit is None:
+            s = make(self.rows(name))
+            hit = self._cache[key] = (array("q", [t for t, _ in s]), array("d", [v for _, v in s]))
+        return list(zip(*hit))
 
     def available(self) -> list[str]:
         return [n for n in self.files if self.path(n).exists()]
 
     # ---------- series nommees ----------
     def cm(self, name: str, col: str) -> list[tuple[int, float]]:
-        return column(self.rows(name), "time", col)
+        return self._serie(name, col, lambda rows: column(rows, "time", col))
 
     def macro(self, name: str) -> list[tuple[int, float]]:
-        rows = self.rows(name)
-        if name == "vix":
-            return column(rows, "DATE", "CLOSE")
-        if name in ("wti", "brent", "natgas"):
-            return column(rows, "Date", "Price")
-        if name == "fx":
-            return dxy_series(rows)
-        raise KeyError(name)
+        make = {"vix": lambda rows: column(rows, "DATE", "CLOSE"), "fx": dxy_series,
+                **{k: (lambda rows: column(rows, "Date", "Price")) for k in ("wti", "brent", "natgas")}}[name]
+        return self._serie(name, "", make)
 
     def stablecoin_supply(self) -> list[tuple[int, float]]:
         """Offre totale USDT + USDC + DAI (en dollars), jour par jour ; chaque stablecoin compte a partir de sa premiere valeur."""
-        parts = [dict(self.cm(n, "SplyCur")) for n in ("usdt", "usdc", "dai") if self.rows(n)]
+        parts = [p for p in (dict(self.cm(n, "SplyCur")) for n in ("usdt", "usdc", "dai")) if p]
         if not parts:
             return []
         days = sorted(set().union(*[set(p) for p in parts]))

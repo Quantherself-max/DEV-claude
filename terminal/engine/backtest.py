@@ -464,14 +464,6 @@ def simulate_swing(ds: "Dataset", ma, t0: float, side: str, etype: str, entry: f
             "side": side, "partial": partial, "tp1_t": tp1_t, "atr_in": _range_frac(H, L, C, j), "atr_out": _range_frac(H, L, C, exit_q)}
 
 
-def _range_frac(H, L, C, i: int, n: int = 14) -> float:
-    """Amplitude moyenne (haut - bas) des n bougies fermees AVANT la bougie i, en fraction du prix : connue au moment de l'ordre."""
-    a = max(0, i - n)
-    if i <= a or C[i - 1] <= 0:
-        return 0.0
-    return sum(H[k] - L[k] for k in range(a, i)) / (i - a) / C[i - 1]
-
-
 # =====================================================================================================
 #  Etape 3 : selection par une regle, puis metriques
 # =====================================================================================================

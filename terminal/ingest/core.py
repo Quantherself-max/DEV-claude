@@ -94,6 +94,10 @@ class RateLimiter:
         return max(0.0, self.not_before - self.now())
 
 
+SMALL = 20_000                # V70 : une réponse demandée sans durée de vie n'est gardée que si elle est petite (les pages de bougies ne resservent jamais)
+META_KEEP = 512               # V70 : adresses dont on garde l'origine (heure, copie ou non)
+
+
 class TTLCache:
     def __init__(self, max_items: int = 256, now=time.time):
         self.max, self.now = max_items, now
@@ -147,6 +151,14 @@ class HttpClient:
         """Origine de la dernière réponse rendue pour cette adresse : {'t': heure, 'cached': bool, 'stale': bool}."""
         return self._meta.get(self.url(path, params), {})
 
+    def _mark(self, url: str, m: dict) -> None:
+        """V70 : origine de la réponse rendue ; les META_KEEP adresses les plus récentes seulement (elles s'accumulaient sans fin)."""
+        with self.lock:
+            self._meta.pop(url, None)
+            self._meta[url] = m
+            while len(self._meta) > META_KEEP:
+                del self._meta[next(iter(self._meta))]
+
     def _note_headers(self, headers: dict) -> None:
         if not self.weight_header:
             return
@@ -167,7 +179,7 @@ class HttpClient:
             val, age = self.cache.get(url)
             if val is not None and age <= ttl:
                 self.cache_hits += 1
-                self._meta[url] = {"t": self.now() - age, "cached": True, "stale": False}
+                self._mark(url, {"t": self.now() - age, "cached": True, "stale": False})
                 return val
         err = None
         tries = self.retries if retries is None else retries
@@ -189,8 +201,9 @@ class HttpClient:
                     else:
                         self.lat.append((self.now() - t0) * 1000.0)
                         self.last_ok, self.last_error = self.now(), ""
-                        self.cache.put(url, data)
-                        self._meta[url] = {"t": self.now(), "cached": False, "stale": False}
+                        if ttl > 0 or stale_ok or len(body) <= SMALL:
+                            self.cache.put(url, data)
+                        self._mark(url, {"t": self.now(), "cached": False, "stale": False})
                         return data
                 else:
                     snippet = body.decode("utf-8", "replace")[:160].replace("\n", " ") if body else ""
@@ -221,7 +234,7 @@ class HttpClient:
             val, age = self.cache.get(url)
             if val is not None:
                 self.stale_served += 1
-                self._meta[url] = {"t": self.now() - age, "cached": True, "stale": True, "error": str(err)}
+                self._mark(url, {"t": self.now() - age, "cached": True, "stale": True, "error": str(err)})
                 return val
         raise err
 

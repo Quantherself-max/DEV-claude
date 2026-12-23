@@ -10,7 +10,6 @@ Rien n'est inventé : une partie indisponible renvoie {"erreur": ...}, que l'ass
 from __future__ import annotations
 import json
 import math
-import time
 from datetime import datetime, timedelta, timezone
 
 try:
@@ -103,14 +102,18 @@ class TerminalTools:
                  "semaine, du mois, VWAP, POC, VAH, VAL, POC vierges), poches de liquidation estimées, balayages récents, contexte, profils du jour, "
                  "de la semaine et du mois (sans le détail par prix), niveaux du gamma des options pour le BTC, absorptions.",
                  {"paire": S, "unite": TF}, ["paire", "unite"]),
-            tool("bougies", "Dernières bougies d'une paire (heure de Paris) avec, alignés sur chaque bougie : volume, delta (acheteurs moins "
+            tool("bougies", "Bougies d'une paire (heure de Paris) avec, alignés sur chaque bougie : volume, delta (acheteurs moins "
                  "vendeurs agressifs, en pièces et en dollars), CVD, intérêt ouvert, financement, delta du comptant. Pour décrire un mouvement, "
-                 "une tendance récente, qui a poussé le prix.",
-                 {"paire": S, "unite": TF, "nombre": {"type": "integer", "minimum": 5, "maximum": 120, "description": "Nombre de bougies (5 à 120)"}},
+                 "une tendance récente, qui a poussé le prix. Les dernières par défaut ; `jusqu_au` pour une autre époque (le bitcoin remonte au "
+                 "17 juillet 2010 en 1h, 4h, 1d, 1w et 1M : Mt. Gox jusqu'en avril 2013, Bitstamp jusqu'à fin 2019, perpétuel Binance ensuite) : "
+                 "alors prix et volumes seulement.",
+                 {"paire": S, "unite": TF, "nombre": {"type": "integer", "minimum": 5, "maximum": 120, "description": "Nombre de bougies (5 à 120)"},
+                  "jusqu_au": {"type": "string", "description": "Date AAAA-MM-JJ : les bougies s'arrêtent à la fin de ce jour (facultatif)"}},
                  ["paire", "unite", "nombre"]),
             tool("profils_volume", "Profils de volume d'une paire : POC, VAH, VAL, plus haut, plus bas, nœuds de volume (HVN, LVN), forme, delta "
                  "total et part des achats, et les prix où les acheteurs puis les vendeurs ont le plus dominé (delta par prix). Périodes : D jour, "
-                 "W semaine, M mois, Q trimestre, PM mois précédent, Y année, PY année précédente, A tout l'historique.",
+                 "W semaine, M mois, Q trimestre, PM mois précédent, Y année, PY année précédente, A tout l'historique (depuis juillet 2010 pour "
+                 "le bitcoin, chaque année pesant autant).",
                  {"paire": S, "periodes": {"type": "array", "items": {"type": "string", "enum": ["D", "W", "M", "Q", "PM", "Y", "PY", "A"]},
                                            "description": "Périodes voulues"}}, ["paire", "periodes"]),
             tool("tpo", "Profils TPO (temps passé à chaque prix) des dernières séances : POC, zone de valeur, fourchette initiale, single prints, "
@@ -118,8 +121,8 @@ class TerminalTools:
                  {"paire": S, "seance": {"type": "string", "enum": ["D", "4h", "1h", "W", "M"]}}, ["paire", "seance"]),
             tool("quant", "Moteur exact (onglet Quant) d'une paire : CVD transaction par transaction du perpétuel et du comptant (5 min à 24 h), "
                  "achats du comptant contre ceux des perpétuels sur 24 et 48 heures avec la lecture de conviction, régime de marché sur 15 min, "
-                 "1 h et 4 h, divergences prix / CVD, absorptions, carnet d'ordres (déséquilibre, murs), profil de volume exact, intérêt ouvert et "
-                 "financement sur Binance, Bybit, OKX, et pour le BTC le CVD par bourse et le réseau Bitcoin. Le moteur démarre à la première "
+                 "1 h et 4 h, divergences prix / CVD, absorptions, carnet d'ordres (déséquilibre, murs), intérêt ouvert et "
+                 "financement (pour 8 heures) sur Binance, Bybit, OKX, et pour le BTC le CVD par bourse et le réseau Bitcoin. Le moteur démarre à la première "
                  "demande : l'historique de 24 heures peut prendre une minute.",
                  {"paire": S}, ["paire"]),
             tool("options_btc", "Options BTC de Deribit : exposition gamma, bascule du gamma, murs de calls et de puts, max pain par échéance, "
@@ -147,6 +150,10 @@ class TerminalTools:
                  {"paire": S}, ["paire"]),
             tool("gamma_options", "Onglet GEX : profil du gamma des options BTC par strike (Deribit, Bybit, OKX), murs, bascule, plus fort gamma, "
                  "mouvement attendu, échéances."),
+            tool("controle_des_donnees", "Contrôle permanent des données du terminal pour une paire : chaque source (bougies, transactions, intérêt "
+                 "ouvert, funding, options, macro, historique) est-elle à jour, et les chiffres recoupés par deux chemins sont-ils justes ? À lire quand "
+                 "l'utilisateur doute d'un chiffre, demande si les données sont à jour, ou quand un autre outil rend une valeur surprenante.",
+                 {"paire": S}, ["paire"]),
         ]
 
     # ---------- exécution ----------
@@ -168,7 +175,7 @@ class TerminalTools:
         names = {"niveaux_et_zones": "niveaux et zones", "bougies": "bougies", "profils_volume": "profils de volume", "tpo": "TPO",
                  "quant": "Quant", "options_btc": "options BTC et baleines", "liquidations": "liquidations", "flux_par_taille": "flux par taille",
                  "idees_et_signaux": "idées de trade", "macro": "macro", "divergences": "divergences", "strategie_et_regime": "stratégie et régime",
-                 "gamma_options": "gamma des options", "web_search": "recherche web"}
+                 "gamma_options": "gamma des options", "controle_des_donnees": "contrôle des données", "web_search": "recherche web"}
         a = args or {}
         bits = [str(a[k]).replace("USDT", "") for k in ("paire", "unite", "seance", "periode") if a.get(k)]
         if a.get("periodes"):
@@ -200,10 +207,18 @@ class TerminalTools:
                                        "profiles", "vp", "gex", "absorb", "error") if st.get(k) is not None}
         return dump(out, cap=20, drop=DROP | {"rows", "marks", "ladder", "tpo", "stats", "byStrike"})
 
-    def t_bougies(self, paire, unite, nombre=40):
+    def t_bougies(self, paire, unite, nombre=40, jusqu_au=None):
         sym = str(paire).upper()
         m = self._market(sym)
         n = max(5, min(120, int(nombre)))
+        if jusqu_au:                                                  # V70 : une autre époque, lue dans l'historique long
+            end = int(datetime.strptime(str(jusqu_au)[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp() * 1000) + 86_400_000
+            if end < self.app.source.now_ms():
+                r = self.svc.get_bars(sym, unite, end, max(50, n))
+                src = m.long.source_at(end - 1) if m.has_long else None
+                return dump({"paire": sym, "unite": unite, "bourse": src or "Binance perpétuel", "erreur": r.get("error"),
+                             "colonnes": ["heure de Paris (ouverture)", "ouverture", "haut", "bas", "clôture", "volume (pièces)"],
+                             "bougies": [[paris(k[0] * 1000)] + [_sig(x) for x in k[1:6]] for k in (r.get("candles") or [])[-n:]]}, cap=n + 1)
         with self.svc.lock:
             cs = list(m.chart_candles(unite)[-n:])
         rows = [[paris(k.t), _sig(k.o), _sig(k.h), _sig(k.l), _sig(k.c), _sig(k.v), _sig(2 * k.tb - k.v) if k.tb else None,
@@ -361,6 +376,20 @@ class TerminalTools:
                 r = {**r, "profile": sorted(r["profile"], key=lambda x: abs((x.get("strike") if isinstance(x, dict) else x[0]) - price))[:30]}
         return dump(r, cap=30)
 
+    def t_controle_des_donnees(self, paire):                          # V70
+        from data.checkup import ago
+        sym = str(paire).upper()
+        self._market(sym)
+        c, words = self.app.checkup(sym), {"ok": "à jour", "late": "EN RETARD", "down": "RIEN REÇU", "wait": "en cours de lecture", "off": "en veille"}
+
+        def line(r):
+            age = r["text"] or (f"il y a {ago(r['age'])}" if r["age"] is not None else None)
+            return ", ".join(str(x) for x in (words[r["state"]], age, r["why"] or r["note"]) if x)
+        return dump({"paire": sym, "conclusion": c["text"], "a_surveiller": [f"{i['name']} : {i['text']}" + (f" ({i['why']})" if i["why"] else "") for i in c["issues"]],
+                     "sources": {g["name"]: {r["name"]: line(r) for r in g["rows"]} for g in c["groups"]},
+                     "recoupements": {k["name"]: ("non vérifié : " if k["ok"] is None else "" if k["ok"] else "ÉCART : ") + k["text"] for k in c["checkList"]},
+                     "autres_paires": [f"{o['symbol']} : {o['text']}" for o in c["others"]]}, cap=20)
+
 
 def _ms(tf: str) -> int:
     from engine.atr import INTERVAL_MS
@@ -373,17 +402,20 @@ def _profile_summary(p: dict, price) -> dict:
                                  "exact", "step", "source") if p.get(k) is not None}
     rows = [r for r in p.get("rows") or [] if r[2] is not None]
     step = p.get("step") or 0
+    top = lambda r: r[0] * p["ratio"] if p.get("ratio") else r[0] + step      # V70 : lignes égales en pourcentage (tout l'historique)
     if rows:
         d = sorted(rows, key=lambda r: 2 * r[2] - r[1])
-        out["vendeurs_dominants"] = [{"de": r[0], "a": r[0] + step, "delta": 2 * r[2] - r[1]} for r in d[:5] if 2 * r[2] - r[1] < 0]
-        out["acheteurs_dominants"] = [{"de": r[0], "a": r[0] + step, "delta": 2 * r[2] - r[1]} for r in d[::-1][:5] if 2 * r[2] - r[1] > 0]
+        out["vendeurs_dominants"] = [{"de": r[0], "a": top(r), "delta": 2 * r[2] - r[1]} for r in d[:5] if 2 * r[2] - r[1] < 0]
+        out["acheteurs_dominants"] = [{"de": r[0], "a": top(r), "delta": 2 * r[2] - r[1]} for r in d[::-1][:5] if 2 * r[2] - r[1] > 0]
         if price:
-            here = [r for r in p["rows"] if r[0] <= price < r[0] + step]
+            here = [r for r in p["rows"] if r[0] <= price < top(r)]
             if here:
                 r = here[0]
-                out["au_prix_actuel"] = {"de": r[0], "a": r[0] + step, "volume": r[1], "delta": (2 * r[2] - r[1]) if r[2] is not None else None,
+                out["au_prix_actuel"] = {"de": r[0], "a": top(r), "volume": r[1], "delta": (2 * r[2] - r[1]) if r[2] is not None else None,
                                          "part_du_volume_max": r[1] / max(x[1] for x in p["rows"]) if p["rows"] else None}
-    out["unite_delta"] = "pièces (acheteurs agressifs moins vendeurs agressifs)"
+    unit = {"rel": "activité relative : 1 = une journée d'activité moyenne de son époque, pour que chaque année pèse autant", "usd": "dollars"}
+    out["unite_volume"] = unit.get(p.get("count"), "pièces")
+    out["unite_delta"] = out["unite_volume"] + " (acheteurs agressifs moins vendeurs agressifs)"
     return out
 
 

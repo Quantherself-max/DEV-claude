@@ -24,8 +24,8 @@ var QUANTV = (() => {                                                    // rech
   // ---------- séries ----------
   function cut(w) {                                                      // la période choisie, dans la série déjà reçue
     const d = ind[sym() + '|' + w.tf]; if (!d || !d.ready) return null;
-    const s = a => (a || []).slice(-w.n);
-    return {x: s(d.times).map(t => t * 1000), px: s(d.close), perp: s(d.deltaUsd), spot: d.spotOk ? s(d.spotDeltaUsd) : null, oi: s(d.oi).map(c => (c ? c[3] : null)), fund: s(d.funding), ll: d.liqOk ? s(d.liqLong) : null, ls: d.liqOk ? s(d.liqShort) : null, d};
+    const s = a => (a || []).slice(-w.n), b = a => { const v = (a || [])[(a || []).length - w.n - 1]; return ok(v) ? v : null; };      // b : juste avant la période (V70)
+    return {x: s(d.times).map(t => t * 1000), px: s(d.close), perp: s(d.deltaUsd), spot: d.spotOk ? s(d.spotDeltaUsd) : null, oi: s(d.oi).map(c => (c ? c[3] : null)), px0: b(d.close), oi0: b((d.oi || []).map(c => (c ? c[3] : null))), fund: s(d.funding), ll: d.liqOk ? s(d.liqLong) : null, ls: d.liqOk ? s(d.liqShort) : null, d};
   }
   const cum = a => { let t = 0; return a.map(v => (t += ok(v) ? v : 0)); };
   function pack(x, step, cols) {                                         // regroupe des bougies par tranches calées sur l'horloge
@@ -79,14 +79,19 @@ var QUANTV = (() => {                                                    // rech
   }
   function flowCard() {
     const w = WIN[win], s = cut(w); if (!s) return wait('Prix et achats nets');
-    const a = s.spot ? cum(s.spot) : null, b = cum(s.perp), p0 = s.px.find(ok), p1 = s.px[s.px.length - 1], mv = p0 ? (p1 / p0 - 1) * 100 : null, last = v => (v ? v[v.length - 1] : null);
+    const a = s.spot ? cum(s.spot) : null, b = cum(s.perp), p0 = s.px0 || s.px.find(ok), p1 = s.px[s.px.length - 1], day = win === 'd', mv = day ? LT.change24(sym()) : p0 ? (p1 / p0 - 1) * 100 : null, last = v => (v ? v[v.length - 1] : null);
     const T = [], add = (n, v) => { if (ok(v)) T.push(`${n} <b class="${tone(v)}">${usd(v, true)}</b>`); };
     add('argent réel', last(a)); add('levier', last(b));
-    return V.card({title: 'Prix et achats nets', right: `<span class="tg ${tone(mv)}">${pct(mv)}</span>`, read: `Achats moins ventes ${w.say} : ${T.join(', ')}.`,
+    return V.card({title: 'Prix et achats nets', right: `<span class="tg ${tone(mv)}"${day ? ' data-c24' : ''}>${pct(mv)}</span>`, read: `Achats moins ventes ${w.say} : ${T.join(', ')}.`,
       help: 'En bas : achats moins ventes au prix du marché, cumulés depuis le début de la période. Une hausse portée par l\'argent réel (comptant) tient mieux qu\'une hausse portée par le seul levier.',
       body: V.slot({h: 168, x: s.x, series: [{name: 'Prix', color: C.line, y: s.px, area: true, areaOp: 0.14}], fmtY: fp, sync: 'quant', xAxis: false, mr: 76, aria: 'Prix'}) +
         V.legend([[C.spot, 'Comptant (argent réel)'], [C.perp, 'Perpétuels (levier)']].slice(a ? 0 : 1)) +
         V.slot({h: 176, x: s.x, series: [a && {name: 'Comptant', color: C.spot, y: a}, {name: 'Perpétuels', color: C.perp, y: b}].filter(Boolean), zero: true, fmtY: v => usd(v), fmtTip: v => usd(v, true), sync: 'quant', mr: 76, aria: 'Achats nets cumulés'})});
+  }
+  // V70 : la variation sur 24 h suit celle de la barre du haut, sans attendre que la carte se redessine
+  function prices() {
+    const e = on && win === 'd' && box.querySelector('[data-c24]'), v = e ? LT.change24(sym()) : null; if (!ok(v)) return;
+    e.textContent = pct(v); e.className = 'tg ' + tone(v);
   }
   const offWhy = () => (q && q.ok === false ? V.empty('Mesuré seulement en direct', q.why || '') : V.load(q && q.warming ? 'Le moteur démarre, compte 30 secondes…' : 'Lecture…'));
   const WHO = {spot: 'l\'argent réel', perp: 'le levier', both: 'les deux'}, SAY = {spot1: 'De l\'argent réel achète : le mouvement est plus solide.', 'spot-1': 'De l\'argent réel vend : la pression est de fond, pas seulement du levier.', perp1: 'Le levier tire le prix : plus fragile tant que l\'argent réel ne suit pas.',
@@ -97,7 +102,7 @@ var QUANTV = (() => {                                                    // rech
     if (!W) return V.card({title: t, body: D && D.error ? V.empty('Pas encore mesuré', D.error) : offWhy()});
     const rows = [['15m', '15 min'], ['1h', '1 heure'], ['4h', '4 heures']].map(([k, l]) => {
       const x = W[k] || {}, R = x.read || {}, L = x.lead, yes = L && ok(L.spot) && L.r2 >= 0.08;
-      return `<div class="qm"><span class="muted">${l}</span><div>${yes ? V.seg([{label: 'Comptant', v: L.spot, color: C.spot}, {label: 'Perpétuels', v: L.perp, color: C.perp}], {legend: false}) : '<div class="sg no"><i>les achats et ventes n\'expliquent pas le prix</i></div>'}</div><b class="${tone(R.driver === 'none' ? 0 : R.dir)}">${esc(yes ? drive(R) : ok(x.move) ? pct(x.move * 100, 2) : '')}</b></div>`; }).join('');
+      return `<div class="qm"><span class="muted">${l}</span><div>${yes ? V.seg([{label: 'Comptant', v: L.spot, color: C.spot}, {label: 'Perpétuels', v: L.perp, color: C.perp}], {legend: false}) : `<div class="sg no"><i>${L ? 'les achats et ventes n\'expliquent pas le prix' : 'mesure en cours'}</i></div>`}</div><b class="${tone(R.driver === 'none' ? 0 : R.dir)}">${esc(yes ? drive(R) : ok(x.move) ? pct(x.move * 100, 2) : '')}</b></div>`; }).join('');
     const R1 = (W['1h'] && W['1h'].read) || {};
     return V.card({title: t, help: 'Minute par minute, on compare le prix aux achats nets du comptant et à ceux des perpétuels : la part de chacun est la part du mouvement qu\'il explique. Toutes les grandes bourses sont additionnées.',
       read: SAY[R1.driver + R1.dir] ? 'Dernière heure : ' + SAY[R1.driver + R1.dir].replace(/^./, c => c.toLowerCase()) : 'Part du mouvement expliquée par l\'argent réel et par le levier.', body: `<div class="qms">${rows}</div>` + V.legend([[C.spot, 'Comptant (argent réel)'], [C.perp, 'Perpétuels (levier)']])});
@@ -115,7 +120,8 @@ var QUANTV = (() => {                                                    // rech
   // ---------- 2. le levier ----------
   function oiCard() {
     const w = WIN[win], s = cut(w), L = lev(), o = L && L.oi, t = 'Positions ouvertes'; if (!s) return wait(t);
-    const a0 = s.oi.find(ok), y = s.oi.map(v => (ok(v) && a0 ? (v / a0 - 1) * 100 : null)), e = y.filter(ok).pop(), rk = o && o.rank30;
+    const lo = s.oi.filter(ok).pop(), chg = o ? {d: o.chg24h, w: o.chg7d}[win] : null;                     // V70 : même variation que le panneau Marché
+    const a0 = ok(chg) && ok(lo) ? lo / (1 + chg) : s.oi0 || s.oi.find(ok), y = s.oi.map(v => (ok(v) && a0 ? (v / a0 - 1) * 100 : null)), e = y.filter(ok).pop(), rk = o && o.rank30;
     if (!ok(e)) return V.card({title: t, body: V.empty('Pas encore de relevé')});
     return V.card({title: t, right: o ? `<b>${usd(o.usd)}</b>` : '', read: `${Math.abs(e) < 0.5 ? 'Stable' : e > 0 ? 'Du levier entre' : 'Du levier sort'} : <b>${pct(e)}</b> ${w.say}.`,
       help: 'Total des positions à levier encore ouvertes. Quand il monte, de nouveaux paris arrivent ; quand il baisse, des positions se ferment.',
@@ -265,8 +271,8 @@ var QUANTV = (() => {                                                    // rech
     } catch (e) { err.ind = e.message; render(SER); later('ind', pullInd, 8); }
   }
   async function pullQuant() {
-    const s = sym();
-    try { const r = await LT.api('/api/quant?symbol=' + s); if (!on || s !== sym()) return; r._sym = s; q = r; err.q = ''; render({...NOW, more: moreCards}); } catch (e) { err.q = e.message; put('head', head); }
+    const s = sym(), first = !lev();
+    try { const r = await LT.api('/api/quant?symbol=' + s); if (!on || s !== sym()) return; r._sym = s; q = r; err.q = ''; render({...NOW, more: moreCards, ...(first ? {oi: oiCard, crowd: crowdCard} : {})}); prices(); } catch (e) { err.q = e.message; put('head', head); }
     later('q', pullQuant, q && q.ok === false ? 20 : 5);
   }
   async function pullBig() {
@@ -286,6 +292,6 @@ var QUANTV = (() => {                                                    // rech
       if (f) { sig[f] = d.open; if (d.open) V.paint(d); }
     }, true);
   }
-  return {init, show: () => { on = true; render(); pull(); }, hide: () => { on = false; Object.values(tm).forEach(clearTimeout); }, refresh: () => { q = null; render(null, true); pull(); }, _: {force, roll, pack, cum, word, sayFlow, set: o => { if (o.LT) LT = o.LT; if (o.ind) Object.assign(ind, o.ind); if ('q' in o) q = o.q; if ('etf' in o) etf = o.etf; if ('cex' in o) cex = o.cex; if (o.win) win = o.win; }, press, etfOf, bigs, whaleCard, exLiq}};
+  return {init, show: () => { on = true; render(); pull(); }, hide: () => { on = false; Object.values(tm).forEach(clearTimeout); }, refresh: () => { q = null; render(null, true); pull(); }, prices, _: {force, roll, pack, cum, word, sayFlow, set: o => { if (o.LT) LT = o.LT; if (o.ind) Object.assign(ind, o.ind); if ('q' in o) q = o.q; if ('etf' in o) etf = o.etf; if ('cex' in o) cex = o.cex; if (o.win) win = o.win; }, press, etfOf, bigs, whaleCard, exLiq, flowCard, oiCard, moversCard}};
 })();
 if (typeof module !== 'undefined') module.exports = QUANTV;

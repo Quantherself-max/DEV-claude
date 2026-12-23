@@ -40,7 +40,7 @@ RULES = [
     (r"treasury|bond auction|note auction|bill auction", "AUCTION", "auction", 0.3, 0, "Adjudication de dette US"),
     (r"ecb|boe|boj|monetary policy|main refinancing|bank rate|policy rate", "CB_OTHER", "fed", 0.5, 0, "Banque centrale (hors Fed)"),
 ]
-NOISE = re.compile(r"holiday|crude oil|natural gas|api|baker hughes|mortgage|housing|building permits|home sales", re.I)
+NOISE = re.compile(r"holiday|crude oil|natural gas|\bapi\b|baker hughes|mortgage|housing|building permits|home sales", re.I)
 
 
 def classify(title: str, country: str = "USD"):

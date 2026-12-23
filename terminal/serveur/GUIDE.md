@@ -30,7 +30,7 @@ Le terminal est un programme : il surveille le marché, calcule les idées de tr
    Si tu vois « KO » avec une erreur de zone ou « 451 », ce serveur est dans un pays bloqué : choisis un autre emplacement.
 6. **Arrête le terminal de ton PC** (ou mets `TERMINAL_SIGNALS=0` dans son `.env`), sinon tu recevras chaque idée en double.
 
-Au premier lancement, le terminal télécharge l'historique (depuis 2019) : compte quelques minutes avant les premières idées.
+Au premier lancement, le terminal télécharge les bougies de Binance (depuis 2019) : compte quelques minutes avant les premières idées. L'historique du bitcoin depuis 2010 est déjà dans le dossier.
 
 ## Option : un Raspberry Pi à la maison (Raspberry Pi 4 Modèle B, 2 Go suffit)
 Un achat unique au lieu d'un abonnement, consommation de quelques watts. Il te faut, en plus de la carte :

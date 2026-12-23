@@ -1,7 +1,8 @@
-# Liq Terminal (V69)
+# Liq Terminal (V70)
 
 Un terminal **local**, qui tourne uniquement sur ton PC. Il rassemble :
 
+- **Tout l'historique du Bitcoin, et chaque chiffre vérifié** (V70) : le Bitcoin depuis juillet 2010 sur le graphique et dans les profils de volume, livré avec le terminal (rien à télécharger) ; trois fois moins de mémoire ; un seul calcul de profil partout, celui de TradingView ; un contrôle permanent des données, qui répare ce qui manque (voir « V70 » plus bas).
 - **Un terminal redessiné** (V69) : cinq pages au lieu de huit écrans et de huit onglets de texte, un graphique rangé comme TradingView, 56 outils de dessin, une échelle de prix qui se recale toute seule quand tu changes de paire, des pages Quant, Macro, Idées et Backtest lues en images, et les bilans macro sur Telegram en une seule image (voir « V69 » plus bas).
 - **Six défauts corrigés** (V68) : le journal des idées suit la règle mesurée, une idée en retard part au prix du moment (ou pas du tout), aucun message Telegram ne se perd, les poches de liquidation se créent en continu, une panne de l'intérêt ouvert ne fige plus les bougies, la mise à jour n'installe jamais une version plus ancienne (voir « V68 » plus bas).
 - **Profils de volume du comptant sur le graphique, et les niveaux clés pris sur un seul marché** (V67) : mêmes outils que pour les perpétuels (POC, VAH, VAL, nœuds, POC évolutifs et vierges, delta par prix), et en un coup d'œil ce que le comptant a pris et pas les perpétuels, ou l'inverse (voir « V67 » plus bas).
@@ -45,7 +46,7 @@ Un terminal **local**, qui tourne uniquement sur ton PC. Il rassemble :
 - **Macro de la semaine et du mois** (V25, réunies sur la page **Macro** en V27) : vision d'ensemble (régime, Fed, consensus, annonces à venir) et analyse mensuelle (projections, communiqué annoté, scénarios, rapports des banques) (voir « V25 » plus bas).
 - **Gros ordres et absorptions lisibles** (V24.1) : les gros ordres agressifs deviennent des **bulles vertes (achats) et rouges (ventes) dessinées derrière les bougies**, qui restent toujours entières ; les absorptions en direct deviennent des **murs** (trait horizontal au prix) ; seuls les 3 plus gros montants sont écrits (réglable), le reste au survol (voir « V24.1 » plus bas).
 - **Un historique qui explique chaque idée** (V24, page **Historique**) : pour chaque idée envoyée, un **graphique du trajet du prix** (entrée, stop, objectifs, zone, moments clés), le récit en clair (pourquoi le terminal l'a proposée, le plan, ce qui s'est passé heure par heure, le résultat expliqué, le meilleur et le pire moment, ce que le prix a fait ensuite), les résultats **par catégorie** (paire, sens, qualité, tendance, mois), ce que le backtest **attendait** face à ce qui est **arrivé**, et les résultats **en dollars** selon la somme que tu risques par idée (voir « V24 » plus bas).
-- **Calculs au prix près, sur chaque transaction** (V23) : le terminal télécharge **chaque transaction** de Binance des 62 derniers jours (archives publiques, puis le flux en direct) : profils de volume, POC, VAH, VAL, nœuds, profil de séance, volume et delta du TPO, prix le plus échangé des zones et POC vierges sont calculés sur ce qui s'est **réellement échangé à chaque prix**, plus déduits des bougies ; le **VWAP** est exact (volume en dollars) et suit les bougies de 5 minutes en 5 et 15 minutes (voir « V23 » plus bas).
+- **Calculs au prix près, sur chaque transaction** (V23) : le terminal télécharge **chaque transaction** de Binance des derniers jours (15 depuis la V70, 62 avant ; archives publiques, puis le flux en direct) : profils de volume, POC, VAH, VAL, nœuds, profil de séance, volume et delta du TPO, prix le plus échangé des zones et POC vierges sont calculés sur ce qui s'est **réellement échangé à chaque prix**, plus déduits des bougies ; le **VWAP** est exact (volume en dollars) et suit les bougies de 5 minutes en 5 et 15 minutes (voir « V23 » plus bas).
 - **Toutes les mesures refaites sur l'historique Binance** (V22) : SOL a enfin **ses propres mesures** (idées du terminal, ta stratégie VWAP, VWAP ancrés, poches, squeezes avec l'intérêt ouvert réel, TPO, absorptions), calculées sur le **perpétuel SOL** depuis septembre 2020 avec le **vrai volume acheteur agressif** ; le BTC est vérifié sur deux historiques (13 ans de Bitstamp et le perpétuel Binance depuis 2020), qui disent la même chose (voir « V22 » plus bas).
 - **Absorptions avec le delta** (V21) : sur le graphique principal, chaque bougie dont le delta (volume acheteur agressif − vendeur agressif, donnée réelle de Binance) va fortement CONTRE son sens est marquée (vendeurs absorbés : triangle vert ; acheteurs absorbés : triangle rouge), et en direct le terminal repère au prix près les gros volumes agressifs absorbés sans que le prix passe au travers (cercles, et repère dans le carnet). Le terminal **mesure lui-même** sur ton historique Binance si ces absorptions annoncent la suite (voir « V21 » plus bas).
 - **TPO de la semaine et du mois** (V20) : la vue **▥ TPO** affiche maintenant les profils de marché **du mois** (une lettre par jour) et **de la semaine** (lundi 00 h UTC, une lettre par tranche de 4 heures, « première heure » = le lundi), et leurs **single prints** sont tracées en priorité sur les graphiques et dans les confluences ; mesure sur **14 ans de bitcoin** de ce qu'elles valent vraiment (voir « V20 » plus bas).
@@ -125,6 +126,49 @@ Cinq pages, toujours dans la barre du haut (en bas de l'écran sur un téléphon
 - **Contenu du message.** Chaque message contient les probabilités : chance d'atteinte en 24 h et rebond comparé au hasard.
 - **Démarrage.** Au démarrage, le terminal envoie un seul résumé, sans rafale. Il envoie au maximum 6 alertes par heure.
 - **Condition.** Le terminal doit tourner, donc le PC doit être allumé.
+
+## Ce qui est nouveau en V70 : tout l'historique du Bitcoin, et chaque chiffre vérifié
+
+La V70 change les données, pas la stratégie : les règles des idées de trade, leur mesure et le journal sont ceux de la V69. Tes dessins, tes réglages et ton journal sont repris tels quels.
+
+### Le Bitcoin depuis le 17 juillet 2010
+- **Seize ans au lieu de sept**, en journalier, en semaine et en mois : Mt. Gox jusqu'en avril 2013, Bitstamp jusqu'en 2019, puis le contrat perpétuel de Binance. SOL et PUMP gardent leur historique complet, depuis leur premier jour.
+- **Livré avec le terminal** : 2,4 Mo pour le Bitcoin, compressés, déjà dans la mise à jour. Rien à télécharger, presque rien en mémoire.
+- **Remonter dans le temps** : fais glisser le graphique vers la droite, les bougies plus anciennes arrivent toutes seules, dans toutes les unités de temps (1 heure, 4 heures et plus avant 2019 ; plus fin ensuite). L'icône de calendrier, après « 1M », affiche les derniers mois ou années, « Tout », ou une date précise. En semaine et en mois, l'échelle est logarithmique : une même hauteur y vaut un même pourcentage (bouton « log » pour changer).
+- **Profils de volume** : tout l'historique, les 2, 4 et 8 dernières années, l'année passée ou les dates de ton choix, même avant 2019. Le profil de tout l'historique compte par défaut l'**activité relative** : chaque jour est comparé au volume habituel de son époque, sinon les années où le bitcoin valait quelques dollars écrasent tout. « Dollars bruts » reste disponible dans ses options.
+- À savoir : avant novembre 2020, le Bitcoin n'avait jamais dépassé 19 700 $. L'historique ancien change donc surtout les niveaux sous 20 000 $ et le profil complet ; au-dessus, tout était déjà là.
+- Deux trous connus, vides aussi dans la réalité : du 20 au 25 juin 2011 (piratage de Mt. Gox) et du 6 au 8 janvier 2015 (piratage de Bitstamp).
+
+### Un seul volume profile, le même partout
+- **Un seul POC par période** : le trait sur le graphique, le profil dessiné, les niveaux du panneau de droite, les confluences et la discussion avec Claude donnent le même prix. Avant, deux calculs vivaient côte à côte et pouvaient se contredire.
+- **La méthode de TradingView** : des lignes de même hauteur en dollars, avec un pas rond. Les profils longs (90 jours, 1 an, 2 ans, année passée) changent donc de valeur par rapport à la V69, parfois de plusieurs pour cent.
+- Le POC vierge d'avant-hier s'appelle « J-2 » : il était confondu avec celui d'hier.
+
+### Des données contrôlées en permanence
+- **Contrôle des données**, dans la pastille d'état en haut à droite : chaque source avec son âge, et une dizaine de recoupements toutes les 5 minutes (bougies sans trou, 5 minutes contre 1 heure, historique livré contre Binance, profils contre volume, prix, intérêt ouvert…). Claude le lit aussi si tu lui demandes si les chiffres sont bons.
+- **Le terminal se répare** : une bougie manquante ou différente de celle de Binance est relue, et tout ce qui en dépend est recalculé.
+- **Bougies fermées relues** : les trois dernières sont redemandées à Binance après leur clôture. Avant, une mèche mal vue en direct pouvait rester.
+
+### Les défauts corrigés
+- **VWAP** : la première bougie d'un jour, d'une semaine ou d'un mois montrait encore l'ancien prix moyen, et une oblique reliait l'ancien au nouveau. La valeur est juste dès la première bougie, le trait est coupé. En 1 et 3 minutes, le VWAP du jour ne comptait pas toute la journée (jusqu'à 3,7 % d'écart sur le BTC, 10 % sur PUMP).
+- **24 heures** : prix, plus bas, plus haut et positions ouvertes donnent le même chiffre dans la barre du haut, le panneau de droite, Multi-unités et Quant. Le prix et son pourcentage bougent ensemble, à chaque transaction.
+- **Pastille d'état** : elle restait rouge même quand tout allait bien.
+- **Qui fait bouger le prix ?** Quand le comptant et le levier achetaient ensemble, l'un des deux tombait à 0 %. Les parts sont maintenant justes, et un marché qui va contre le prix ne « porte » plus le mouvement.
+- **Positions menacées** : une poche déjà traversée par le prix disparaît tout de suite, sans attendre la clôture des 5 minutes.
+- **Études macro** : elles mesurent le Bitcoin depuis le début des chiffres officiels (2016), avec la hausse de 2017 et la chute de 2018, au lieu de 2019 ou de trois ans seulement.
+- **Profils de SOL et de PUMP** : sur certaines installations, le pas de prix était mal lu au premier démarrage et les profils sortaient dix fois trop grossiers. Une installation touchée se corrige seule.
+- Et aussi : trentième séance TPO coupée, intérêt ouvert publié en retard, dates du calendrier économique déplacées, sources lentes redemandées trop tard, réglage mal tapé qui empêchait le démarrage.
+
+### Plus léger
+- **Mémoire** : 270 Mo au lieu de 770 Mo, mesurés dans les mêmes conditions avec les trois paires, et un tiers de calcul en moins. Toutes les pages ouvertes : environ 370 Mo.
+- **Première installation** : 0,5 Go téléchargé pendant le premier quart d'heure au lieu de 4,2 Go, et une pointe de mémoire à 380 Mo au lieu de 1 200 Mo.
+- **Transactions exactes** : 15 jours gardés au lieu de 62. Les jours plus anciens gardent leur profil exact, sans les transactions. Si tu avais choisi un autre nombre de jours, il est respecté.
+
+### Limites
+- Vérifié avec les archives officielles de Binance rejouées comme en direct, pas avec les bourses elles-mêmes.
+- Avant 2020, le sens des transactions n'est pas connu : pas de delta sur ces années.
+- Le script TradingView `btc_vwap_avwap.pine` trouve maintenant tout seul le 1er janvier de l'année en cours. TradingView ne le met pas à jour : recolle-le dans l'éditeur Pine. Il n'a pas pu être compilé ici.
+- Sources et licences de l'historique : `data/packs/SOURCES.md`.
 
 ## Ce qui est nouveau en V69 : un terminal redessiné
 
@@ -850,7 +894,7 @@ Tout est gardé 3 jours sur le disque. La première comparaison complète sur 24
 - **Profil du mois précédent** : le mois calendaire complet d'avant, utile en début de mois quand le mois en cours a encore peu de volume.
 - **Profil de l'année** : depuis le 1er janvier, 00 h UTC.
 - **Profil de l'année précédente** : l'année calendaire complète d'avant.
-- **Profil de tout l'historique** : toutes les bougies d'une heure chargées (depuis 2019 pour le BTC) ; il montre les grandes zones de valeur.
+- **Profil de tout l'historique** : toutes les bougies d'une heure chargées (depuis 2019 pour le BTC ; depuis 2010 avec la V70) ; il montre les grandes zones de valeur.
 
 Ils se calculent sur les bougies d'une heure de Binance, avec le volume acheteur agressif de chaque bougie. Ils ont plus de lignes que les profils courts (jusqu'à 300) pour rester précis sur une large fourchette de prix. Ils se placent à gauche des profils courts, du plus court au plus long, chacun avec sa couleur. Chaque profil est mis à l'échelle des prix visibles à l'écran, pour rester lisible quand on zoome. Ils ne sont demandés au terminal que s'ils sont affichés, puis relus toutes les minutes.
 
@@ -1139,7 +1183,7 @@ Limites : la couleur « qui ouvre / ferme » est une lecture, pas une mesure de 
 ### Unités de temps 1 minute, semaine et mois
 - Les boutons d'unité de temps vont maintenant de **1m** (1 minute) à **1W** (semaine) et **1M** (mois) : 1m 5m 15m 1h 4h 1D 1W 1M.
 - **1 minute** : les 25 dernières heures (1 500 bougies), au vrai volume acheteur de Binance (delta et CVD réels).
-- **Semaine** : du lundi 00 h UTC au dimanche, comme sur Binance et TradingView. **Mois** : du 1er au dernier jour du mois. Tout l'historique est affiché (depuis 2019 pour le BTC).
+- **Semaine** : du lundi 00 h UTC au dimanche, comme sur Binance et TradingView. **Mois** : du 1er au dernier jour du mois. Tout l'historique est affiché (depuis 2019 pour le BTC, 2010 avec la V70).
 - Tout suit : bougie en direct, compte à rebours de la bougie (« 3 j 09:42 » en semaine), VWAP, profils de volume automatiques (1, 3 et 7 jours en 1 minute ; 2, 4 et 8 ans en semaine ; 4, 8 et 12 ans en mois), intérêt ouvert, delta, funding, grille multi-unités.
 - Les alertes gardent leurs unités d'avant (5 minutes à 1 jour).
 
@@ -1447,7 +1491,7 @@ Deux pages dans le menu de gauche (ANALYSE) : **Macro de la semaine** (la vision
 
 ### Macro de la semaine : la vision d'ensemble
 - **Un texte qui relie tout**, écrit à partir des chiffres : où en est l'économie américaine, ce que le marché attend de la Fed, les chiffres face au consensus, les annonces qui comptent, ce que la Fed a publié, et ce que cela veut dire pour le bitcoin et solana (avec l'amplification mesurée de solana face au bitcoin sur 90 jours, quand elle est nette).
-- **Régime : croissance et inflation.** Les deux accélèrent-elles ou ralentissent-elles (rythme des 3 derniers mois face à un an) ? Quatre cases (Boucles d'or, surchauffe, stagflation, ralentissement), le chemin des 12 derniers mois, et ce qu'a fait le bitcoin le mois suivant dans chaque case depuis 2019.
+- **Régime : croissance et inflation.** Les deux accélèrent-elles ou ralentissent-elles (rythme des 3 derniers mois face à un an) ? Quatre cases (Boucles d'or, surchauffe, stagflation, ralentissement), le chemin des 12 derniers mois, et ce qu'a fait le bitcoin le mois suivant dans chaque case depuis 2019 (depuis le début des chiffres officiels avec la V70).
 - **Ce que le marché attend de la Fed** : nombre de baisses (ou de hausses) de 0,25 point d'ici un an environ, lu dans les taux d'État de 3 mois à 2 ans, le changement sur la semaine, et le graphique « marché contre Fed » (projections des membres de la Fed, médiane et fourchette).
 - **Les chiffres face au consensus** depuis 8 semaines : un indice pour l'activité et un pour l'inflation, en écarts habituels, avec la liste des chiffres.
 - **Annonces à venir : consensus et estimation du terminal.** Pour chaque grande annonce américaine des 7 prochains jours : le consensus, ce que donnent les tendances (inflation sous-jacente, alimentation et prix de l'essence pour l'inflation totale, emplois, chômage, ventes, inscriptions au chômage, GDPNow pour la croissance), l'erreur habituelle de cette estimation mesurée sur 5 ans, et un « penchant » seulement quand l'écart avec le consensus est net. Clique une ligne pour le détail et les deux scénarios.
@@ -1573,7 +1617,7 @@ Jusqu'ici, le volume échangé à chaque prix était **déduit des bougies** (r�
 ### Ce que fait le terminal (avec les vraies données Binance)
 - Il télécharge **chaque transaction** des derniers jours depuis les **archives publiques de Binance** (data.binance.vision, sans clé), du jour le plus récent au plus ancien, puis rattrape le reste par l'**API publique** (numéro de transaction par numéro de transaction) et suit le **flux en direct**. Les numéros consécutifs sont vérifiés : un trou (coupure du flux) est rattrapé, et rien n'est jamais compté deux fois, même après un redémarrage.
 - Il garde, par tranche de 5 minutes, le volume des **acheteurs agressifs** et des **vendeurs agressifs** à **chaque prix** : au pas de cotation pour SOL (0,01 $, chaque prix exact), par pas de 5 $ pour le BTC (≈ 0,006 %, pour garder des fichiers légers). Environ 40 Ko par jour sur le disque.
-- **Réglages → 1 → Transactions exactes** : 62 jours par défaut (le mois en cours et le précédent), de 7 à 400 jours, ou désactivé. Le premier téléchargement est le plus long : environ 5 Mo par jour pour SOL et 15 Mo par jour pour le BTC (≈ 300 Mo et 1 Go pour 62 jours), quelques minutes ; ensuite quelques Mo par jour. L'avancement s'affiche sous le réglage.
+- **Réglages → 1 → Transactions exactes** : 15 jours par défaut depuis la V70 (62 avant), de 7 à 400 jours, ou désactivé. Le premier téléchargement est le plus long : environ 5 Mo par jour pour SOL et 15 Mo par jour pour le BTC (≈ 300 Mo et 1 Go pour 62 jours), quelques minutes ; ensuite quelques Mo par jour. L'avancement s'affiche sous le réglage.
 
 ### Ce qui est calculé au prix près
 - le **profil de séance** collé à l'échelle des prix (jour, semaine, mois), son POC / VAH / VAL évolutifs, ses nœuds HVN / LVN et le delta à chaque prix ;
@@ -1591,7 +1635,7 @@ Le **VWAP** lui-même (jour, semaine, mois, année, VWAP ancrés) est désormais
 
 ### Limites
 - Le jour en cours n'est jamais dans les archives (publiées le lendemain) : il vient de l'API puis du flux en direct. Une tranche de 5 minutes qui n'est pas entièrement couverte garde l'ancienne méthode (jamais de mélange à l'intérieur d'une tranche).
-- Au-delà de la fenêtre choisie (62 jours), les profils longs (année, 90 ou 180 jours) restent en partie estimés : la colonne « Précision » donne la part exacte.
+- Au-delà de la fenêtre choisie et des jours déjà résumés (V70), les profils longs (année, 90 ou 180 jours) restent en partie estimés : la colonne « Précision » donne la part exacte.
 - Binance uniquement : le volume de Bybit, OKX et Coinbase n'est pas encore additionné.
 - Vérifié sur les vraies archives de Binance (30 jours de SOL et de BTC) ; le rattrapage par l'API et le flux en direct l'ont été par des tests (l'environnement de développement, aux États-Unis, ne peut pas joindre l'API de Binance) : la première vraie mise en route se fera chez toi.
 

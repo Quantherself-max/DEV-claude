@@ -78,11 +78,11 @@ const MTF = (() => {
       else if (live && last && live.time > last.time) this.bars.push(live);            // la transaction en direct a deja ouvert la bougie suivante
       if (last) { const pf = LT.pxFormat(last.close); [this.series, this.vD, this.uD, this.lD, this.vW].forEach(s => s.applyOptions({priceFormat: pf})); }   // V42 : PUMP
       this.series.setData(this.bars);
-      const T = d.times || [], pts = v => T.map((t, i) => v && v[i] != null ? {time: t, value: v[i]} : {time: t});
-      this.vD.setData(pts(d.vwapD));
-      this.uD.setData(pts(d.vwapD && d.sdD ? d.vwapD.map((x, i) => x == null || d.sdD[i] == null ? null : x + d.sdD[i]) : null));
-      this.lD.setData(pts(d.vwapD && d.sdD ? d.vwapD.map((x, i) => x == null || d.sdD[i] == null ? null : x - d.sdD[i]) : null));
-      this.vW.setData(pts(d.vwapW));
+      const cuts = d.cuts || {}, pts = (v, k) => LT.linePts(d.times || [], v, cuts[k]);
+      this.vD.setData(pts(d.vwapD, 'D'));
+      this.uD.setData(pts(d.vwapD && d.sdD ? d.vwapD.map((x, i) => x == null || d.sdD[i] == null ? null : x + d.sdD[i]) : null, 'D'));
+      this.lD.setData(pts(d.vwapD && d.sdD ? d.vwapD.map((x, i) => x == null || d.sdD[i] == null ? null : x - d.sdD[i]) : null, 'D'));
+      this.vW.setData(pts(d.vwapW, 'W'));
       this.levelLines();
       if (first || reset) this.resetView();
       this.facts();
@@ -226,7 +226,7 @@ const MTF = (() => {
   }
   // V69 : qui fait mieux sur 24 heures : deux barres sur la même échelle, et l'écart en toutes lettres
   function versus() {
-    const S = ((LT.st.ov && LT.st.ov.symbols) || []), R = pair.map(s => ({n: s.replace('USDT', ''), v: (S.find(x => x.symbol === s) || {}).change24})).filter(r => VIZ.ok(r.v));
+    const R = pair.map(s => ({n: s.replace('USDT', ''), v: LT.change24(s)})).filter(r => VIZ.ok(r.v));
     if (R.length < 2) return '';
     const d = R[0].v - R[1].v, top = d >= 0 ? R[0].n : R[1].n;
     return VIZ.hbars(R.map(r => ({label: r.n, v: r.v, txt: pct(r.v)})), {div: true, cls: 'slim pvs'}) + `<b>${Math.abs(d) < 0.3 ? 'Les deux avancent ensemble' : `${esc(top)} fait mieux de ${Math.abs(d).toFixed(1).replace('.', ',')} point${Math.abs(d) >= 2 ? 's' : ''}`}</b><span class="muted">sur 24 heures</span>`;

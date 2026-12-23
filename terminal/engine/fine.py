@@ -13,6 +13,7 @@ from __future__ import annotations
 import csv
 import gzip
 import math
+import os
 from array import array
 from bisect import bisect_left, bisect_right
 
@@ -87,10 +88,12 @@ class Bars:
 
     # ---------- cache binaire (rechargement instantane) ----------
     def save(self, path):
-        with open(path, "wb") as f:
+        tmp = f"{path}.tmp"                          # V70 : remplace d'un seul coup (un arret pendant l'ecriture laisse l'ancien fichier)
+        with open(tmp, "wb") as f:
             f.write(int(self.step).to_bytes(8, "little") + len(self.t).to_bytes(8, "little"))
             for col in (self.t, self.o, self.h, self.l, self.c, self.v, self.d):
                 col.tofile(f)
+        os.replace(tmp, path)
 
     @classmethod
     def load(cls, path):

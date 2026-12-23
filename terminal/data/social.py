@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from engine import stance
+from .files import write_text
 
 HANDLE = re.compile(r"^[A-Za-z0-9_]{1,15}$")
 COST_PER_POST = 0.005
@@ -86,8 +87,7 @@ class XClient:
         users[key] = uid
         if self.users_file:
             try:
-                self.users_file.parent.mkdir(parents=True, exist_ok=True)
-                self.users_file.write_text(json.dumps(users), encoding="utf-8")
+                write_text(self.users_file, json.dumps(users))
             except OSError:
                 pass
         return uid

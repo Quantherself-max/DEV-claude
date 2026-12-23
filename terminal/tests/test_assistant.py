@@ -34,7 +34,7 @@ def fake_sdk(responses, calls):
 
     def create(**kw):
         calls.append(kw)
-        r = responses.pop(0)
+        r = responses[0] if len(responses) == 1 and isinstance(responses[0], Exception) else responses.pop(0)      # une panne dure (V70 : le terminal réessaie)
         if isinstance(r, Exception):
             raise r
         return r
@@ -187,15 +187,15 @@ class AssistantTests(unittest.TestCase):
         a.state["usage"][a.month()] = 1.0
         self.assertIn("Budget", a.ask("x")["answer"])
         a = self.make()
-        self.responses.append(sys.modules["anthropic"].AuthenticationError("bad key", 401))
+        self.responses[:] = [sys.modules["anthropic"].AuthenticationError("bad key", 401)]
         r = a.ask("x")
         self.assertFalse(r["ok"])
         self.assertIn("refusée", r["answer"])
-        self.responses.append(sys.modules["anthropic"].BadRequestError("Your credit balance is too low", 400))
+        self.responses[:] = [sys.modules["anthropic"].BadRequestError("Your credit balance is too low", 400)]
         self.assertIn("Crédit", a.ask("x")["answer"])
-        self.responses.append(sys.modules["anthropic"].APIStatusError("overloaded", 529))
+        self.responses[:] = [sys.modules["anthropic"].APIStatusError("overloaded", 529)]
         self.assertIn("surchargé", a.ask("x")["answer"])
-        self.responses.append(resp("", stop="refusal"))
+        self.responses[:] = [resp("", stop="refusal")]
         self.assertIn("refusé", a.ask("x")["answer"])
         sys.modules["anthropic"] = None                                               # module absent
         self.assertIn("Installer le module", a.ask("x")["answer"])

@@ -9,7 +9,7 @@ from __future__ import annotations
 from bisect import bisect_left
 from datetime import datetime, timedelta, timezone
 
-from . import vp
+from . import sessionvp, vap, vp
 
 DAY = 86_400_000
 HOUR = 3_600_000
@@ -17,6 +17,9 @@ PERIODS = {"day": "jour", "week": "semaine", "month": "mois", "quarter": "trimes
 AUTO_BY_TF = {"1m": (1, 3, 7), "3m": (2, 5, 10), "1w": (730, 1460, 2920), "1M": (1460, 2920, 4380), "5m": (3, 7, 14), "15m": (7, 14, 30), "1h": (30, 90, 180), "4h": (90, 180, 365), "1d": (365, 730, 1460)}
 MAX_SPECS = 8
 MAX_ANCHORS = 6
+MAX_DAYS = 7300                                            # V70 : profil glissant de 20 ans au plus (avant : 2 500 jours)
+FIRST_DATE = datetime(2010, 7, 17, tzinfo=timezone.utc)    # V70 : première cotation du bitcoin (historique livré avec le terminal)
+BACK_MAX = {"day": 400, "week": 900, "month": 240, "quarter": 80, "year": 20}
 
 
 def _utc(ms):
@@ -42,20 +45,20 @@ def normalize_specs(raw) -> list[dict]:
             spec = {"kind": "auto"}
         elif kind == "rolling":
             days = int(float(s.get("days", 0)))
-            if not 1 <= days <= 2500:
-                raise ValueError("durée du profil glissant : entre 1 et 2500 jours")
+            if not 1 <= days <= MAX_DAYS:
+                raise ValueError(f"durée du profil glissant : entre 1 et {MAX_DAYS} jours")
             spec = {"kind": "rolling", "days": days}
         elif kind == "since":
             try:
                 d = datetime.strptime(str(s.get("date", "")), "%Y-%m-%d").replace(tzinfo=timezone.utc)
             except ValueError:
                 raise ValueError("date invalide (AAAA-MM-JJ attendu)")
-            if d < datetime(2017, 1, 1, tzinfo=timezone.utc) or d > datetime.now(timezone.utc):
-                raise ValueError("date hors limites")
+            if d < FIRST_DATE or d > datetime.now(timezone.utc):
+                raise ValueError("date hors limites : l'historique commence le 17/07/2010")
             spec = {"kind": "since", "date": d.strftime("%Y-%m-%d")}
         elif kind == "period":
             per, back = s.get("period"), int(float(s.get("back", 0)))
-            if per not in PERIODS or not 0 <= back <= 24:
+            if per not in PERIODS or not 0 <= back <= BACK_MAX[per]:
                 raise ValueError("période invalide")
             spec = {"kind": "period", "period": per, "back": back}
         else:
@@ -135,7 +138,8 @@ def resolve(specs, tf: str, now_ms: int):
             add({"id": f"r{n}", "label": f"VP {_days_label(n)}", "kind": "rolling", "start": now - n * DAY, "end": now + HOUR})
         elif k == "since":
             st = _ms(datetime.strptime(s["date"], "%Y-%m-%d").replace(tzinfo=timezone.utc))
-            add({"id": f"s{s['date']}", "label": f"VP depuis {s['date'][8:]}/{s['date'][5:7]}/{s['date'][2:4]}", "kind": "since", "start": st, "end": now + HOUR})
+            lab = "VP tout l'historique" if s["date"] <= "2010-07-17" else f"VP depuis {s['date'][8:]}/{s['date'][5:7]}/{s['date'][2:4]}"
+            add({"id": f"s{s['date']}", "label": lab, "kind": "since", "start": st, "end": now + HOUR})
         else:
             st, en = period_bounds(s["period"], s["back"], now_ms)
             nm = PERIODS[s["period"]]
@@ -144,10 +148,17 @@ def resolve(specs, tf: str, now_ms: int):
     return wins
 
 
-def build(candles, start: int, end: int, rows_cap: int = 100, hvn_n: int = 2, fp=None, span: int | None = None):
+FINE_DAYS = 45             # V70 : jusque-là, chaque bougie est rangée au prix près ; au-delà, on additionne des journées sur la grille de 0,03 %
+
+
+def build(candles, start: int, end: int, rows_cap: int = 100, hvn_n: int = 2, fp=None, span: int | None = None, past: dict | None = None):
     """Profil des bougies dont l'ouverture est dans [start, end). Renvoie None si trop peu de donnees.
     V23 : `fp` (empreinte des transactions) remplace la repartition uniforme de chaque bougie qu'elle couvre entierement (volume au prix pres) ;
-    « exact » = part du volume qui en vient."""
+    « exact » = part du volume qui en vient. V70 : `past` {numéro du jour : engine/vap.Day} : journées entières dont le volume à chaque prix est
+    déjà connu (résumé de la journée), à la place de leurs bougies.
+    V70 : lignes de même hauteur en DOLLARS, au pas rond, comme TradingView et comme les profils de séance du terminal. Avant, elles étaient égales
+    en pourcentage : une ligne à 90 000 $ était deux fois plus haute qu'à 45 000 $ et ramassait deux fois plus de volume, donc le POC de 90 jours
+    pouvait tomber à 83 700 $ quand TradingView donne 47 500 $."""
     times = [k.t for k in candles]
     i0, i1 = bisect_left(times, start), bisect_left(times, end)
     sel = [k for k in candles[i0:i1] if k.v > 0]
@@ -155,18 +166,28 @@ def build(candles, start: int, end: int, rows_cap: int = 100, hvn_n: int = 2, fp
         return None
     if span is None:
         span = min((b.t - a.t for a, b in zip(sel, sel[1:]) if b.t > a.t), default=3_600_000)
-    p = vp.Profile()
-    ex_v = 0.0
-    for k in sel:
-        if fp is not None and fp.complete(k.t, k.t + span):
-            fp.add_profile(k.t, k.t + span, p)
-            ex_v += k.v
-        else:
-            p.add(k.l, k.h, k.v)
     n = len(sel)
-    rows, b0, g = vp.agg_rows(p, min(vp.auto_rows(n), rows_cap))
-    poc, vah, val = vp.stats(rows, b0, g)
-    hv = vp.hvn(rows, b0, g, hvn_n)
-    edges = [[vp.VP_GRID.price(b0 + i * g, 0.0), vp.VP_GRID.price(b0 + (i + 1) * g, 0.0), v] for i, v in enumerate(rows)]
-    return {"poc": poc, "vah": vah, "val": val, "hvn": hv, "rows": edges, "bars": n, "volume": sum(rows),
-            "t0": sel[0].t, "t1": sel[-1].t + 1, "exact": round(ex_v / max(1e-12, sum(k.v for k in sel)), 4)}
+    target = min(vp.auto_rows(n), rows_cap)
+    if sel[-1].t - sel[0].t <= FINE_DAYS * DAY:
+        r = sessionvp.build(sel, target, developing=False, fp=fp, span=span, past=past)
+        exact = r["exact"]
+    else:
+        p = vp.Profile()
+        ex_v, done = 0.0, None
+        for k in sel:
+            x = past.get(k.t // DAY) if past else None
+            if x is not None:
+                if x.d != done:
+                    x.add_profile(p)
+                    done = x.d
+                ex_v += k.v if x.x else 0.0
+            elif fp is not None and fp.complete(k.t, k.t + span):
+                fp.add_profile(k.t, k.t + span, p)
+                ex_v += k.v
+            else:
+                p.add(k.l, k.h, k.v)
+        r = vap.profile(vap.of_profile(p), target)
+        exact = round(ex_v / max(1e-12, sum(k.v for k in sel)), 4)
+    step = r["step"]
+    return {**sessionvp.levels_of(r, hvn_n), "rows": [[x[0], x[0] + step, x[1]] for x in r["rows"]], "step": step, "bars": n, "volume": r["volume"],
+            "t0": sel[0].t, "t1": sel[-1].t + 1, "exact": exact}

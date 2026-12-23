@@ -2,7 +2,6 @@
 fabrique l'etat JSON envoye a l'interface et aux alertes."""
 from __future__ import annotations
 import base64
-import hashlib
 import json
 import math
 import threading
@@ -12,8 +11,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from config import Config, ROOT
+from data import listing
 from data import reports as reports_mod
-from data.store import DataStore, H1, M5, DAY, OI_DAYS
+from data.files import write_text
+from data.store import DataStore, H1, M5, DAY, OI_DAYS, REREAD
 from engine.atr import CALENDAR, INTERVAL_MS, avg_price, resample, resample_cal, rma_atr
 from engine import bias as bias_engine
 from engine import cvd as cvd_engine
@@ -34,7 +35,7 @@ from engine import vpx, vwapx
 from engine import lecture as lecture_engine
 from engine import gamma as gamma_engine
 from engine import squeeze as squeeze_engine
-from engine import swingavwap, vwapstrat
+from engine import swingavwap, vap, vwapstrat
 from engine.confluence import Level, find_zones, grade as confluence_grade
 from engine.liquidity import LiqEngine
 from engine.periods import AnchoredVWAP, KINDS, NakedPocs, PeriodTracker
@@ -88,29 +89,28 @@ def bisect_left_t(candles, t_ms):
     return lo
 
 
-CHART_BARS = {"1d": 3000, "1w": 3000, "1M": 3000}  # V33 : bougies envoyées au graphique : tout l'historique en journalier (depuis 2019 pour le BTC), 1 500 ailleurs
+CHART_BARS = {"1d": 3000, "1w": 3000, "1M": 3000}  # V33 : bougies envoyées au graphique : 3 000 en jour, semaine et mois, 1 500 ailleurs ; V70 : la suite, vers le passé, à la demande (get_bars)
 CHART_DEFAULT = 1500       # (250 jours en 4 heures, 2 mois en 1 heure, 15 jours en 15 minutes, 5 jours en 5 minutes)
 
 
 def chart_bars(tf: str) -> int:
     return CHART_BARS.get(tf, CHART_DEFAULT)
 
+
+DAYS_TF = ("1d", "1w", "1M")      # V70 : unités faites avec les bougies d'un jour de tout l'historique
+PAGE_MAX = 5000            # V70 : bougies anciennes rendues au plus par demande
+PAGE_NET = 1500            # ... quand elles viennent de Binance (une seule requête)
+
+
 class Market:
     def __init__(self, source, symbol: str, cfg: Config):
         self.symbol, self.cfg, self.source = symbol, cfg, source
         self.store = DataStore(source, symbol, cfg.anchor_ms, cfg.history_years,
                                cfg.data_dir if getattr(source, 'name', '') == 'binance' else None)
-        self.trackers = {k: PeriodTracker(k) for k in KINDS}
-        self.avwap = AnchoredVWAP(cfg.anchor_ms)
-        self.naked = {"D": NakedPocs(30), "W": NakedPocs(12)}
-        self.liq = LiqEngine()
+        self.recount()
         self.rank_error = None       # derniere erreur du classement des poches (V14), affichee dans « liquidity.rankError »
-        self._sess = {}              # profils de la seance / semaine / mois (V15, V17) : periode -> (cle, resultat)
-        self._tpo_cache = {}         # seances TPO terminees (V17)
+        self.faults: dict = {}       # V70 : calculs en erreur, remplacés par un calcul plus simple : nom -> (heure ms, texte) (voir attempt)
         self.absorb_study: dict = {}  # V21 : mesure des absorptions par unite de temps (rapport de l'outil, sinon calcul du terminal)
-        self._fed_h1 = -1
-        self._fed_m5 = -1
-        self._liq_due: list = []     # V68 : bougies 5 min fermees dont l'interet ouvert n'est pas encore publie : (bougie, niveaux eteints)
         self.ready = False
         self.feed = None             # flux temps reel (prix exact, vraies liquidations), optionnel
         self.trades = None           # V23 : transactions exactes (data/trades.py), empreinte au prix pres ; None sans Binance
@@ -118,17 +118,47 @@ class Market:
         self.reach = None
         self.stats_at = 0.0
         self.vp_cfg = {"specs": [{"kind": "auto"}], "anchors": []}      # volume profiles choisis + ancrages VWAP (partages)
-        self._vp_cache: dict = {}
-        self._ser_cache: dict = {}
         self.bias = None             # biais statistique valide hors echantillon (calcule en tache de fond)
         self.bias_fund: list = []
-        self._atr_cache = (0, [])
         self.sigval = None            # rejeu historique des idees (structure seule), calcule en tache de fond
+        self.long = None                        # V70 : historique long livré avec le terminal (data/longhist.py) ; None : calculs sur les seules bougies d'une heure
+
+    def recount(self) -> None:
+        """Tout ce qui est déduit des bougies et gardé d'un passage à l'autre, remis à zéro. Au démarrage, et (V70) quand une bougie ancienne a été
+        corrigée ou remise à sa place (DataStore.repaired) : le passage suivant recompte tout, comme au démarrage."""
+        self.trackers = {k: PeriodTracker(k) for k in KINDS}
+        self.avwap = AnchoredVWAP(self.cfg.anchor_ms)
+        self.naked = {"D": NakedPocs(30), "W": NakedPocs(12)}
+        self.liq = LiqEngine()
+        self._fed_h1, self._fed_row = -1, None       # derniere bougie d'une heure comptee : son ouverture, et ce qu'elle contenait
+        self._fed_m5 = -1
+        self._liq_due: list = []     # V68 : bougies 5 min fermees dont l'interet ouvert n'est pas encore publie : (bougie, niveaux eteints)
+        self._sess = {}              # profils de la seance / semaine / mois (V15, V17) : periode -> (cle, resultat)
+        self._tpo_cache = {}         # seances TPO terminees (V17)
+        self._vp_cache: dict = {}
+        self._ser_cache: dict = {}
+        self._atr_cache = (0, [])
         self._avs: dict[int, AnchoredVWAP] = {}      # VWAP ancrees supplementaires (dates choisies + extremes automatiques)
         self._sw_cache = (None, [])
-        self._fvp: dict = {}                    # profils de volume fins (bougies 5 min) : (type de periode, debut, derniere bougie) -> niveaux
+        self._fvp: dict = {}                    # profils sur bougies 5 min qui ne sont pas dessinés (veille, semaine précédente) : (début, fin) -> (clé, profil)
         self._pl = (None, None)                 # poches visibles dans le prix : (nombre de bougies 1 h, PriceLiquidity)
         self._psw_cache = (None, [])
+        self._day = None                        # V70 : bougies d'un jour de tout l'historique, sauf la journée en cours (_daily)
+        self._live: dict = {}                   # V70 : volume à chaque prix des jours pas encore rangés dans l'historique long (live_days)
+        self._long_cache: dict = {}             # V70 : profils longs : période -> (clé, résultat, heure jusqu'à laquelle il suffit)
+        for k in ("_mom", "_naked_cache", "_ref_pools", "_rv_cache", "_sq_cache", "_swing_cache", "_tmarks", "_vtape", "_zone_fine"):
+            self.__dict__.pop(k, None)          # caches créés à la première utilisation
+
+    def attempt(self, what: str, fn, default=None):
+        """V70 : fn(), ou `default` si le calcul échoue. L'affichage continue avec un calcul plus simple, mais l'erreur est NOTÉE (contrôle des
+        données, /api/health) : avant, elle passait inaperçue et le niveau affiché n'était plus celui qu'on croyait."""
+        try:
+            r = fn()
+        except Exception as e:
+            self.faults[what] = (int(time.time() * 1000), f"{type(e).__name__}: {str(e)[:120]}")
+            return default
+        self.faults.pop(what, None)
+        return r
 
     @property
     def fp(self):
@@ -137,12 +167,41 @@ class Market:
 
     def fp_sig(self, unit: int = H1):
         """Signature de la couverture de l'empreinte (change quand elle grandit, au plus une fois par `unit`) : cle des caches des profils."""
-        fp = self.fp
+        fp, long = self.fp, self.long.stamp if self.has_long else 0       # V70 : + les jours rangés (ou refaits) dans l'historique long
         if fp is None:
-            return None
+            return (long,) if long else None
         with fp.lock:
             cov = fp.cov
-            return (len(cov), cov[0][0] if cov else 0, cov[-1][1] // unit if cov else 0)
+            return (len(cov), cov[0][0] if cov else 0, cov[-1][1] // unit if cov else 0, long)
+
+    def past_days(self, start: int, end: int, grid: bool = True) -> dict:
+        """V70 : {numéro du jour : engine/vap.Day} des journées ENTIÈRES de [start, end[ dont le volume à chaque prix est déjà connu (historique
+        long). L'empreinte des transactions ne garde que deux semaines : au-delà, ces résumés (faits avec chaque transaction, à défaut avec les
+        bougies d'une minute) la remplacent. `grid` : profil sur la grille de 0,03 %, la même que celle des résumés : un jour exact y donne le
+        même résultat que ses transactions, bien plus vite ; sinon (lignes en dollars, plus fines) l'empreinte passe devant."""
+        if not self.has_long:
+            return {}
+        L, fp = self.long, self.fp
+        a, b = max(-(-start // DAY), L.perp_start() // DAY), min(end, self.source.now_ms()) // DAY
+        ex = L.exacts(a, b)
+        return {x.d: ex.get(x.d, x) for x in L.vaps(a, b) if x.s and (x.d in ex and grid or fp is None or not fp.complete(x.d * DAY, (x.d + 1) * DAY))}
+
+    def period_poc(self, start: int, end: int):
+        """V70 : (POC, exact) d'une période de jours entiers lue dans l'historique long, sur les mêmes lignes que les profils dessinés ; None s'il
+        lui manque un jour."""
+        a, b = start // DAY, end // DAY
+        days = list(self.long.vaps(a, b)) if self.has_long and start % DAY == 0 == end % DAY else []
+        hi, lo = self._day_span(a, b) if days and len(days) == b - a else (None, None)
+        if not lo:
+            return None
+        step = sessionvp.nice_step(max(hi - lo, 1e-9) / self.LEVEL_ROWS)
+        k0 = math.floor(lo / step + 1e-9)
+        n = math.floor(hi / step + 1e-9) - k0 + 1
+        ex, vol, buy = self.long.exacts(a, b), [0.0] * n, [0.0] * n
+        for x in days:
+            if x.s:
+                ex.get(x.d, x).add_rows(k0, n, step, vol, buy)
+        return (k0 + max(range(n), key=vol.__getitem__) + 0.5) * step, all(x.x for x in days)
 
     def vwap_exact(self, start: int, acc=None):
         """(VWAP, ecart-type, exact) de [start, maintenant]. VWAP : chaque bougie a son prix moyen EXACT (volume en dollars / volume),
@@ -157,22 +216,24 @@ class Market:
                     ap = avg_price(k)
                     v += k.v
                     pv += ap * k.v
-                    p2v += ap * ap * k.v
+                    p2v += (ap * ap + vwapx.INNER * (k.h - k.l) ** 2) * k.v      # V70 : avec les mouvements à l'intérieur de la bougie
             if v > 0:
                 vw = pv / v
                 sd = math.sqrt(max(p2v / v - vw * vw, 0.0))
         fp, exact = self.fp, False
         now = self.source.now_ms()
-        if fp is not None and vw is not None and fp.complete(start, now - 5000):
+        mom = getattr(self, "_mom", {})
+        c = mom.get(start)
+        if fp is not None and vw is not None and c is None and not fp.complete(start, now - 5000):
+            c = self._past_moments(start)                         # V70 : les premiers jours de la période sont sortis de l'empreinte
+        if fp is not None and vw is not None and fp.complete(c[0] if c else start, now - 5000):
             cut = now - now % M5
-            mom = getattr(self, "_mom", {})
-            c = mom.get(start)
             if c is None or c[0] > cut:
                 c = (start, 0.0, 0.0, 0.0)
             if c[0] < cut:
                 v, pv, p2v = fp.moments(c[0], cut)
                 c = (cut, c[1] + v, c[2] + pv, c[3] + p2v)
-            mom = {k2: v2 for k2, v2 in mom.items() if k2 >= start - 62 * DAY}
+            mom = {k2: v2 for k2, v2 in mom.items() if k2 >= start - 62 * DAY}      # (le mois en cours, le jour et la semaine)
             mom[start] = c
             self._mom = mom
             v, pv, p2v = fp.moments(cut, cut + M5)
@@ -183,13 +244,27 @@ class Market:
                 exact = True
         return vw, sd, exact
 
+    def _past_moments(self, start: int):
+        """V70 : cumuls (jusqu'à, volume, prix x volume, prix² x volume) des premiers jours d'une période, lus dans leurs résumés EXACTS jusqu'au
+        premier jour que l'empreinte possède ; None s'il en manque un."""
+        first = self.fp.first_covered()
+        if not self.has_long or first is None or start % DAY:
+            return None
+        end = -(-first // DAY) * DAY
+        days = self.long.exacts(start // DAY, end // DAY) if end > start else {}
+        if len(days) != (end - start) // DAY or not days:
+            return None
+        m = [x.moments() for x in days.values()]
+        return (end, *(sum(x[i] for x in m) for i in range(3)))
+
     def naked_list(self, kd: str):
         """POC vierges (V23) : pour chaque periode passee que l'empreinte des transactions couvre entierement, POC recalcule sur ce qui s'est
-        reellement echange, puis « vierge » si aucune bougie 1 h fermee ne l'a retraverse depuis ; ailleurs, ceux des bougies 1 h."""
+        reellement echange, puis « vierge » si aucune bougie 1 h fermee ne l'a retraverse depuis ; ailleurs, ceux des bougies 1 h.
+        V70 : lus dans les résumés de chaque jour (historique long), exacts eux aussi et bien plus nombreux que les jours de l'empreinte."""
         nk = self.naked[kd]
         base = nk.active()
         fp, tr = self.fp, self.trackers[kd]
-        if fp is None or tr.acc.start is None:
+        if (fp is None and not self.has_long) or tr.acc.start is None:
             return base
         h1 = self.store.closed_h1()
         key = (kd, len(h1), self.fp_sig())
@@ -202,11 +277,13 @@ class Market:
         e = self._prev_start(kd, tr.acc.start)                  # la periode juste terminee est exclue (c'est le POC precedent)
         for _ in range(nk.keep):
             s0 = self._prev_start(kd, e)
-            if fine and fine[0].t <= s0 and fp.complete(s0, e):
-                r = vpx.build(fine, s0, e, rows_cap=160, hvn_n=1, fp=fp, span=M5)
-                poc = r["poc"] if r else None
-                if poc is not None and not any(k.l <= poc <= k.h for k in h1[bisect_left_t(h1, e):]):
-                    out.append({"poc": poc, "t_end": e, "exact": True})
+            got = self.period_poc(s0, e)
+            if got is None and fp is not None and fine and fine[0].t <= s0 and fp.complete(s0, e):
+                r = sessionvp.build(fine[bisect_left_t(fine, s0):bisect_left_t(fine, e)], self.LEVEL_ROWS, developing=False, fp=fp, span=M5)
+                got = (r["poc"], True) if r else None
+            if got is not None:
+                if not any(k.l <= got[0] <= k.h for k in h1[bisect_left_t(h1, e):]):
+                    out.append({"poc": got[0], "t_end": e, "exact": got[1]})
             elif e in by_end:
                 out.append(by_end[e])
             e = s0
@@ -228,7 +305,10 @@ class Market:
         self.store.refresh_context()                             # reseau, hors verrou (simples affectations)
 
     def _apply(self, fresh: dict) -> None:
+        n = self.store.repaired
         self.store.apply(fresh)
+        if self._fed_h1 >= 0 and (self.store.repaired != n or self._late_trade()):
+            self.recount()
         now = self.source.now_ms()
         for k in self.store.h1:
             if k.t > self._fed_h1 and k.t + H1 <= now:       # bougies FERMEES uniquement, dans l'ordre
@@ -243,9 +323,16 @@ class Market:
                     if p is not prev[kd] and p:
                         nk.on_rollover(p["vp"]["poc"] if p["vp"] else None, k.t)
                     nk.feed(k)
-                self._fed_h1 = k.t
+                self._fed_h1, self._fed_row = k.t, k.row()
         self._feed_liq(now)
         self.ready = bool(self.store.h1)
+
+    def _late_trade(self) -> bool:
+        """V70 : la derniere bougie comptee a change apres coup de plus haut, de plus bas, ou de cloture en fin de journee (derniere transaction de
+        l'heure arrivee juste apres la premiere lecture) : les niveaux de la veille doivent la compter. Rare ; tout recompter prend une seconde."""
+        was = self._fed_row
+        k = next((k for k in self.store.h1[-4:] if was and k.t == was[0]), None)
+        return k is not None and (k.h != was[2] or k.l != was[3] or ((k.t + H1) % DAY == 0 and k.c != was[4]))
 
     def _feed_liq(self, now: int) -> None:
         """Poches de liquidation : chaque bougie 5 min fermee, dans l'ordre.
@@ -280,8 +367,10 @@ class Market:
             return s.m1[-CHART_DEFAULT:]
         if tf == "3m":                                           # V54 : bougies de 3 minutes faites avec les bougies d'une minute (3 jours)
             return resample(s.m1, INTERVAL_MS["3m"])
+        if tf == "1d":                                           # V70 : toute la vie de la paire
+            return self._daily()
         if tf in CALENDAR:                                       # V36 : semaine (lundi 00 h UTC) et mois calendaire
-            return resample_cal(s.h1, tf)
+            return resample_cal(self._daily(), tf)
         if tf == "5m":
             return s.m5
         if tf == "15m":
@@ -289,6 +378,88 @@ class Market:
         if tf == "1h":
             return s.h1
         return resample(s.h1, INTERVAL_MS[tf])
+
+    # ---------- V70 : historique long (data/longhist.py) ----------
+    @property
+    def has_long(self) -> bool:
+        return self.long is not None and self.long.ready
+
+    def _daily(self) -> list:
+        """V70 : une bougie par jour, de la première à celle en cours : l'historique livré, puis les bougies d'une heure de Binance à partir de
+        leur premier jour complet. Les jours finis sont gardés ; seule la journée en cours est refaite à chaque appel."""
+        h1, L = self.store.h1, self.long
+        if not h1:
+            return []
+        cut = -(-h1[0].t // DAY) * DAY                            # premier jour complet des bougies d'une heure
+        today = h1[-min(REREAD, len(h1))].t // DAY * DAY         # les dernières bougies fermées peuvent encore être corrigées : leur jour attend
+        old = self.has_long and L.first_day() * DAY < cut
+        key = (h1[0].t, today, old)
+        if self._day is None or self._day[0] != key:
+            i0, i1 = bisect_left_t(h1, cut) if old else 0, bisect_left_t(h1, today)
+            self._day = (key, (L.candles(0, cut) if old else []) + resample(h1[i0:i1], DAY), max(i0, i1))
+        _, past, i1 = self._day
+        return past + resample(h1[i1:], DAY)
+
+    def perp_candles(self, tf: str) -> list:
+        """V70 : bougies du graphique lues sur le perpétuel de Binance : delta, intérêt ouvert, VWAP et absorptions n'existent pas avant."""
+        cs = self.chart_candles(tf)[-chart_bars(tf):]
+        return cs[bisect_left_t(cs, self.store.h1[0].t):] if tf in DAYS_TF and self.has_long and cs else cs
+
+    def perp_floor(self) -> int:
+        """V70 : premier instant (ms) des bougies du perpétuel de Binance pour cette paire."""
+        t = self.store.h1[0].t if self.store.h1 else 0
+        p = self.long.perp_start() if self.has_long else 0
+        return min(t, p) if p else t
+
+    def history(self, tf: str) -> dict | None:
+        """V70 : jusqu'où on peut remonter dans cette unité de temps (secondes), et quelle bourse a donné les bougies de chaque époque."""
+        if not self.store.h1:
+            return None
+        lo = self.perp_floor()
+        src = [[lo // 1000, "Binance perpétuel"]]
+        if self.has_long and (tf in DAYS_TF or (tf in ("1h", "4h") and self.long.hours_end())):
+            first = self.store.h1[0].t if tf in DAYS_TF or self.store.h1[0].t < self.long.hours_end() else self.long.hours_end()
+            src = [[a // 1000, n] for a, n in self.long.spans() if a < first and n != "Binance perpétuel"] + [[first // 1000, "Binance perpétuel"]]
+        first = min(lo, self.long.first_day() * DAY) if self.has_long else lo
+        return {"from": src[0][0], "src": src, "first": first // 1000}
+
+    def live_days(self) -> list:
+        """V70 : volume à chaque prix des jours qui ne sont pas encore dans l'historique long (aujourd'hui, et ceux que la tâche de fond n'a pas
+        encore rangés), avec les bougies les plus fines en mémoire : 1 minute, sinon 5 minutes, sinon 1 heure."""
+        s, now, out, keep = self.store, self.source.now_ms(), [], {}
+        fine = s.fine_m5()
+        for d in range(self.long.next_day(), now // DAY + 1):
+            a, b = d * DAY, (d + 1) * DAY
+            m1 = s.m1 and s.m1[0].t <= a and s.m1[-1].t >= min(b, now) - 5 * 60_000
+            unit, src = (1, s.m1) if m1 else (5, fine) if fine and fine[0].t <= a else (60, s.h1)
+            i, j = bisect_left_t(src, a), bisect_left_t(src, b)
+            if j <= i:
+                continue
+            key = (unit, j - i, src[j - 1].t, src[j - 1].v)
+            hit = self._live.get(d)
+            if hit is None or hit[0] != key:
+                hit = (key, vap.pack_day(d, vap.spread([(k.o, k.h, k.l, k.c, k.v, k.tb) for k in src[i:j]])))
+            keep[d] = hit
+            if hit[1] is not None:
+                out.append(hit[1])
+        self._live = keep
+        return out
+
+    def _long_sum(self, a: int, b: int, mode: str, live) -> "vap.Sum | None":
+        """V70 : volume à chaque prix des jours a à b (numéros de jour, b exclu), jours pas encore rangés compris."""
+        s = self.long.total(a, min(b, self.long.next_day()), mode)
+        w = self.long.weight(mode)
+        for x in live:
+            if a <= x.d < b and x.s:
+                if s is None:
+                    s = vap.Sum(x.lo, len(x.q))
+                s.room(x.lo, x.lo + len(x.q) - 1)
+                s.add(x, None if w is None else w(x))
+        return s
+
+    def _long_mode(self, a: int, b: int) -> str:
+        """V70 : une période servie par deux bourses se compte en activité relative (leurs volumes ne se comparent pas), sinon en pièces."""
+        return "rel" if len(self.long.sources(a, b)) > 1 else "coin"
 
     def price(self) -> float:
         lp = self.feed.last_price(self.symbol) if self.feed else None
@@ -319,22 +490,16 @@ class Market:
         for kind in KINDS:
             p = NAMES[kind]
             s = self.trackers[kind].snapshot(forming)
-            try:
-                fv = self._fine_vp(kind, s)
-            except Exception:
-                fv = None
-            if fv:                                                   # profils plus precis quand les bougies 5 min couvrent la periode
+            fv = self.attempt(f"profil fin {kind}", lambda: self._fine_vp(kind, s))
+            if fv:                                                   # V70 : les profils dessinés sur le graphique ; à défaut, les bougies d'une heure
                 if fv["cur"]:
                     s = {**s, "vp": fv["cur"]}
                 if fv["prev"] and s["prev"]:
                     s = {**s, "prev": {**s["prev"], "vp": fv["prev"]}}
             if kind in ("D", "W", "M") and s.get("start"):
-                try:
-                    vw, sd, _ = self.vwap_exact(s["start"])          # V23 : bougies 5 min au prix moyen exact, ecart-type par les transactions
-                    if vw is not None:
-                        s = {**s, "vwap": vw, "sd": sd}
-                except Exception:
-                    pass
+                vw, sd, _ = self.attempt(f"VWAP exact {kind}", lambda: self.vwap_exact(s["start"]), (None, None, False))      # V23 : prix moyen exact des bougies 5 min, ecart-type par les transactions
+                if vw is not None:
+                    s = {**s, "vwap": vw, "sd": sd}
             add(f"{p}VWAP", s["vwap"], f"{p}VWAP", "vwap", sd=s["sd"])
             if kind != "Y" and s["vwap"] is not None and s["sd"]:
                 add(f"{p}VWAP+2σ", s["vwap"] + 2 * s["sd"], f"{p}VWAP", "band")
@@ -359,14 +524,14 @@ class Market:
         now = self.source.now_ms()
         for kd, nk in self.naked.items():
             unit, span = ("J", DAY) if kd == "D" else ("S", 7 * DAY)
-            try:
-                items = self.naked_list(kd)
-            except Exception:
+            cur = vpx.period_bounds("day" if kd == "D" else "week", 0, now)[0]
+            items = self.attempt(f"POC vierges {kd}", lambda: self.naked_list(kd))
+            if items is None:
                 items = nk.active()
             for x in items:
                 if abs(x["poc"] / self.price() - 1.0) > 0.15:      # trop loin pour compter
                     continue
-                age = max(2, math.ceil((now - x["t_end"]) / span) + 1)
+                age = max(2, round((cur - x["t_end"]) / span) + 1)      # V70 : J-2 = avant-hier, comme les POC vierges du comptant (avant : J-3)
                 add(f"nPOC {unit}-{age}", x["poc"], "nPOC", "npoc")
         a = self.avwap.snapshot(forming)
         add(f"AVWAP {self.cfg.anchor_date}", a["vwap"], "aVWAP", "avwap", sd=a["sd"], anchor=self.cfg.anchor_ms)
@@ -388,6 +553,17 @@ class Market:
         return out
 
     # ---------- contexte (OI, prix, CVD, funding, base, ratios, Coinbase) ----------
+    def live_range(self, price: float) -> tuple:
+        """V70 : (plus haut, plus bas) de la bougie de 5 minutes en cours, prix du moment compris."""
+        k = self.store.m5[-1] if self.store.m5 else None
+        return (max(k.h, price), min(k.l, price)) if k else (price, price)
+
+    def oi_change(self, dt: int):
+        """V70 : variation de l'intérêt ouvert sur `dt`, en % : une seule mesure pour le panneau Marché, la page Quant et la discussion.
+        None : pas de relevé, historique trop court ou relevés en panne (V68)."""
+        s = self.store
+        return None if not s.oi_v or s.oi_stale() else pct(s.oi_v[-1], self._oi_at(s.oi_t[-1] - dt))
+
     def _oi_at(self, t):
         s = self.store
         q = bisect_right(s.oi_t, t) - 1
@@ -462,13 +638,12 @@ class Market:
     def context(self) -> dict:
         s, now, price = self.store, self.source.now_ms(), self.price()
         oi_now = s.oi_v[-1] if s.oi_v else None
-        t_last = s.oi_t[-1] if s.oi_t else now
         ctx = {"oi": {"now": oi_now}, "price": {}, "errors": dict(s.ctx["errors"])}
         old = s.oi_stale()                                       # V68 : releves en panne : ni variation ni regime sur un interet ouvert d'il y a des heures
         if s.oi_error or old:
             ctx["errors"]["intérêt ouvert"] = s.oi_error or "derniers relevés trop anciens"
         for lab, dt in (("1h", H1), ("4h", 4 * H1), ("24h", DAY)):
-            ctx["oi"]["d" + lab] = pct(oi_now, self._oi_at(t_last - dt)) if oi_now and not old else None
+            ctx["oi"]["d" + lab] = self.oi_change(dt)
             ctx["price"]["d" + lab] = pct(price, self._price_at(now - dt))
         dp, doi = ctx["price"]["d4h"], ctx["oi"]["d4h"]
         if dp is not None and doi is not None:
@@ -577,37 +752,41 @@ class Market:
         m = d.year * 12 + d.month - 2
         return int(datetime(m // 12, m % 12 + 1, 1, tzinfo=timezone.utc).timestamp() * 1000)
 
+    LEVEL_ROWS = 100                                             # V70 : lignes des profils du jour et de la semaine, et de leurs traits
+
     def _fine_vp(self, kind: str, snap: dict):
-        """Profils de volume du jour / de la semaine / du mois (courant et precedent) recalcules sur des bougies 5 min plutot que 1 h :
-        sur l'historique, le POC hebdomadaire sur bougies 1 h s'ecarte en moyenne de 1,2 ATR du profil reel (minute par minute), 0,7 ATR sur 5 min.
-        Renvoie {'cur': niveaux ou None, 'prev': niveaux ou None} ; None quand les bougies fines ne couvrent pas toute la periode (repli sur 1 h)."""
-        if kind not in ("D", "W", "M") or not snap.get("start"):
+        """POC, zone de valeur et pic de volume de la période en cours et de la précédente : {'cur': niveaux ou None, 'prev': niveaux ou None}.
+        V70 : lus sur les profils DESSINÉS (session_profile, extra_profile), mêmes lignes et mêmes volumes. Avant, les traits avaient leur propre
+        découpage du prix, en pourcentage : le même « POC » pouvait donner deux prix sur le même écran (SOL, année 2025 : 203 $ pour le trait, 127 $
+        sur le profil). None : pas assez de bougies, on garde le profil des bougies d'une heure (engine/periods.py)."""
+        start = snap.get("start")
+        if not start:
             return None
-        m5 = self.store.fine_m5()
-        if not m5:
-            return None
-        last = self.store.m5[-1].t if self.store.m5 else 0
-        key = (kind, snap["start"], last, self.fp_sig(M5))
-        hit = self._fvp.get(key)
-        if hit is not None:
-            return hit
-        now = self.source.now_ms()
-        closed = [k for k in m5 if k.t + M5 <= now]
         out = {"cur": None, "prev": None}
-        fp = self.fp
-        if closed and closed[0].t <= snap["start"] + M5:
-            r = vpx.build(closed, snap["start"], now + M5, rows_cap=160, hvn_n=1, fp=fp, span=M5)
-            if r:
-                out["cur"] = {"poc": r["poc"], "vah": r["vah"], "val": r["val"], "hvn": r["hvn"][:1]}
-        ps = self._prev_start(kind, snap["start"])
-        if closed and closed[0].t <= ps + M5 and snap.get("prev"):
-            r = vpx.build(closed, ps, snap["start"], rows_cap=160, hvn_n=1, fp=fp, span=M5)
-            if r:
-                out["prev"] = {"poc": r["poc"], "vah": r["vah"], "val": r["val"], "hvn": r["hvn"][:1]}
-        if len(self._fvp) > 60:
-            self._fvp.clear()
-        self._fvp[key] = out
+        p = self.extra_profile("Y") if kind == "Y" else self.session_profile(kind)
+        if kind == "D" and p is not None and p["start"] != start:     # les deux premières heures, le profil dessiné montre aussi la veille
+            p = self._bars_profile(start, None)
+        out["cur"] = sessionvp.levels_of(p) if p and (p["bars"] >= 3 or kind == "Y") else None
+        if snap.get("prev"):
+            out["prev"] = sessionvp.levels_of(self.extra_profile("P" + kind) if kind in ("M", "Y") else self._bars_profile(self._prev_start(kind, start), start))
         return out
+
+    def _bars_profile(self, start: int, end: int | None):
+        """V70 : profil de [start, end[ (end None : jusqu'à maintenant) sur bougies de 5 minutes, comme les profils de séance ; None si elles ne
+        remontent pas jusque-là. Une période finie n'est recalculée que si ses données ont changé."""
+        m5 = self.store.fine_m5()
+        i, j = bisect_left_t(m5, start), len(m5) if end is None else bisect_left_t(m5, end)
+        if j - i < 3 or m5[i].t > start + M5:
+            return None
+        key = (start, end, j - i, m5[j - 1].t, m5[j - 1].v, self.fp_sig(M5 if end is None else H1))
+        hit = self._fvp.get((start, end))
+        if hit is None or hit[0] != key:
+            if len(self._fvp) > 12:
+                self._fvp.clear()
+            now = self.source.now_ms()
+            hit = self._fvp[(start, end)] = (key, sessionvp.build(m5[i:j], self.LEVEL_ROWS, developing=False, fp=self.fp, span=M5, now=now if end is None else None,
+                                                                  past=self.past_days(start, end or now, False)))
+        return hit[1]
 
     def strategy_view(self) -> dict:
         """Ta strategie en direct : niveaux (VWAP et VWAP ancres de la semaine et du mois), derniere bougie 1 h et 4 h FERMEE (touche + cote de la cloture),
@@ -647,10 +826,7 @@ class Market:
         vps = {}
         for kind, cur_key, prev_key in (("W", "cw", "pw"), ("M", "cm", "pm")):
             s = self.trackers[kind].snapshot(forming)
-            try:
-                fv = self._fine_vp(kind, s)
-            except Exception:
-                fv = None
+            fv = self.attempt(f"profil fin {kind}", lambda: self._fine_vp(kind, s))
             cur = (fv or {}).get("cur") or s["vp"]
             prev = (fv or {}).get("prev") or ((s["prev"] or {}).get("vp"))
             vps[cur_key], vps[prev_key] = cur, prev
@@ -722,17 +898,22 @@ class Market:
         out.sort(key=lambda x: -x["t"])
         return {"pct": pct, "maxAgeDays": swingavwap.MAX_AGE_DAYS, "anchors": out[:10]}
 
-    def price_pools(self, price: float, atr: float):
+    def price_pools(self, price: float, atr: float, live: bool = True):
         """Poches d'ordres d'arret VISIBLES dans le prix (plus hauts / plus bas de la veille, de la semaine, du mois ; creux et sommets recents ;
-        niveaux egaux) : elles existent sur tout l'historique, donc elles se testent (voir le rapport Backtest)."""
+        niveaux egaux) : elles existent sur tout l'historique, donc elles se testent (voir le rapport Backtest).
+        V70 : pour l'affichage (`live`), un sommet ou un creux deja depasse n'est plus rendu : ses stops sont partis, il comptait encore dans les
+        confluences. live=False : la liste d'avant, celle des regles mesurees sur l'historique."""
         h1 = self.store.closed_h1()
         if not h1:
             return []
         key = (len(h1), h1[-1].t)
         if self._pl[0] != key:
             self._pl = (key, liqsweep.PriceLiquidity(fine.from_candles(h1[-24 * 120:], H1)))
-        ext = liqsweep.extremes_from_trackers(self.trackers, self.source.now_ms())
-        return self._pl[1].pools(price, atr, self.source.now_ms(), ext, forming=self.store.forming_h1())
+        now, forming = self.source.now_ms(), self.store.forming_h1()
+        if not live:
+            return self._pl[1].pools(price, atr, now, liqsweep.extremes_from_trackers(self.trackers, now), forming=forming)
+        ext, crossed = liqsweep.live_extremes(self.trackers, forming, now)
+        return [p for p in self._pl[1].pools(price, atr, now, ext, forming=forming, crossed=crossed) if not p["taken"]]
 
     def price_sweeps(self, pools):
         """Balayages recents de ces poches (bougies 15 min fermees) : meche qui perce la poche puis cloture qui la reprend."""
@@ -764,7 +945,7 @@ class Market:
         price = self.price()
         atr = rma_atr(cs[-300:], 14) or price * 0.005
         win = max(cfg.dist_atr * atr, cfg.min_dist_pct / 100.0 * price)
-        liq = self.liq.pools(price, win, cfg.clust_pct, cfg.keep_pct, cfg.per_side, cfg.magnet_pct)
+        liq = self.liq.pools(price, win, cfg.clust_pct, cfg.keep_pct, cfg.per_side, cfg.magnet_pct, self.live_range(price))
         levels = self.base_levels()
         base_lv = [(lv.name, lv.group, lv.price) for lv in levels]
         step = round_step(price)
@@ -784,10 +965,7 @@ class Market:
             p["reach"] = pr["reach"] if pr else None
             nm = f"Liq {'longs' if p['side'] == 'long' else 'shorts'}"
             levels.append(Level(f"LIQ|{p['side']}{i}", nm, p["price"], "LIQ", "liq", {"pool": p}))
-        try:
-            pprices = self.price_pools(price, atr)
-        except Exception:                                        # un probleme ici ne doit pas bloquer le reste de l'etat
-            pprices = []
+        pprices = self.attempt("stops visibles", lambda: self.price_pools(price, atr, live=tpo), [])      # un probleme ici ne doit pas bloquer le reste de l'etat
         try:
             self._rank_pools(liq["pools"], pprices, base_lv, price)
             self.rank_error = None
@@ -895,7 +1073,7 @@ class Market:
                           "sumShort": liq["sum_short"], "steps": self.liq.steps, "oiPoints": len(t.oi)},
             "sweeps": sweeps, "context": self.context(), "session": self.session_profile(), "profiles": self.profiles(), "tpo": tmarks,
             "vp": [{k: pf[k] for k in ("id", "label", "kind", "start", "end", "poc", "vah", "val", "hvn", "bars")} for pf in vps],
-            "stats": self.stats_summary(),
+            "stats": self.stats_summary(), "history": self.history(tf),
         }
 
     def _rank_pools(self, pools, pprices, base_lv, price):
@@ -904,7 +1082,7 @@ class Market:
         cfg, now = self.cfg, self.source.now_ms()
         a1 = rma_atr(self.chart_candles("1h")[-300:], 14) or price * 0.005           # exactement la fenetre de la vue 1 h
         win1 = max(cfg.dist_atr * a1, cfg.min_dist_pct / 100.0 * price)
-        ref = self.liq.pools(price, win1, cfg.clust_pct, 0.0, 10 ** 6, cfg.magnet_pct)["pools"]   # TOUTES les poches de la fenetre 1 h
+        ref = self.liq.pools(price, win1, cfg.clust_pct, 0.0, 10 ** 6, cfg.magnet_pct, self.live_range(price))["pools"]   # TOUTES les poches de la fenetre 1 h
         mx = max((p["size"] for p in ref), default=0.0)
         tol = pocketrank.tolerance(price, a1)
         step = round_step(price)
@@ -959,16 +1137,18 @@ class Market:
     def session_profile(self, kind: str = "D"):
         """Profil de volume de la periode en cours (D = jour depuis 00 h UTC, W = semaine, M = mois) avec part acheteuse, plus haut / bas,
         ouverture, cloture de la periode precedente, VWAP de la periode et son ecart-type. Bougies 5 min quand elles couvrent la periode,
-        sinon 1 h (mois : l'historique 5 min ne remonte qu'a ~29 jours). Bougie en cours comprise. None tant qu'il n'y a pas de volume."""
+        sinon 1 h. Bougie en cours comprise. None tant qu'il n'y a pas de volume."""
         m5, h1 = self.store.m5, self.store.h1
         if not m5 and not h1:
             return None
         now = self.source.now_ms()
-        tr = self.trackers[kind]
-        start = now // DAY * DAY if kind == "D" else (tr.acc.start if tr.acc.n else None)
+        snap = self.trackers[kind].snapshot(self.store.forming_h1())      # V70 : bougie en cours comprise. Avant, pendant la première heure d'un jour, d'une semaine ou d'un mois, l'ouverture et la clôture précédente étaient celles d'avant
+        start = now // DAY * DAY if kind == "D" else snap["start"]
         if start is None:
             return None
-        src = m5 if m5 and m5[0].t <= start else h1
+        src = m5 if m5 and m5[0].t <= start else self.store.fine_m5()     # V70 : le mois de 30 ou 31 jours aussi sur bougies 5 min
+        if not src or src[0].t > start:
+            src = h1
         if not src:
             return None
         last = src[-1]
@@ -982,13 +1162,15 @@ class Market:
             start -= DAY
             bars = [k for k in m5 if k.t >= start]
             label = "depuis hier 00 h UTC (la séance du jour vient de commencer)"
-        memo = self.__dict__.setdefault("_sess_memo", {}).setdefault((kind, src is m5), {})
-        res = sessionvp.build(bars, fp=self.fp, span=M5 if src is m5 else H1, now=now, memo=memo, memo_sig=self.fp_sig(M5))
+        memo = self.__dict__.setdefault("_sess_memo", {}).setdefault((kind, src is not h1), {})
+        res = sessionvp.build(bars, self.LEVEL_ROWS, fp=self.fp, span=H1 if src is h1 else M5, now=now, memo=memo, memo_sig=self.fp_sig(M5), past=self.past_days(start, now, False))
         if res is not None:
             res["label"] = label
-            vw, sd, sd_exact = self.vwap_exact(start, tr.acc)
-            res.update(kind=kind, start=start, open=tr.acc.open, prevClose=(tr.prev or {}).get("close"), vwap=vw, sd=sd, sdExact=sd_exact,
-                       source="5 min" if src is m5 else "1 h")
+            vw, sd, sd_exact = self.vwap_exact(start)
+            if vw is None:
+                vw, sd = snap["vwap"], snap["sd"]
+            res.update(kind=kind, start=start, open=snap["open"], prevClose=(snap["prev"] or {}).get("close"), vwap=vw, sd=sd, sdExact=sd_exact,
+                       source="1 h" if src is h1 else "5 min")
         self._sess[kind] = (key, res)
         return res
 
@@ -996,16 +1178,61 @@ class Market:
         return {k: self.session_profile(k) for k in ("D", "W", "M")}
 
     # V50 : profils de volume longs, demandés à part (/api/profiles) quand ils sont affichés : trimestre et année en cours, mois et année
-    # précédents, tout l'historique. Bougies d'une heure (historique depuis 2019), avec le volume acheteur agressif de chaque bougie : la
-    # colonne delta (acheteurs moins vendeurs à chaque prix) en vient. Plus de lignes que les profils courts : un profil d'un an couvre
-    # une large fourchette de prix, il lui faut plus de lignes pour rester précis.
+    # précédents, tout l'historique. Plus de lignes que les profils courts : un profil d'un an couvre une large fourchette de prix, il lui faut
+    # plus de lignes pour rester précis. V70 : lus dans l'historique livré avec le terminal (chaque jour y est rangé au pas de 0,03 % d'après ses
+    # bougies d'UNE MINUTE) ; sans lui (autre paire, tests), bougies d'une heure comme avant.
     EXTRA_PROFILES = {"Q": ("trimestre en cours (depuis le 1er jour du trimestre, 00 h UTC)", "quarter", 0, 150),
                       "PM": ("mois précédent (mois calendaire complet, UTC)", "month", 1, 120),
                       "Y": ("année en cours (depuis le 1er janvier, 00 h UTC)", "year", 0, 200),
                       "PY": ("année précédente (année calendaire complète, UTC)", "year", 1, 200),
                       "A": ("tout l'historique chargé", None, 0, 300)}
+    ALL_ROWS = 600                                               # V70 : profil de tout l'historique : lignes de 250 $ pour le BTC (regroupées à l'écran quand on dézoome)
+
+    def long_profile(self, kind: str, mode: str = "rel", log: bool = False, live=None):
+        """V70 : profil long lu dans l'historique livré. `mode` et `log` ne servent qu'au profil de tout l'historique (A) : activité relative (chaque
+        année compte autant, conseillé) ou dollars, en lignes de même hauteur en dollars ou en pourcentage (échelle logarithmique).
+        `live` : jours pas encore rangés (live_days), à prendre sous le verrou du service ; le reste peut se calculer sans lui."""
+        label, per, back, rows = self.EXTRA_PROFILES[kind]
+        L, now = self.long, self.source.now_ms()
+        live = self.live_days() if live is None else live
+        if per is None:
+            a, b = L.first_day(), now // DAY + 1
+        else:
+            start, end = vpx.period_bounds(per, back, now)
+            a, b = max(start // DAY, L.first_day()), min(end // DAY, now // DAY + 1)
+        if b <= a:
+            return None
+        whole = kind == "A"
+        md = ("coin" if mode == "usd" else "rel") if whole else self._long_mode(a, b)
+        key = (a, b, md, bool(log) and whole, L.stamp, tuple((x.d, x.v) for x in live if a <= x.d < b))
+        hit = self._long_cache.get((kind, md, bool(log) and whole))
+        if hit and (hit[0] == key or hit[0][:5] == key[:5] and now < hit[2]):      # la journée en cours change à chaque transaction : une fois par minute suffit
+            return hit[1]
+        s = self._long_sum(a, b, md, live)
+        res = None
+        if s is not None:
+            res = vap.long_profile(s, self.ALL_ROWS, log) if whole else vap.profile(s, rows)
+            hi, lo = self._day_span(a, b)
+            if hi is not None:                                   # plus haut et plus bas exacts (la grille est à 0,03 % près)
+                res["high"], res["low"] = hi, lo
+            if whole:
+                label = f"tout l'historique, depuis le {datetime.fromtimestamp(a * 86400, timezone.utc).strftime('%d/%m/%Y')}"
+            count = "usd" if whole and md == "coin" else md          # ce que les barres comptent : activité relative, dollars ou pièces
+            res.update(kind=kind, label=label, start=a * DAY, end=min(b * DAY, now), source="1 min", count=count, bars=s.days)
+            if count == "rel":                                   # une activité relative n'est pas une quantité : la part des achats suffit
+                res["volume"] = res["delta"] = None
+        self._long_cache[(kind, md, bool(log) and whole)] = (key, res, now + 60_000)
+        return res
+
+    def _day_span(self, a: int, b: int):
+        """V70 : (plus haut, plus bas) des jours a à b (b exclu)."""
+        cs = self._daily()
+        sel = cs[bisect_left_t(cs, a * DAY):bisect_left_t(cs, b * DAY)]
+        return (max(k.h for k in sel), min(k.l for k in sel)) if sel else (None, None)
 
     def extra_profile(self, kind: str):
+        if self.has_long:
+            return self.long_profile(kind)
         label, per, back, rows = self.EXTRA_PROFILES[kind]
         h1 = self.store.h1
         if not h1:
@@ -1016,19 +1243,21 @@ class Market:
             label = f"{label} (depuis le {datetime.fromtimestamp(h1[0].t / 1000, timezone.utc).strftime('%d/%m/%Y')})"
         else:
             start, end = vpx.period_bounds(per, back, now)
-        i0, i1 = bisect_left_t(h1, start), bisect_left_t(h1, end)
+        fine = self.store.fine_m5()
+        cs, span = (fine, M5) if fine and fine[0].t <= start else (h1, H1)      # V70 : le mois précédent sur bougies de 5 minutes
+        i0, i1 = bisect_left_t(cs, start), bisect_left_t(cs, end)
         if i1 - i0 < 3:
             return None
-        last = h1[i1 - 1]
+        last = cs[i1 - 1]
         key = (start, end, i1 - i0, last.t, last.v, last.c, self.fp_sig())
         cache = self.__dict__.setdefault("_xprof", {})
         hit = cache.get(kind)
         if hit and hit[0] == key:
             return hit[1]
         memo = self.__dict__.setdefault("_sess_memo", {}).setdefault(("x" + kind, start), {})
-        res = sessionvp.build(h1[i0:i1], target_rows=rows, developing=False, fp=self.fp, span=H1, now=now, memo=memo, memo_sig=self.fp_sig())
+        res = sessionvp.build(cs[i0:i1], target_rows=rows, developing=False, fp=self.fp, span=span, now=now, memo=memo, memo_sig=self.fp_sig())
         if res is not None:
-            res.update(kind=kind, label=label, start=start, end=min(end, now), source="1 h")
+            res.update(kind=kind, label=label, start=start, end=min(end, now), source="1 h" if span == H1 else "5 min")
             res.pop("developing", None)
         cache[kind] = (key, res)
         return res
@@ -1045,8 +1274,9 @@ class Market:
                 s = tpo_engine.session_start(kind, s - 1)
             bars = h1[bisect_left_t(h1, s):]
         else:
-            bars = self.store.m5
-        return tpo_engine.sessions(bars, kind, now, n, rows, self._tpo_cache, fp=self.fp)
+            bars = self.store.fine_m5() if kind == "D" else self.store.m5      # V70 : 70 jours de bougies 5 min (avant : 29, la 30e séance était coupée)
+        past = (lambda s, e: self.past_days(s, e, False)) if self.has_long and kind in ("D", "W", "M") else None
+        return tpo_engine.sessions(bars, kind, now, n, rows, self._tpo_cache, fp=self.fp, past=past, born=listing.first_ms(self.symbol))
 
     def rolling_vwap(self, since_ms: int) -> dict:
         """V59 : VWAP glissants 7, 30, 90, 180 et 365 jours, un point par jour depuis since_ms (bougies 1 h, la bougie en cours comprise),
@@ -1072,6 +1302,8 @@ class Market:
         cs = self.chart_candles(tf) if cs is None else cs
         step = INTERVAL_MS[tf]
         closed = cs[:-1] if cs and cs[-1].t + step > self.source.now_ms() else cs
+        if tf in DAYS_TF and self.has_long:                      # V70 : avant les perpétuels de Binance, le sens des échanges est inconnu
+            closed = closed[bisect_left_t(closed, self.store.h1[0].t):]
         real = absorb_engine.has_real_delta(closed)
         evs = absorb_engine.detect(closed[-(400 + absorb_engine.N_NORM + absorb_engine.EXT + 40):], last=400) if real else []
         if zones and closed:
@@ -1114,18 +1346,37 @@ class Market:
         now = self.source.now_ms()
         wins = vpx.resolve(self.vp_cfg["specs"], tf, now)
         h1, m5 = self.store.closed_h1(), self.store.m5
-        out = []
+        out, live = [], None
         for w in wins:
+            if self.has_long and h1 and w["start"] < h1[0].t:     # V70 : la fenêtre commence avant les bougies d'une heure : historique livré
+                live = self.live_days() if live is None else live
+                res = self._long_window(w, len(h1), live)
+                if res:
+                    out.append({**w, **res})
+                continue
             use_m5 = bool(m5) and (w["end"] - w["start"]) <= 5 * DAY and w["start"] >= m5[0].t
             key = (w["id"], w["start"], w["end"], len(h1), len(m5) // 12 if use_m5 else 0, self.fp_sig())
             if key not in self._vp_cache:
                 if len(self._vp_cache) > 120:
                     self._vp_cache.clear()
-                self._vp_cache[key] = vpx.build(m5 if use_m5 else h1, w["start"], w["end"], fp=self.fp, span=M5 if use_m5 else H1)
+                self._vp_cache[key] = vpx.build(m5 if use_m5 else h1, w["start"], w["end"], fp=self.fp, span=M5 if use_m5 else H1, past=self.past_days(w["start"], w["end"]))
             res = self._vp_cache[key]
             if res:
                 out.append({**w, **res})
         return out
+
+    def _long_window(self, w: dict, n_h1: int, live):
+        """V70 : profil d'une fenêtre qui commence avant les bougies d'une heure gardées en mémoire (jours entiers), refait à chaque heure."""
+        a, b = max(-(-w["start"] // DAY), self.long.first_day()), min(-(-w["end"] // DAY), self.source.now_ms() // DAY + 1)
+        key = (w["id"], a, b, n_h1, self.long.stamp)
+        if key not in self._vp_cache:
+            if len(self._vp_cache) > 120:
+                self._vp_cache.clear()
+            res = vap.window_profile(self._long_sum(a, b, self._long_mode(a, b), live)) if b > a else None
+            if res:
+                res.update(t0=a * DAY, t1=b * DAY)
+            self._vp_cache[key] = res
+        return self._vp_cache[key]
 
     def swing_anchors(self):
         h1 = self.store.h1
@@ -1145,10 +1396,36 @@ class Market:
                 out.append((lab, ms))
         return out
 
+    def _tape(self, tf: str, cs):
+        """V70 : bougies lues par les courbes VWAP, dans toutes les unités : 1 heure pour le passé lointain, 5 minutes sur les 70 derniers jours,
+        et celles du graphique en 1 et 3 minutes. Avant, ces deux unités ne lisaient que des bougies d'une heure (la courbe n'avançait qu'une
+        fois par heure) et les bandes des graphiques 1 h et 4 h étaient trop étroites. Le passé n'est recompté qu'à chaque nouvelle heure."""
+        h1, m5 = self.store.h1, self.store.fine_m5()
+        upto = h1[-1].t - HOUR_MS
+        cut = -(-m5[0].t // HOUR_MS) * HOUR_MS if m5 else upto
+        fine = bool(m5) and cut <= upto
+        key = (len(h1), h1[0].t, cut if fine else 0)
+        old = getattr(self, "_vtape", None)
+        if old is None or old[0] != key:
+            tape = vwapx.Tape().add(h1[:bisect_left_t(h1, cut if fine else upto)], HOUR_MS)
+            if fine:
+                tape.add(m5[bisect_left_t(m5, cut):bisect_left_t(m5, upto)], M5)
+            old = self._vtape = (key, tape, upto)
+        _, tape, upto = old
+        if fine and tf in ("1m", "3m"):
+            a = -(-cs[0].t // (15 * 60_000)) * 15 * 60_000                 # quart d'heure rond : commun aux bougies 1, 3 et 5 minutes
+            if a < cs[-1].t:
+                w = tape.head(min(a, upto))
+                if upto < a:
+                    w.add(m5[bisect_left_t(m5, upto):bisect_left_t(m5, a)], M5)
+                return w.add(cs[bisect_left_t(cs, a):], INTERVAL_MS[tf])
+        src, step = (m5, M5) if fine else (h1, HOUR_MS)
+        return tape.head(upto).add(src[bisect_left_t(src, upto):], step)
+
     def vwap_series(self, tf: str, bands=()):
         """Courbes des VWAP du graphique. V61 : bands = clés des VWAP ancrés avec bandes demandés (vwapx.BAND_KEYS), calculés seulement
         quand le graphique les affiche."""
-        cs = self.chart_candles(tf)[-chart_bars(tf):]
+        cs = self.perp_candles(tf)
         if not cs:
             return {"ready": False}
         h1 = self.store.h1
@@ -1158,21 +1435,9 @@ class Market:
         key = (tf, len(h1), cs[-1].t, cs[-1].v, tuple(anchors), bkeys, int(time.time() // 10))
         if key in self._ser_cache:
             return self._ser_cache[key]
-        t0 = min([a for _, a in anchors] + [b[2] for b in ban] + [vwapx._start_of("Y", cs[0].t)])
-        fine = self.store.fine_m5() if tf in ("5m", "15m") else []
-        if fine:                                                   # V23 : bougies 1 h jusqu'aux bougies 5 min, puis 5 min (VWAP a jour toutes les 5 min)
-            cut = fine[0].t
-            sub = [k for k in h1 if t0 - HOUR_MS <= k.t < cut] + [k for k in fine if k.t >= t0 - HOUR_MS]
-            res = vwapx.series(sub, [k.t for k in cs], INTERVAL_MS[tf], anchors, fine_from=cut, fine_ms=M5)
-            if ban:
-                res["bands"] = vwapx.bands(sub, [k.t for k in cs], INTERVAL_MS[tf], ban, fine_from=cut, fine_ms=M5)
-        else:
-            sub = [k for k in h1 if k.t >= t0 - HOUR_MS]
-            res = vwapx.series(sub, [k.t for k in cs], INTERVAL_MS[tf], anchors)
-            if ban:
-                res["bands"] = vwapx.bands(sub, [k.t for k in cs], INTERVAL_MS[tf], ban)
-        if not ban:
-            res["bands"] = []
+        tape, times = self._tape(tf, cs), [k.t for k in cs]
+        res = vwapx.read(tape, times, INTERVAL_MS[tf], anchors)
+        res["bands"] = vwapx.read_bands(tape, times, INTERVAL_MS[tf], ban) if ban else []
         res.update(ready=True, symbol=self.symbol, tf=tf, times=[k.t // 1000 for k in cs])
         if len(self._ser_cache) > 6:
             self._ser_cache.clear()
@@ -1282,8 +1547,7 @@ class Service:
     def set_vp(self, specs, anchors) -> dict:
         cfg = {"specs": vpx.normalize_specs(specs), "anchors": vpx.normalize_anchors(anchors)}
         try:
-            self.vp_file.parent.mkdir(parents=True, exist_ok=True)
-            self.vp_file.write_text(json.dumps(cfg), encoding="utf-8")
+            write_text(self.vp_file, json.dumps(cfg))
         except OSError:
             pass
         with self.lock:
@@ -1303,8 +1567,9 @@ class Service:
         return {"ready": True, "symbol": symbol, "tf": tf, "specs": self.vp_state["specs"], "anchors": self.vp_state["anchors"],
                 "auto": AUTO_NOTE, "profiles": profs}
 
-    def get_profiles(self, symbol: str, kinds) -> dict:
-        """V50 : profils longs demandés par la page (Q, PM, Y, PY, A) ; les inconnus sont ignorés."""
+    def get_profiles(self, symbol: str, kinds, mode: str = "rel", log: bool = False) -> dict:
+        """V50 : profils longs demandés par la page (Q, PM, Y, PY, A) ; les inconnus sont ignorés. V70 : lus dans l'historique livré, calculés
+        hors du verrou du service (le premier profil de tout l'historique du bitcoin prend un tiers de seconde)."""
         m = self.markets.get(symbol)
         if m is None:
             raise KeyError(f"symbole inconnu : {symbol}")
@@ -1312,8 +1577,57 @@ class Service:
             return {"ready": False, "symbol": symbol}
         want = [k for k in dict.fromkeys(kinds) if k in Market.EXTRA_PROFILES]
         with self.lock:
-            out = {k: m.extra_profile(k) for k in want}
+            live = m.live_days() if m.has_long else None
+            out = {k: m.extra_profile(k) for k in want} if live is None else None
+        if live is not None:
+            out = {k: m.long_profile(k, mode, log, live) for k in want}
         return {"ready": True, "symbol": symbol, "profiles": out}
+
+    def get_bars(self, symbol: str, tf: str, before_ms: int, n: int = PAGE_NET) -> dict:
+        """V70 : les n bougies qui précèdent `before_ms`, pour remonter dans le temps sur le graphique. Rien n'est gardé en mémoire : jour, semaine et
+        mois viennent de l'historique livré ; 1 h et 4 h des bougies d'une heure du terminal puis de l'historique livré (avant les perpétuels de
+        Binance) ; les unités plus petites d'une requête à Binance. « from » : début de la période lue (la page suivante s'arrête là)."""
+        m = self.markets.get(symbol)
+        if m is None:
+            raise KeyError(f"symbole inconnu : {symbol}")
+        if tf not in TFS:
+            raise KeyError(f"timeframe inconnu : {tf}")
+        if not m.ready:
+            return {"ready": False, "symbol": symbol, "tf": tf}
+        n, step = max(50, min(PAGE_MAX, int(n))), INTERVAL_MS[tf]
+        pack = lambda cs, start, more, err=None: {"ready": True, "symbol": symbol, "tf": tf, "candles": [[k.t // 1000, k.o, k.h, k.l, k.c, k.v] for k in cs],
+                                                   "from": int(start // 1000), "more": bool(more), "error": err}
+        if tf in DAYS_TF:
+            with self.lock:
+                cs = m.chart_candles(tf)
+            i = bisect_left_t(cs, before_ms)
+            j = max(0, i - n)
+            return pack(cs[j:i], cs[j].t if cs else before_ms, j > 0)
+        L = m.long if m.has_long else None
+        with self.lock:
+            mem = m.store.m1 if tf in ("1m", "3m") else m.store.fine_m5() if tf in ("5m", "15m") else m.store.h1
+            top = before_ms - before_ms % step
+            start = top - n * step
+            mem0 = -(-mem[0].t // step) * step if mem else top    # première bougie complète en mémoire
+            near = mem[bisect_left_t(mem, max(start, mem0)):bisect_left_t(mem, top)] if mem and top > mem0 else []
+            floor = m.perp_floor()
+        cs = resample(near, step)
+        hours = L.hours_end() if L is not None and tf in ("1h", "4h") else 0
+        oldest = L.first_day() * DAY if hours else floor
+        b = min(top, mem0)                                        # ce qui précède la mémoire
+        lo = min(max(hours, floor), b)
+        if b > max(start, lo):                                    # Binance : une seule requête
+            a = max(start, lo, b - PAGE_NET * step)
+            try:
+                cs = [k for k in self.source.candles(symbol, tf, a, b - 1) if a <= k.t < b] + cs
+            except Exception as e:
+                return pack(cs, b, True, f"{type(e).__name__}: {str(e)[:120]}")
+            if a > max(start, lo):
+                return pack(cs, a, True)
+        if hours and start < lo:                                  # avant les perpétuels : bougies d'une heure de l'historique livré
+            cs = resample(L.hours(start, lo), step) + cs
+        start = max(start, oldest)
+        return pack(cs, start, start > oldest)
 
     def get_series(self, symbol: str, tf: str, bands=()) -> dict:
         m = self.markets.get(symbol)
@@ -1348,18 +1662,16 @@ class Service:
             levels = [{"name": self.KEY_LEVELS[l.name], "price": l.price} for l in m.base_levels() if l.name in self.KEY_LEVELS and l.price]
             price = m.price()
             atr = rma_atr(cs[-300:], 14)
-        try:                                                        # V21 : absorptions de cette unite de temps
-            with self.lock:
-                absorb = m.absorptions(tf)["events"]
-        except Exception:
-            absorb = []
+        with self.lock:                                             # V21 : absorptions de cette unite de temps
+            absorb = m.attempt("absorptions", lambda: m.absorptions(tf)["events"], [])
         out = {"symbol": symbol, "tf": tf, "ready": True, "price": price, "atr": atr, "now": self.source.now_ms(),
                "candles": [[k.t // 1000, k.o, k.h, k.l, k.c, k.v] for k in cs], "session": sess, "profiles": profs, "tpo": tmarks, "levels": levels,
                "absorb": absorb}
         if ser.get("ready"):
             k = len(cs)                                                 # V33 : la serie couvre tout le graphique, la grille ses 400 dernieres bougies
-            cut = lambda a: a[-k:] if a else a
-            out.update(times=ser["times"][-k:], vwapD=cut(ser["vwap"].get("D")), sdD=cut(ser["sd"].get("D")), vwapW=cut(ser["vwap"].get("W")))
+            cut, off = lambda a: a[-k:] if a else a, max(0, len(ser["times"]) - k)
+            out.update(times=ser["times"][-k:], vwapD=cut(ser["vwap"].get("D")), sdD=cut(ser["sd"].get("D")), vwapW=cut(ser["vwap"].get("W")),
+                       cuts={p: [i - off for i in c if i >= off] for p, c in ser["cuts"].items()})        # V70 : où la ligne repart de zéro
         return out
 
     def get_tpo(self, symbol: str, kind: str, n: int | None = None, rows: int | None = None) -> dict:
@@ -1410,6 +1722,8 @@ class Service:
         self.trades = trades or {}
         for sym, m in self.markets.items():
             m.trades = self.trades.get(sym)
+            if m.trades is not None:
+                m.trades.long = m.long                        # V70 : reçoit le résumé exact des jours qui sortent de la fenêtre
 
     def refresh_all(self) -> None:
         for sym, m in self.markets.items():
@@ -1514,8 +1828,7 @@ class Service:
                                         "terminal", int(time.time() * 1000), round(time.time() - t0, 1))
             mine["bars1h"] = len(candles)
             if binance and any(st.get("ready") for st in tfs.values()):
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(json.dumps(mine, ensure_ascii=False), encoding="utf-8")
+                write_text(path, json.dumps(mine, ensure_ascii=False))
         study = dict((mine or {}).get("tfs") or {})
         if own:                                                  # le rapport de l'outil (plus long, plus fin) l'emporte
             study.update({k: v for k, v in (rep.get("tfs") or {}).items() if v and v.get("ready")})
@@ -1540,8 +1853,7 @@ class Service:
         if v is None:
             v = sigtest.replay(candles, atrs, params, max_week=self.cfg.signal_max_week)
             if path and v.get("ready"):
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(json.dumps(v), encoding="utf-8")
+                write_text(path, json.dumps(v))
         with self.lock:
             m.sigval = v
 
@@ -1592,7 +1904,7 @@ class Service:
                 self.errors[f"biais {symbol}"] = f"{type(e).__name__}: {e}"
         snap = self.ext.snapshot() if self.ext else {"calendar": {}, "cross5": {}, "crossD": {}, "fng": [], "cg": None,
                                                      "cg_hist": [], "alt": {}, "altD": {}, "errors": {}, "updated": {}}
-        macro_state, new = macro_engine.analyse(now, snap, c5, c5b, symbol, self._daily(h1b))
+        macro_state, new = macro_engine.analyse(now, snap, c5, c5b, symbol, self._btc_long(snap))
         macroweek.read_past(macro_state["past"])
         if new and self.ext:
             with self.ext.lock:
@@ -1604,7 +1916,8 @@ class Service:
         bpub = bias_engine.public(bias_res)
         syn = synth_engine.synthesize(symbol, state["price"], bpub, macro_state, dom, state["context"], state["zones"],
                                       set(state["ladder"]["essential"]))
-        c24 = next((k.c for k in reversed(h1) if k.t <= now - DAY), None)
+        with self.lock:
+            c24 = m._price_at(now - DAY)                         # V70 : le prix d'il y a 24 h, à 5 minutes près (avant : une clôture d'heure, jusqu'à une heure à côté)
         out = {"ready": True, "symbol": symbol, "t": now, "price": state["price"], "synth": syn, "bias": bpub,
                "context": state["context"], "atrPct": state["atrPct"], "change24": pct(state["price"], c24),
                "spark": [round(k.c, 6) for k in h1[-72:]],
@@ -1642,12 +1955,13 @@ class Service:
             pass
 
     def _btc_long(self, snap) -> list:
-        """Clotures quotidiennes du bitcoin sur tout l'historique garde par le terminal (bougies 1 h depuis 2019), sinon Binance spot."""
+        """Clotures quotidiennes du bitcoin pour les mesures macro, sinon Binance spot. V70 : depuis 2010 avec l'historique livre, donc sur toute
+        la duree des chiffres officiels (2016) et de l'indice peur / avidite (2018) : la hausse de 2017 et la chute de 2018 comptent enfin
+        (avant : bougies d'une heure de Binance, depuis septembre 2019, et trois ans seulement pour les moteurs macro)."""
         m = self.markets.get("BTCUSDT")
         if m is not None and m.ready:
             with self.lock:
-                h1 = list(m.store.h1)
-            return self._daily(h1)
+                return [(k.t, k.c) for k in m._daily()]
         return [(t // DAY * DAY, c) for t, c in (snap.get("altD") or {}).get("BTCUSDT") or []]
 
     def _measure(self, slot: str, n: int, fn) -> dict:
@@ -1663,10 +1977,10 @@ class Service:
             setattr(self, slot, st)
         return st[2]
 
-    def _drivers_study(self, snap, crypto, now) -> dict:
+    def _drivers_study(self, snap, now) -> dict:
         """Le bitcoin dans la semaine qui suit un moteur macro favorable ou defavorable (V18) ; le meme pour le bilan de la semaine et celui du mois."""
         fred = snap.get("fred") or {}
-        return self._measure("_mw_study", len(fred.get("WALCL") or []), lambda: macroweek.drivers_study(fred, crypto.get("BTC") or [], now))
+        return self._measure("_mw_study", len(fred.get("WALCL") or []), lambda: macroweek.drivers_study(fred, self._btc_long(snap), now))
 
     def _regime_study(self, snap, now) -> dict:
         """Ce qu'a fait le bitcoin le mois suivant dans chaque regime macro (V25), recalcule quand l'emploi est publie."""
@@ -1738,7 +2052,7 @@ class Service:
         with self._mw_lock:
             snap = self.ext.snapshot() if self.ext else {}
             crypto = self._crypto_daily(snap)
-            study = self._drivers_study(snap, crypto, now)
+            study = self._drivers_study(snap, now)
             rot = (snap.get("indicators") or {}).get("rotation")
             rtext = ""
             if rot:
@@ -1834,7 +2148,7 @@ class Service:
         with self._mw_lock:
             snap = self.ext.snapshot() if self.ext else {}
             crypto = self._crypto_daily(snap)
-            study = self._drivers_study(snap, crypto, now)              # V69 : avant, vide tant que la page de la semaine n'avait pas ete ouverte
+            study = self._drivers_study(snap, now)              # V69 : avant, vide tant que la page de la semaine n'avait pas ete ouverte
             rep = macromonth.build(ms, now, snap.get("fred") or {}, snap.get("calendar") or {}, snap.get("fed") or {}, snap.get("imf") or {},
                                    snap.get("crossD") or {}, crypto, study, self._regime_study(snap, now),
                                    reconstructed=None if ms == cur or arch is None else bool(arch.get("reconstructed")))
@@ -2201,15 +2515,19 @@ class Service:
         return out
 
     def prices(self) -> dict:
-        """V69 : prix et variation sur 24 h de chaque paire (pastilles de la barre du haut) : aucune analyse, réponse de quelques octets."""
+        """V69 : prix et variation sur 24 h de chaque paire (pastilles de la barre du haut) : aucune analyse, réponse de quelques octets.
+        V70 : et le plus bas et le plus haut de ces 24 heures, sur les bougies de 5 minutes."""
         now, out = self.source.now_ms(), []
         for sym, m in self.markets.items():
             if not m.ready:
                 out.append({"symbol": sym, "ready": False})
                 continue
             p = m.price()
-            c24 = next((k.c for k in reversed(m.store.h1) if k.t <= now - DAY), None)          # même calcul que la page (analysis)
-            out.append({"symbol": sym, "ready": True, "price": p, "change24": pct(p, c24)})
+            c24 = m._price_at(now - DAY)                         # même calcul que la page (analysis) et que le contexte
+            m5 = m.store.m5
+            day = m5[bisect_left_t(m5, now - DAY):]
+            out.append({"symbol": sym, "ready": True, "price": p, "change24": pct(p, c24),
+                        "lo24": min([p] + [k.l for k in day]), "hi24": max([p] + [k.h for k in day])})
         return {"ready": True, "t": now, "symbols": out}
 
     def overview(self) -> dict:

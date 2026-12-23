@@ -66,7 +66,7 @@ code{font-family:var(--mono);font-size:.92em;background:var(--raise);padding:1px
 .hsbtn{display:flex;align-items:center;gap:7px;height:30px;padding:0 11px;border-radius:999px;font-size:12.5px;color:var(--text2);background:transparent;white-space:nowrap}
 #hDot{width:8px;height:8px;border-radius:50%;background:var(--mut)}
 #hDot.ok{background:var(--brand);box-shadow:0 0 0 3px rgba(25,195,125,.18)}#hDot.warn{background:var(--amb);box-shadow:0 0 0 3px rgba(251,179,21,.16)}#hDot.bad{background:var(--dn);box-shadow:0 0 0 3px rgba(242,65,90,.2)}
-.hpop{position:absolute;right:0;top:38px;width:310px;background:var(--raise);border:1px solid var(--line2);border-radius:12px;padding:8px 12px;box-shadow:0 18px 50px rgba(0,0,0,.6);z-index:60}
+.hpop{position:absolute;right:0;top:38px;width:384px;max-height:calc(100vh - 70px);overflow-y:auto;background:var(--raise);border:1px solid var(--line2);border-radius:12px;padding:8px 12px;box-shadow:0 18px 50px rgba(0,0,0,.6);z-index:60}
 .hrow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 0;font-size:12.5px;color:var(--text2)}
 .hrow+.hrow{border-top:1px solid var(--line)}
 .badge{display:inline-block;font-size:11px;padding:2px 9px;border-radius:999px;border:1px solid var(--line2);background:var(--panel);color:var(--text2);white-space:nowrap}
@@ -696,3 +696,31 @@ body[data-view="heat"] .legend .lg-item,body[data-view="heat"] .legend .lg-head{
 .ddanc{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px}.ddanc .tg{display:inline-flex;align-items:center;gap:4px}.ddanc .tg button{border:0;background:transparent;color:var(--mut);padding:0 2px;font-size:14px;line-height:1}.ddanc .tg button:hover{color:var(--dn-t)}
 .ddanc input[type=date]{height:26px;padding:0 6px;font-size:12px;width:auto}.ddanc .ddnote{flex-basis:100%;padding:0}
 .tr .f button{white-space:nowrap}
+
+/* V70 : période ou date, échelle logarithmique, bourse d'où viennent les bougies */
+.pbody .pnav button[data-nav=log]{width:auto;padding:0 8px;font-size:12px;font-weight:500}.pbody .pnav button[data-nav=log].on{color:#fff;border-color:var(--acc);background:rgba(67,134,247,.28)}
+#perBtn.busy .ic{animation:perbusy 1.1s ease-in-out infinite}@keyframes perbusy{50%{opacity:.3}}
+.permenu{min-width:286px}.pergrid{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;padding:2px 8px 6px}
+.pergrid button{height:32px;padding:0 4px;border:1px solid var(--line2);border-radius:8px;background:var(--panel);color:var(--text2);font-size:12.5px;white-space:nowrap}.pergrid button:hover{border-color:var(--acc);color:#fff}
+.pergrid button.all{grid-column:span 4;color:#fff;font-weight:500;background:rgba(67,134,247,.16);border-color:rgba(67,134,247,.5)}
+.perdate{display:flex;gap:6px;padding:2px 8px 4px}.perdate input{flex:1;height:34px;padding:0 9px;border:1px solid var(--line2);border-radius:8px;background:var(--bg);color:var(--text);font:inherit;font-size:13px;color-scheme:dark}
+.perdate button{height:34px;padding:0 14px;border:0;border-radius:8px;background:var(--acc);color:#fff;font-weight:500}
+.pernote{display:block;padding:2px 10px 6px;color:var(--mut);font-size:12px;line-height:1.4;max-width:300px}
+.permenu>button span{display:flex;flex-direction:column;align-items:flex-start}.permenu>button small{color:var(--mut);font-size:12px}
+.lg-src.old{color:var(--amb)}
+
+/* V70 : contrôle permanent des données (menu d'état, en haut à droite) */
+#ckBox{padding:2px 0 8px;border-bottom:1px solid var(--line);margin-bottom:2px}
+.ckm{flex:none;display:grid;place-items:center;width:18px;height:18px;border-radius:50%;font-style:normal;font-size:11px;font-weight:700;line-height:1;background:rgba(124,135,157,.16);color:var(--mut)}
+.ckm.ok{background:rgba(25,195,125,.16);color:var(--brand)}.ckm.warn{background:rgba(251,179,21,.18);color:var(--amb)}.ckm.bad{background:rgba(242,65,90,.2);color:var(--dn-t)}
+.ckh{display:flex;align-items:center;gap:11px;padding:9px 0 10px}.ckh .ckm{width:30px;height:30px;font-size:16px}
+.ckh b{display:block;font-size:14.5px;font-weight:600;color:var(--text)}.ckh small{display:block;color:var(--mut);font-size:12px}
+.cki{padding:7px 10px;margin:0 0 5px;border-radius:8px;border-left:3px solid var(--line2);background:var(--panel);font-size:12.5px;line-height:1.4;color:var(--text2)}.cki b{color:var(--text);font-weight:600}
+.cki small{display:block;color:var(--mut);font-size:12px}.cki.warn{border-left-color:var(--amb)}.cki.bad{border-left-color:var(--dn)}
+.ckmore{padding:0 2px 6px;color:var(--mut);font-size:12px}
+.ckg{border-top:1px solid var(--line)}.ckg summary{display:flex;align-items:center;gap:9px;padding:7px 0;cursor:pointer;list-style:none;font-size:13px;color:var(--text)}.ckg summary::-webkit-details-marker{display:none}
+.ckg summary>span{flex:1}.ckg summary>em{font-style:normal;color:var(--mut);font-size:12px}.ckg summary::after{content:"";width:6px;height:6px;margin-right:3px;border-right:1.5px solid var(--mut);border-bottom:1.5px solid var(--mut);transform:rotate(45deg);transition:transform .15s}.ckg[open] summary::after{transform:rotate(225deg)}
+.ckr{display:flex;align-items:flex-start;gap:9px;padding:5px 0 5px 4px;font-size:12.5px;color:var(--text2)}.ckr .ckm{width:15px;height:15px;font-size:9.5px;margin-top:1px}
+.ckr>span{flex:1;min-width:0}.ckr small{display:block;color:var(--mut);font-size:12px;line-height:1.35;overflow-wrap:anywhere}.ckr>em{flex:none;font-style:normal;color:var(--mut);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ckn{margin:4px 0 8px;color:var(--mut);font-size:12px;line-height:1.4}
+@media (max-width:560px){.hpop{position:fixed;left:10px;right:10px;top:calc(var(--top) + 4px);width:auto}}

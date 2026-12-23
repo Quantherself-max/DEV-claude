@@ -5,6 +5,8 @@ Deux parties sont gardees, chacune avec l'heure de sa derniere modification et l
   TPO fusionnes, grille multi-unites, style...) ;
 - « env » : les reglages du terminal (fichier .env) SAUF les secrets (tokens, cles, mots de passe, Telegram) et ce qui est propre a
   l'ordinateur (dossier des donnees, port, dossier de synchronisation).
+V70 : ce que tu changes A LA MAIN dans .env est garde (et part vers les autres ordinateurs) : avant, un reglage plus ancien venu d'un
+autre ordinateur l'effacait au bout de quelques secondes.
 Copie 1 : dans le dossier des donnees (le navigateur peut etre vide ou change, rien n'est perdu). Copie 2, facultative : dans un
 dossier synchronise par ton cloud (iCloud Drive, Google Drive, OneDrive, Dropbox), choisi dans les Reglages sur chaque ordinateur.
 La version la plus recente gagne. Aucun secret n'est ecrit dans le cloud."""
@@ -18,11 +20,18 @@ import socket
 import time
 from pathlib import Path
 
+from config import _read_text
+from data.files import write_text
+
 FILE = "reglages.json"
 SUB = "LiqTerminal"                                       # sous-dossier cree dans le dossier synchronise
 MAX_BYTES = 1_000_000
 SKIP_RE = re.compile(r"TOKEN|KEY|SECRET|PASS|BEARER", re.I)
 LOCAL_KEYS = {"TERMINAL_DATA_DIR", "TERMINAL_PORT", "TERMINAL_HOST", "TERMINAL_SYNC_DIR"}
+# V70 : valeurs par defaut remplacees une fois par une version (config.migrate_env) : (version, reglage, ancienne, nouvelle). Un ordinateur
+# reste sur une version plus ancienne ne les ramene pas.
+LEVEL = 70
+RENEWED = ((70, "TERMINAL_FOOTPRINT_DAYS", "62", "15"),)
 
 
 def env_shareable(key: str) -> bool:
@@ -33,7 +42,7 @@ def env_shareable(key: str) -> bool:
 def read_env(path: Path) -> dict:
     out = {}
     try:
-        for line in path.read_text(encoding="utf-8").splitlines():
+        for line in _read_text(Path(path)).splitlines():           # V70 : meme lecture que le demarrage (UTF-8 ou ANSI du Bloc-notes)
             if "=" in line and not line.lstrip().startswith("#"):
                 k, v = line.split("=", 1)
                 if env_shareable(k.strip()):
@@ -95,8 +104,7 @@ class PrefSync:
         host = re.sub(r"[^A-Za-z0-9 ._-]", "", socket.gethostname() or "")[:40] or "ordinateur"
         d = f"{host}-{secrets.token_hex(2)}"
         try:
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(d, encoding="utf-8")
+            write_text(p, d)
         except OSError:
             pass
         return d
@@ -144,7 +152,7 @@ class PrefSync:
         if len(json.dumps(data)) > MAX_BYTES // 2:
             raise ValueError("réglages trop volumineux")
         t = float(t if t is not None else time.time() * 1000)
-        entry = {"t": t, "from": self.device, "data": data}
+        entry = {"t": t, "from": self.device, "data": data, **({"m": LEVEL} if part == "env" else {})}
         cur = self.newest(part)
         if cur and cur["t"] > t:                                 # une version plus recente existe deja (autre ordinateur) : on la garde
             return cur
@@ -177,17 +185,65 @@ class PrefSync:
                 self._save(part, best)
 
     def push_env(self) -> None:
-        """Apres un changement des Reglages sur cet ordinateur : les reglages sans secret partent vers les autres."""
-        self.put("env", read_env(self.env_path))
+        """Apres un changement des Reglages sur cet ordinateur : les reglages sans secret partent vers les autres.
+        V70 : c'est toujours la version la plus recente, meme si l'horloge de l'autre ordinateur avance."""
+        cur = self.newest("env")
+        self.put("env", read_env(self.env_path), max(time.time() * 1000, cur["t"] + 1 if cur else 0))
+        self._remember()
+
+    @staticmethod
+    def _renew(entry: dict) -> dict:
+        """Reglages d'une version enregistree, avec les valeurs par defaut remplacees depuis (RENEWED)."""
+        data = {k: str(v) for k, v in entry["data"].items() if env_shareable(k) and "\n" not in str(v)}
+        for level, key, old, new in RENEWED:
+            if (entry.get("m") or 0) < level and data.get(key) == old:
+                data[key] = new
+        return data
+
+    def _remember(self) -> None:
+        """V70 : garde l'etat de .env vu par le terminal : une difference, plus tard, est une modification faite a la main."""
+        loc = self._read(self.local)
+        now = {"data": read_env(self.env_path), "m": LEVEL}
+        if loc.get("envSeen") != now:
+            loc["envSeen"] = now
+            self._write(self.local, loc)
+
+    def by_hand(self) -> set:
+        """V70 : reglages changes a la main dans .env depuis le dernier passage du terminal."""
+        seen = self._read(self.local).get("envSeen")
+        if not isinstance(seen, dict) or not isinstance(seen.get("data"), dict):
+            return set()
+        old, mine = self._renew(seen), read_env(self.env_path)
+        return {k for k in set(old) | set(mine) if old.get(k) != mine.get(k)}
 
     def env_to_apply(self) -> dict | None:
-        """Reglages venus d'un AUTRE ordinateur et differents des notres (None sinon)."""
+        """Reglages venus d'un AUTRE ordinateur et differents des notres (None sinon). V70 : sauf ceux que tu viens de changer a la main ici,
+        s'ils sont plus recents que les siens."""
         best = self.newest("env")
         if not best or best.get("from") == self.device:
             return None
-        mine = read_env(self.env_path)
-        upd = {k: str(v) for k, v in best["data"].items() if env_shareable(k) and mine.get(k) != str(v) and "\n" not in str(v)}
-        return upd or None
+        mine, hand = read_env(self.env_path), self.by_hand()
+        if hand:
+            try:
+                if self.env_path.stat().st_mtime * 1000 < best["t"]:
+                    hand = set()                                 # l'autre ordinateur a change ses reglages apres : les siens l'emportent
+            except OSError:
+                hand = set()
+        return {k: v for k, v in self._renew(best).items() if mine.get(k) != v and k not in hand} or None
+
+    def pull(self, write) -> bool:
+        """V70 : met .env d'accord avec tes autres ordinateurs. `write(chemin, {reglage: valeur})` ecrit .env. Une modification faite a la main
+        est gardee et leur est envoyee. Rend True si .env a ete change."""
+        if not self.env_path.exists():
+            return False
+        hand, upd = self.by_hand(), self.env_to_apply()
+        if upd:
+            write(self.env_path, upd)
+        if hand:
+            self.push_env()
+        else:
+            self._remember()
+        return bool(upd)
 
     def status(self) -> dict:
         ui, env = self.newest("ui"), self.newest("env")

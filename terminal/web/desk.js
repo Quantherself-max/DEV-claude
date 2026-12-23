@@ -32,7 +32,7 @@ const Desk = (() => {
     sessPM: ['Profil du mois précédent', '', 'Profils de volume'],
     sessY: ['Profil de l\'année', '', 'Profils de volume'],
     sessPY: ['Profil de l\'année précédente', '', 'Profils de volume'],
-    sessA: ['Profil de tout l\'historique', 'depuis 2019 pour le BTC : les grandes zones de valeur', 'Profils de volume'],
+    sessA: ['Profil de tout l\'historique', 'depuis juillet 2010 pour le BTC : les grandes zones de valeur', 'Profils de volume'],
     nodes: ['Nœuds de volume', 'prix acceptés (bleu) et rejetés (violet) du jour', 'Profils de volume'],
     dpoc: ['POC, VAH et VAL évolutifs', 'leur trajet pendant la journée', 'Profils de volume'],
     spk: ['Comptant contre perpétuels', 'niveaux clés pris sur un seul des deux marchés', 'Profils de volume'],
@@ -128,6 +128,7 @@ const Desk = (() => {
   const PROF_KEYS = ['sess', 'sessW', 'sessM', 'sessQ', 'sessPM', 'sessY', 'sessPY', 'sessA'];
   const vpDeltaOf = s => ['side', 'in', 'off'].includes(s.vpDelta) ? s.vpDelta : 'side';       // V50 : colonne delta en face de chaque profil
   const vpMktOf = s => ['perp', 'spot', 'both'].includes(s.vpMkt) ? s.vpMkt : 'perp';            // V67 : profils du perpétuel, du comptant ou des deux
+  const vpCountOf = s => s.vpCount === 'usd' ? 'usd' : 'rel';                                   // V70 : profil de tout l'historique : activité relative ou dollars
   function apply() {
     const S = st(), s = curSet(), on = k => s.els[k] === true && allowed(k);
     S.pools = on('pools'); S.ppools = on('ppools'); S.planOn = on('plan'); S.mode = 'ess';
@@ -140,7 +141,7 @@ const Desk = (() => {
       gexZones: s.gexZones === 'on', gexBars: s.gexBars === 'split' ? 'split' : 'net',
       sizeMkt: ['spot', 'perp'].includes(s.sizeMkt) ? s.sizeMkt : 'both', sizeGroups: s.sizeGroups === '5' ? '5' : '3',
       sizeReset: ['D', 'W', 'M'].includes(s.sizeReset) ? s.sizeReset : 'all', sizeScale: s.sizeScale === 'shared' ? 'shared' : 'own',
-      vpDelta: vpDeltaOf(s), vpMkt: vpMktOf(s), deltaBars: true, deltaThr: s.deltaThr === true,
+      vpDelta: vpDeltaOf(s), vpMkt: vpMktOf(s), vpCount: vpCountOf(s), deltaBars: true, deltaThr: s.deltaThr === true,
       heatContrast: ['fort', 'normal', 'doux'].includes(s.heatContrast) ? s.heatContrast : 'fort', heatScale: s.heatScale === 'col' ? 'col' : 'img',   // V57
       vbK: vbKeys(s), vbMult: ['0', '2'].includes(s.vbMult) ? s.vbMult : '1', vbFill: ['none', 'mid'].includes(s.vbFill) ? s.vbFill : 'pale'});   // V61
     S.minGrade = s.minGrade; S.heatEx = s.heatEx;
@@ -318,7 +319,9 @@ const Desk = (() => {
       '<a class="ddlink" href="/docs/guide_gamma.pdf" target="_blank" rel="noopener">Comprendre chaque niveau (PDF) →</a></span>';
     if (PROF_KEYS.includes(k)) return '<span class="ddopts">' + sel('vpMkt', 'Marché des profils (V67) : perpétuel Binance, comptant Binance (mêmes outils : POC, VAH, VAL, nœuds, POC évolutifs et vierges, delta par prix), ou les deux (le profil du comptant en contour ambre sur celui du perpétuel). Le réglage vaut pour tous les profils de ce graphique ; « tout l\'historique » reste au perpétuel.',
       [['perp', 'perpétuel'], ['spot', 'comptant'], ['both', 'perpétuel + comptant']], vpMktOf(s)) + sel('vpDelta', 'Delta à chaque prix (acheteurs agressifs moins vendeurs agressifs) : dans une colonne en face du profil (à droite : les acheteurs dominent, à gauche : les vendeurs), en bout de barre du profil (comme avant), ou sans delta. Le réglage vaut pour tous les profils de ce graphique.',
-      [['side', 'delta en face du profil'], ['in', 'delta en bout de barre'], ['off', 'sans delta']], vpDeltaOf(s)) + '</span>';
+      [['side', 'delta en face du profil'], ['in', 'delta en bout de barre'], ['off', 'sans delta']], vpDeltaOf(s)) +
+      (k === 'sessA' ? sel('vpCount', 'Comment compter seize ans de volume. Activité relative : chaque jour est comparé au volume habituel de son époque, sur la même bourse, et chaque année pèse autant. Dollars : les montants bruts, donc presque rien d\'avant 2020, quand les bourses étaient minuscules.',
+        [['rel', 'chaque année pèse autant (conseillé)'], ['usd', 'dollars bruts']], vpCountOf(s)) : '') + '</span>';
     if (k === 'vwapb') { const on = vbKeys(s); return '<span class="ddopts ddvb">' +            // V61 : quelles ancres, quelle bande, quelle couleur
       VB.map(([key, n]) => `<label class="ddchk"><input type="checkbox" data-vbk="${key}"${on.includes(key) ? ' checked' : ''}>${esc(n)}</label>`).join('') + '<br>' +
       sel('vbMult', 'Largeur de la bande autour de chaque VWAP : ±1 écart-type (comme ton modèle), ±2, ou la ligne seule', [['1', 'bande ±1 écart-type'], ['2', 'bande ±2 écarts-types'], ['0', 'ligne seule']], ['0', '2'].includes(s.vbMult) ? s.vbMult : '1') +
@@ -327,7 +330,7 @@ const Desk = (() => {
       const V = st().vpd, A = V && V.anchors;
       if (!A) setTimeout(() => { if (!chooser.hidden && st().vpd) fillChooser(); }, 900);
       return '<span class="ddopts ddanc">' + (A || []).map((a, i) => `<span class="tg">${esc(String(a).split('-').reverse().join('/'))}<button type="button" data-anrm="${i}" title="Retirer cette ancre" aria-label="Retirer">×</button></span>`).join('') +
-        `<label class="ddchk">Ancrer au <input type="date" data-anadd min="2017-01-01" max="${new Date().toISOString().slice(0, 10)}"></label><span class="ddnote">Pour ancrer d'un clic sur une bougie : outil « VWAP ancré », à gauche du graphique.</span></span>`;
+        `<label class="ddchk">Ancrer au <input type="date" data-anadd min="2019-09-08" max="${new Date().toISOString().slice(0, 10)}"></label><span class="ddnote">Pour ancrer d'un clic sur une bougie : outil « VWAP ancré », à gauche du graphique.</span></span>`;
     }
     if (k === 'dom') return '<button type="button" class="mini" data-flowreset title="Remettre à zéro le volume échangé affiché à côté du carnet">↺ remettre les volumes à zéro</button>';
     if (k === 'absorb') return `<select class="mini" data-copt="absorbMode"><option value="fortes"${s.absorbMode === 'fortes' ? ' selected' : ''}>fortes</option><option value="toutes"${s.absorbMode === 'toutes' ? ' selected' : ''}>toutes</option></select>`;
@@ -395,7 +398,7 @@ const Desk = (() => {
       const t = e.target, s = curSet();
       if (t.dataset.vbk) { const cur = vbKeys(s); s.vbK = t.checked ? [...cur, t.dataset.vbk] : cur.filter(x => x !== t.dataset.vbk); s.vbV = 2; changed(); return; }   // V61 ; V63 : vbV
       if (t.dataset.chel) { if (t.checked) s.els[t.dataset.chel] = true; else delete s.els[t.dataset.chel]; changed([...PROF_KEYS, 'dom'].includes(t.dataset.chel)); }
-      else if (t.dataset.copt) { s[t.dataset.copt] = ['vpMkt', 'absorbMode', 'fundMode', 'oiMode', 'oiColor', 'deltaUnit', 'cvdMode', 'cvdReset', 'gexScope', 'gexSrc', 'gexLevels', 'gexZones', 'gexBars', 'sizeMkt', 'sizeGroups', 'sizeReset', 'sizeScale', 'vpDelta', 'heatContrast', 'heatScale', 'vbMult', 'vbFill'].includes(t.dataset.copt) ? t.value : ['deltaCvd', 'deltaBars', 'deltaThr'].includes(t.dataset.copt) ? t.value === '1' : +t.value; changed(t.dataset.copt === 'vpDelta' || t.dataset.copt === 'vpMkt'); }
+      else if (t.dataset.copt) { s[t.dataset.copt] = ['vpMkt', 'absorbMode', 'fundMode', 'oiMode', 'oiColor', 'deltaUnit', 'cvdMode', 'cvdReset', 'gexScope', 'gexSrc', 'gexLevels', 'gexZones', 'gexBars', 'sizeMkt', 'sizeGroups', 'sizeReset', 'sizeScale', 'vpDelta', 'heatContrast', 'heatScale', 'vpCount', 'vbMult', 'vbFill'].includes(t.dataset.copt) ? t.value : ['deltaCvd', 'deltaBars', 'deltaThr'].includes(t.dataset.copt) ? t.value === '1' : +t.value; changed(t.dataset.copt === 'vpDelta' || t.dataset.copt === 'vpMkt'); }
       else if (t.dataset.ptog != null) { LT.togglePlan(t.dataset.ptog); fillChooser(); }
       else if (t.dataset.anadd != null) { const V = st().vpd; if (V && t.value) LT.saveVP(V.specs, [...V.anchors, t.value]).then(fillChooser); }
     });
@@ -430,13 +433,18 @@ const Desk = (() => {
       box.innerHTML = S.cfg.symbols.map(s => `<button type="button" data-inst="${esc(s)}" title="Voir ${esc(base(s))}"><span class="pn">${esc(base(s))}</span><span class="pp"></span><span class="pc"></span></button>`).join('');
     }
     box.querySelectorAll('[data-inst]').forEach(b => {
-      const s = b.dataset.inst, o = ov[s] || {}, cur = s === S.symbol, px = cur && S.data && S.data.symbol === s ? LT.livePrice(S.data) : o.price, ch = o.change24;
+      const s = b.dataset.inst, cur = s === S.symbol;
       b.classList.toggle('on', cur);
-      const t = px ? LT.fmtP(px) : '', c = ch == null ? '' : (ch >= 0 ? '+' : '−') + LT.num(Math.abs(ch), 2) + ' %', pp = b.children[1], pc = b.children[2];
-      if (pp.textContent !== t) pp.textContent = t;
-      if (pc.textContent !== c) { pc.textContent = c; pc.className = 'pc ' + (ch == null ? '' : ch >= 0 ? 'up' : 'dn'); }
+      tabText(b, cur && S.data && S.data.symbol === s ? LT.livePrice(S.data) : (ov[s] || {}).price, LT.change24(s));
     });
   }
+  function tabText(b, px, ch) {
+    const t = px ? LT.fmtP(px) : '', c = ch == null ? '' : (ch >= 0 ? '+' : '−') + LT.num(Math.abs(ch), 2) + ' %', pp = b.children[1], pc = b.children[2];
+    if (pp.textContent !== t) pp.textContent = t;
+    if (pc.textContent !== c) { pc.textContent = c; pc.className = 'pc ' + (ch == null ? '' : ch >= 0 ? 'up' : 'dn'); }
+  }
+  // V70 : à chaque transaction, la pastille de la paire affichée : son prix et sa variation bougent ensemble
+  function tickTab(px) { const b = document.querySelector('#instTabs button.on'); if (b && b.dataset.inst === st().symbol) tabText(b, px, LT.change24(st().symbol)); }
   // V69 : changer de paire garde la vue et l'unité de temps affichées (comme TradingView) ; les vues réservées au BTC repassent au graphique
   function setTab(tab) {
     const S = st();
@@ -885,6 +893,6 @@ const Desk = (() => {
     LT = lt;
     wireChooser(); wireUserTabs(); tidy69(); renderBar();
   }
-  return {init, apply, curSet, wsOf, rememberTf, isView, userTab, viewName, addTab, renameTab, deleteTab, hideTab, restoreTab, moveTab, resetBar, renderBar, renderUserTabs, firstTab, shownTabs, renderLegend, toggleChooser, closeChooser, renderTabs, setTab, openTab, onLayout, pollHeat, tick, heatTip, viewOf, VIEWS, EL, PRESET, freshSet,
+  return {init, apply, curSet, wsOf, rememberTf, isView, userTab, viewName, addTab, renameTab, deleteTab, hideTab, restoreTab, moveTab, resetBar, renderBar, renderUserTabs, firstTab, shownTabs, renderLegend, toggleChooser, closeChooser, renderTabs, setTab, openTab, onLayout, pollHeat, tick, tickTab, heatTip, viewOf, VIEWS, EL, PRESET, freshSet,
     paneCfg, paneShown, setPane, paneAct, paneOpts, openChooser, setEl, MODELS, tidy69};
 })();

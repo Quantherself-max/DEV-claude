@@ -43,6 +43,16 @@ def tick_of(text: str) -> float:
     return 10.0 ** -len(t.split(".", 1)[1])
 
 
+def finest(texts, enough: int = 100) -> float:
+    """V70 : pas de cotation deduit de PLUSIEURS prix : le plus fin qu'ils montrent. Un seul prix ne dit rien de sur : les archives de Binance
+    ecrivent 0.0022 pour 0.002200 (et 0.00220200 sur le spot). Avant, le premier prix du jour decidait : une installation sur dix gardait pour
+    toujours une empreinte de SOL au dixieme de dollar. Sous `enough` prix, chacun est pris comme il est ecrit."""
+    texts = [t.strip() for t in texts]
+    if len(texts) < enough:
+        return min((tick_of(t) for t in texts), default=1.0)
+    return 10.0 ** -max(len(t.partition(".")[2].rstrip("0")) for t in texts)
+
+
 def storage_step(price: float, tick: float) -> float:
     """Pas de l'empreinte : le pas de cotation, ou un multiple rond de celui-ci proche d'un demi-point de base du prix."""
     st = max(tick, nice_up(price * 0.00005))
@@ -312,7 +322,7 @@ class Footprint:
                     g = gi[i] = VP_GRID.idx(self.price_of(i))
                 agg[g] = agg.get(g, 0.0) + v
         out = tuple(agg.items())
-        if len(self._gcache) > 50_000:
+        if len(self._gcache) > 5_000:                                   # V70 : 17 jours de tranches (les journées plus anciennes ont leur résumé)
             self._gcache.clear()
         self._gcache[t5] = (c, out)
         return out
@@ -348,6 +358,43 @@ class Footprint:
         prof.lo, prof.hi = lo, hi
         prof.version += 1
         return tot
+
+    def steps(self, t0: int, t1: int):
+        """V70 : (premier pas, achats, ventes) de [t0, t1[ à chaque pas de prix, None sans volume."""
+        agg = {}
+        for _, rows in self._items(t0, t1):
+            for i, x, y in rows:
+                e = agg.get(i)
+                if e is None:
+                    agg[i] = [x, y]
+                else:
+                    e[0] += x
+                    e[1] += y
+        if not agg:
+            return None
+        lo, none = min(agg), (0.0, 0.0)
+        cols = [agg.get(i, none) for i in range(lo, max(agg) + 1)]
+        return lo, [c[0] for c in cols], [c[1] for c in cols]
+
+    def grid(self, t0: int, t1: int):
+        """V70 : (première case, volumes, volumes acheteurs) de [t0, t1[ sur la grille des profils (0,03 %), None sans volume : la matière du résumé
+        exact d'une journée (engine/vap.py), qui remplace ses tranches de 5 minutes une fois la journée sortie de la fenêtre."""
+        gi, agg = self._gi, {}
+        for _, rows in self._items(t0, t1):
+            for i, x, y in rows:
+                g = gi.get(i)
+                if g is None:
+                    g = gi[i] = VP_GRID.idx(self.price_of(i))
+                e = agg.get(g)
+                if e is None:
+                    agg[g] = [x + y, x]
+                else:
+                    e[0] += x + y
+                    e[1] += x
+        if not agg:
+            return None
+        lo, n = min(agg), max(agg) - min(agg) + 1
+        return lo, [agg[lo + k][0] if lo + k in agg else 0.0 for k in range(n)], [agg[lo + k][1] if lo + k in agg else 0.0 for k in range(n)]
 
     def moments(self, t0: int, t1: int):
         """(somme des volumes, somme prix x volume, somme prix^2 x volume) de [t0, t1[ : VWAP et ecart-type exacts au pas pres."""

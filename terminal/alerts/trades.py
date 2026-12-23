@@ -328,7 +328,7 @@ class TradeDesk:
                 continue
             created.append(tr)
         for score, sym, idea, price in against:
-            if score >= cfg.signal_min_score and self._alert_ok(sym, idea, now_ms) and not self._late(sym, idea, now_ms, price):
+            if (solo(idea) or score >= cfg.signal_min_score) and self._alert_ok(sym, idea, now_ms) and not self._late(sym, idea, now_ms, price):
                 created.append(self._create_alert(sym, self._at_price(idea, price, now_ms), now_ms))
         return created
 
@@ -377,7 +377,7 @@ class TradeDesk:
         if nsyms > 1 and per_sym >= min(cfg.signal_max_per_symbol, cfg.signal_max_week):
             return "pair", f"{per_sym} idées déjà envoyées cette semaine sur {sym} (maximum {cfg.signal_max_per_symbol} par paire pour laisser de la place aux autres paires)"
         need = cfg.signal_min_score + (8.0 if cfg.signal_max_week > 1 and sent == cfg.signal_max_week - 1 else 0.0)
-        if score < need:
+        if score < need and not solo(idea):                              # V70 : les divergences ont une note fixe : ce vieux filtre pouvait toutes les bloquer en silence
             return "last", f"dernière place de la semaine : il faut {need:.0f}/100, celle-ci a {score:.0f}/100"
         dup = self._duplicate_reason(sym, idea, now_ms) or self._late(sym, idea, now_ms, price)
         if dup:

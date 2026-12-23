@@ -37,13 +37,14 @@ class LongProfilesTest(unittest.TestCase):
         for k, (per, back) in {"Q": ("quarter", 0), "PM": ("month", 1), "Y": ("year", 0), "PY": ("year", 1)}.items():
             p = r["profiles"][k]
             s, e = vpx.period_bounds(per, back, now)
-            sel = [c for c in h1 if s <= c.t < e and c.v > 0]
+            sel = [c for c in (self.m.store.fine_m5() if p["source"] == "5 min" else h1) if s <= c.t < e and c.v > 0]      # V70 : mois précédent sur bougies de 5 minutes
             self.assertEqual((p["start"], p["bars"]), (s, len(sel)), k)
             self.assertAlmostEqual(sum(2 * b - v for _, v, b in p["rows"]), sum(2 * c.tb - c.v for c in sel), delta=1e-6 * sum(c.v for c in sel))
             self.assertAlmostEqual(p["delta"], sum(2 * c.tb - c.v for c in sel), delta=1e-6 * sum(c.v for c in sel))
             self.assertLessEqual(p["val"], p["poc"])
             self.assertLessEqual(p["poc"], p["vah"])
             self.assertNotIn("developing", p)                                          # profils longs : rien d'inutile dans la réponse
+        self.assertEqual([r["profiles"][k]["source"] for k in ("PM", "Y", "PY")], ["5 min", "1 h", "1 h"])
         a = r["profiles"]["A"]
         self.assertEqual((a["start"], a["bars"]), (h1[0].t, sum(1 for c in h1 if c.v > 0)))
         self.assertIn("depuis le", a["label"])

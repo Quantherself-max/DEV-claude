@@ -340,7 +340,7 @@ def analyse(candles, funding=None, now_ms=None):
                                    "c": model["w"][j + 1] * z[j]} for j, (k, lab, _) in enumerate(FEATS)],
                                  key=lambda d: -abs(d["c"]))
         info["tables"] = tercile_tables(X, ys, cur, stride_h=h)
-        info["_model"], info["_X"], info["_ys"] = model, X, ys             # gardes pour mettre a jour la prediction chaque heure
+        info["_model"] = model                                              # garde pour mettre a jour la prediction chaque heure
         res["horizons"][str(h)] = info
     res["features"] = [{"key": k, "label": lab, "raw": cur[j], "help": hp} for j, (k, lab, hp) in enumerate(FEATS)]
     return res
@@ -355,9 +355,9 @@ def repredict(res, candles, funding=None):
     new = {**res, "t": candles[-1].t, "bars": len(candles), "horizons": {}}
     for h, info in res["horizons"].items():
         model = info["_model"]
-        if "_X" not in info:                                    # resultat relu du disque : jeux d'apprentissage reconstruits
-            idx = [i for i in range(WARMUP, len(candles) - int(h))]
-            info = {**info, "_X": [feats[i] for i in idx], "_ys": [1 if candles[i + int(h)].c > candles[i].c else 0 for i in idx]}
+        # V70 : jeux reconstruits a partir des variables deja calculees ci-dessus, a jour de la derniere heure (avant : gardes en memoire, 25 Mo par paire)
+        idx = range(WARMUP, len(candles) - int(h))
+        X, ys = [feats[i] for i in idx], [1 if candles[i + int(h)].c > candles[i].c else 0 for i in idx]
         z = _apply(model["mu"], model["sd"], cur)
         p_raw = _predict(model["w"], z)
         out = {**info, "pRaw": p_raw}
@@ -368,19 +368,18 @@ def repredict(res, candles, funding=None):
             out["pUp"] = out["pCal"] if info["validated"] else info["base"]
         out["contrib"] = sorted([{"key": k, "label": lab, "raw": cur[j], "z": z[j], "w": model["w"][j + 1],
                                   "c": model["w"][j + 1] * z[j]} for j, (k, lab, _) in enumerate(FEATS)], key=lambda d: -abs(d["c"]))
-        out["tables"] = tercile_tables(info["_X"], info["_ys"], cur, stride_h=int(h))
+        out["tables"] = tercile_tables(X, ys, cur, stride_h=int(h))
         new["horizons"][h] = out
     new["features"] = [{"key": k, "label": lab, "raw": cur[j], "help": hp} for j, (k, lab, hp) in enumerate(FEATS)]
     return new
 
 
 def save(res, path):
-    """Ecrit le resultat valide (sans les jeux d'apprentissage, reconstruits au besoin) : le redemarrage est instantane."""
-    out = {**res, "horizons": {h: {k: v for k, v in info.items() if k not in ("_X", "_ys")} for h, info in res["horizons"].items()}}
+    """Ecrit le resultat valide (les jeux d'apprentissage sont reconstruits a chaque prediction) : le redemarrage est instantane."""
     try:
         tmp = str(path) + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(out, f)
+            json.dump(res, f)
         os.replace(tmp, path)
     except OSError:
         pass

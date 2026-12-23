@@ -29,7 +29,6 @@ from quant import book as qbook
 from quant import drivers as qdrivers
 from quant import flow as qflow
 from quant import options as qopt
-from quant import profile as qprofile
 from quant import regime as qregime
 from quant.num import CTX, UNIT, D, from_float, from_units, units
 from .binance import Binance
@@ -97,7 +96,7 @@ def conviction(spot, perp, thr=CONV_THR) -> dict:
 class QuantHub:
     def __init__(self, symbols, binance: Binance | None = None, bybit: Bybit | None = None, okx: Okx | None = None,
                  deribit: Deribit | None = None, onchain: OnChain | None = None, books=None, footprint=None, liqs=None,
-                 ws_clients=None, now=time.time, seed_hours: int = 24, optflow=None):
+                 ws_clients=None, now=time.time, seed_hours: int = 24, optflow=None, fund_hours=None):
         self.symbols = [s.upper() for s in symbols]
         self.binance, self.bybit, self.okx = binance or Binance(), bybit or Bybit(), okx or Okx()
         for c in self.binance.clients():      # le quota de Binance est partage avec tout le terminal : le moteur s'efface des 50 %
@@ -105,6 +104,7 @@ class QuantHub:
         self.deribit, self.onchain = deribit or Deribit(), onchain or OnChain()
         self.books, self.footprint, self.liqs, self.ws_clients = books, footprint, liqs, ws_clients
         self.optflow = optflow                # V51 : baleines des options et variations de l'intérêt ouvert (ingest/optflow.py)
+        self.fund_hours = fund_hours          # V70 : fund_hours(paire) -> durée de la période de funding chez Binance (8 h ; 4 h pour le PUMP)
         self.now = now
         self.seed_hours = seed_hours
         self.seed_pause = SEED_PAUSE
@@ -386,7 +386,7 @@ class QuantHub:
                     merged = sorted(list(self.oi[s]) + [(t, v) for t, v, _ in rows if t not in have])
                     self.oi[s].clear()
                     self.oi[s].extend(merged[-4000:])
-            if len(self.oi[s]) < 100:
+            if self._oi_holes(s):
                 self._run(f"historique d'intérêt ouvert {s}", hist)
             self._run(f"ratio long / short {s}", lambda s=s: self.ls.__setitem__(s, self.binance.long_short(s, "5m", 12)))
             ot = self.others.setdefault(s, {})
@@ -401,6 +401,16 @@ class QuantHub:
                 oi, fn = self.okx.open_interest(inst), self.okx.funding_now(inst)
                 ot["okx"] = {"t": oi["t"], "funding": fn["funding"], "hours": fn.get("hours", 8), "oi": oi["coins"], "oiUsd": oi["usd"]}
             self._run(f"OKX {s}", okx)
+
+    def _oi_holes(self, s: str) -> bool:
+        """V70 : vrai si l'intérêt ouvert des dernières 24 heures n'est pas là, ou s'il a un trou de plus de 12 minutes (coupure, veille) :
+        avant, seule une liste presque vide était complétée, et un trou restait jusqu'au redémarrage."""
+        now = self.now_ms()
+        with self.lock:
+            ts = [t for t, _ in self.oi[s] if t >= now - DAY]
+        if len(ts) < 100:
+            return True
+        return any(b - a > 12 * MIN for a, b in zip(ts, ts[1:])) or ts[0] - (now - DAY) > 12 * MIN
 
     def poll_options(self) -> None:
         if not self.wanted:                    # V51 : les options BTC servent de référence au marché, quelle que soit la paire affichée
@@ -551,13 +561,25 @@ class QuantHub:
             k -= MIN
         return None
 
+    def _funding_8h(self, s: str, prem):
+        """V70 : financement ramené à 8 heures, l'unité des seuils de quant/regime.py (le PUMP est payé toutes les 4 heures : son taux
+        était comparé tel quel, donc deux fois trop bas)."""
+        if not prem or prem.get("funding") is None:
+            return None
+        try:
+            hours = float(self.fund_hours(s)) if self.fund_hours is not None else 8.0
+        except ERRS:
+            hours = 8.0
+        return CTX.divide(CTX.multiply(D(prem["funding"]), Decimal(8)), from_float(hours if hours > 0 else 8.0))
+
     def _regimes(self, s: str, now: int) -> dict:
         perp, spot = self.cvd[(s, "perp")], self.cvd[(s, "spot")]
         end = now - now % MIN
         out = {}
         prem = self.premium.get(s)
+        fund = self._funding_8h(s, prem)
         for name, span in REGIME_WINDOWS:
-            p0, p1 = self._price_at(perp, end - span + MIN), self._price_at(perp, end + MIN)
+            p0, p1 = self._price_at(perp, end - span), self._price_at(perp, end)      # V70 : exactement la fenêtre du delta (le prix courait une minute de trop)
             if p0 is None or p1 is None:
                 out[name] = {"error": "prix des perpétuels absent sur cette fenêtre"}
                 continue
@@ -574,7 +596,7 @@ class QuantHub:
                     ll = ls = None
             r = qregime.classify(qregime.change(p0, p1), qregime.change(oi0, oi1),
                                  CTX.divide(D(wp["delta"]), D(tp)) if tp else None, CTX.divide(D(ws["delta"]), D(ts)) if ts else None,
-                                 prem["funding"] if prem else None, ll, ls)
+                                 fund, ll, ls)
             out[name] = {"code": r["code"], "label": r["label"], "bias": r["bias"], "score": r["score"], "tags": r["tags"], "notes": r["notes"],
                          "crowd": r["crowd"], "missing": r["missing"], "inputs": r["inputs"],
                          "cover": {"perp": float(wp["cover"]), "spot": float(ws["cover"])}}
@@ -612,33 +634,6 @@ class QuantHub:
             for r in rows or []:
                 by.setdefault(r[0], {})[m] = qflow.usd(r[7] - r[8])
         out["series"] = [[t, by[t].get("spot"), by[t].get("perp")] for t in sorted(by)][-FLOW_HOURS:]
-        return out
-
-    def _profiles(self, s: str, now: int) -> dict:
-        fp = self.footprint(s) if self.footprint else None
-        if fp is None:
-            return {"error": "transactions exactes pas encore chargées pour cette paire"}
-        day = now - now % DAY
-        out = {"step": fp.step, "tick": fp.tick, "windows": {}}
-        try:
-            tick_u = units(repr(fp.tick))
-        except ValueError:
-            tick_u = 0
-        for name, t0, t1 in (("day", day, now), ("24h", now - DAY, now), ("prevDay", day - DAY, day)):
-            try:
-                with fp.lock:
-                    items = [row for _, rows in fp._items(t0, t1) for row in rows]
-                    covered = fp.covered_ms(t0, t1)
-                if not items:
-                    out["windows"][name] = {"error": "aucune transaction enregistrée sur cette période"}
-                    continue
-                p = qprofile.from_buckets(items, fp.step, tick_u)
-                lv = p.levels(70)
-                out["windows"][name] = {"t0": t0, "t1": t1, "poc": lv["poc"], "vah": lv["vah"], "val": lv["val"],
-                                        "volume": qflow.coins(lv["total"]), "delta": qflow.coins(lv["delta"]), "share": lv["share"],
-                                        "rows": lv["rows"], "cover": covered / max(1, t1 - t0)}
-            except ERRS as e:
-                out["windows"][name] = {"error": str(e)[:120]}
         return out
 
     def _venues(self, now: int) -> dict:
@@ -715,7 +710,7 @@ class QuantHub:
             out["derivs"] = {"oi": oi[-1][1] if oi else None, "oiT": oi[-1][0] if oi else None, "oiPoints": len(oi),
                              "oi1h": qregime.change(self._oi_at(s, now - HOUR), oi[-1][1]) if oi else None,
                              "oi24h": qregime.change(self._oi_at(s, now - DAY), oi[-1][1]) if oi else None,
-                             "funding": prem["funding"] if prem else None, "mark": prem["mark"] if prem else None,
+                             "funding": js(self._funding_8h(s, prem)), "mark": prem["mark"] if prem else None,      # V70 : ramené à 8 heures, comme partout ailleurs
                              "index": prem["index"] if prem else None, "nextFunding": prem["nextFunding"] if prem else None,
                              "longShare": ls[-1][2] if ls else None, "longShort": ls[-1][1] if ls else None,
                              "others": self.others.get(s) or {}}
@@ -726,7 +721,6 @@ class QuantHub:
                 out["drivers"] = qdrivers.build(now, spot, perp, self.vflows.get(s))
             except ERRS as e:
                 out["drivers"] = {"error": f"{type(e).__name__}: {e}"}
-        out["profile"] = self._profiles(s, now)
         out["options"] = self.opt or {"error": self.errors.get("options Deribit") or "chaîne d'options pas encore lue"}
         if self.optflow is not None:
             try:

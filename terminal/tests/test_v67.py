@@ -103,7 +103,7 @@ class SpotProfilesTest(unittest.TestCase):
         sp.snapshot(["D"])                                                       # rafraîchissement : seulement la fin
         tail = calls[n:]
         self.assertEqual(len(tail), 2)
-        self.assertTrue(all(a >= NOW - 2 * H1 for _, a, _ in tail))
+        self.assertTrue(all(a >= NOW - 3 * H1 for _, a, _ in tail))               # V70 : les deux dernières bougies fermées sont relues aussi
         self.assertTrue(all(abs(x["poc"] / 50_000 - 1) <= 0.15 for x in r["naked"]["D"]["spot"]))
 
     def test_unreachable_spot_is_said(self):

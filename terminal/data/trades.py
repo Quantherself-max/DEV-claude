@@ -26,12 +26,13 @@ from pathlib import Path
 from engine import footprint as fpm
 from engine import sizeflow as sfm
 from . import listing
+from .files import write_text
 
 VISION = "https://data.binance.vision/data/futures/um/daily/aggTrades"
 VISION_SPOT = "https://data.binance.vision/data/spot/daily/aggTrades"      # V39 : marche spot (flux par taille d'ordre)
 REST_PATH = {"perp": "/fapi/v1/aggTrades", "spot": "/api/v3/aggTrades"}
 DAY = 86_400_000
-REST_PAUSE = 1.0             # secondes entre deux pages de l'API (poids 20 : 1 200 sur 2 400 par minute au plus)
+REST_PAUSE = 1.0             # secondes entre deux pages de l'API, toutes paires réunies (poids 20 : 1 200 sur 2 400 par minute au plus)
 SAVE_EVERY = 300.0           # sauvegarde du jour en cours (secondes)
 RETRY_404 = 3 * 3600.0       # archive pas encore publiee : nouvel essai 3 h plus tard
 QUEUE_MAX = 3_000_000
@@ -62,10 +63,24 @@ def http_bytes(url: str, timeout: float = 120.0) -> bytes | None:
         raise
 
 
+def archive_tick(raw: bytes):
+    """V70 : (premier prix, pas de cotation) d'une archive aggTrades, lu sur ses 15 000 premieres transactions environ ; None si elle est vide."""
+    z = zipfile.ZipFile(io.BytesIO(raw))
+    with z.open(z.namelist()[0]) as fh:
+        lines = fh.read(1 << 20).split(b"\n")
+    px = [ln.split(b",", 2)[1].decode("ascii") for ln in (lines[:-1] if len(lines) > 1 else lines) if ln[:1].isdigit() and ln.count(b",") >= 6]
+    return (float(px[0]), fpm.finest(px)) if px else None
+
+
 def parse_day(raw: bytes, step: float | None = None, tick: float | None = None, flow=None):
     """Archive aggTrades d'un jour -> (empreinte fermee, premier numero, dernier numero, temps du dernier, nombre). Lecture en flux (memoire
-    faible meme pour les jours les plus charges du BTC). Le pas de cotation est deduit de l'ecriture des prix si `tick` est None.
+    faible meme pour les jours les plus charges du BTC). Le pas de cotation est deduit de l'ecriture des prix si `tick` est None (archive_tick).
     V39 : `flow` (engine/sizeflow.SizeFlow) recoit aussi chaque transaction ; les archives spot donnent le temps en microsecondes depuis 2025."""
+    if tick is None:
+        head = archive_tick(raw)
+        if head is None:
+            return None
+        tick = head[1]
     z = zipfile.ZipFile(io.BytesIO(raw))
     name = z.namelist()[0]
     fp = None
@@ -78,8 +93,7 @@ def parse_day(raw: bytes, step: float | None = None, tick: float | None = None, 
             if len(a) < 7 or not a[0][:1].isdigit():
                 continue                                             # en-tete (archives recentes) ou ligne vide
             if fp is None:
-                tk = tick or fpm.tick_of(a[1].decode("ascii"))
-                fp = fpm.Footprint(step or fpm.storage_step(float(a[1]), tk), tk)
+                fp = fpm.Footprint(step or fpm.storage_step(float(a[1]), tick), tick)
                 add = fp.add_unlocked
             i = int(a[0])
             t = int(a[5])
@@ -101,12 +115,27 @@ def parse_day(raw: bytes, step: float | None = None, tick: float | None = None, 
     return fp, first, last, last_t, n
 
 
+class Gate:
+    """V70 : file d'attente commune aux paires pour l'API de Binance : une page toutes les `every` secondes EN TOUT. Avant, chaque paire avait son
+    propre rythme : à trois, le quota de la minute (2 400) était dépassé dès le démarrage, et Binance refusait alors aussi les bougies."""
+
+    def __init__(self, every: float = REST_PAUSE):
+        self.every, self.lock, self.next = every, threading.Lock(), 0.0
+
+    def book(self) -> float:
+        """Heure à laquelle ma page peut partir (la place est réservée)."""
+        with self.lock:
+            at = max(time.time(), self.next)
+            self.next = at + self.every
+            return at
+
+
 class TradeSync:
     """Empreinte exacte d'une paire, tenue a jour en tache de fond. `get(path, params)` : appel de l'API publique Binance (la source du
     terminal) ; `fetch(url)` : telechargement d'une archive (None si absente)."""
 
     def __init__(self, symbol: str, folder, days: int, get, fetch=http_bytes, now_ms=None, vision_base: str | None = None,
-                 rest_pause: float = REST_PAUSE, market: str = "perp", flow_days: int | None = None):
+                 rest_pause: float = REST_PAUSE, market: str = "perp", flow_days: int | None = None, gate: Gate | None = None):
         self.symbol = symbol.upper()
         self.market = market if market in REST_PATH else "perp"
         self.dir = Path(folder) / self.symbol
@@ -118,6 +147,7 @@ class TradeSync:
         self.flow = sfm.SizeFlow()                                   # V39 : delta par taille d'ordre, nourri en meme temps que l'empreinte
         self.flow_days = self.days if flow_days is None else max(0, min(self.days, int(flow_days)))   # jours recents ou il doit exister
         self.rest_pause = rest_pause
+        self.gate, self._slot = gate, None                           # V70 : file commune aux paires, et notre place dans cette file
         self.fp: fpm.Footprint | None = None
         self.q: deque = deque()                                      # transactions en direct pas encore integrees : (numero, prix, qte, vente, t)
         self.head_id = None                                          # toutes les transactions jusqu'a ce numero sont dans l'empreinte (queue)
@@ -138,6 +168,7 @@ class TradeSync:
         self.current = None                                          # jour en cours de telechargement
         self.error = None
         self.lock = threading.Lock()
+        self.long = None                                             # V70 : historique long de la paire (data/longhist.py) : reçoit le résumé exact des jours
         self._stop = threading.Event()
         self._thread = None
 
@@ -238,7 +269,21 @@ class TradeSync:
                 self.dirty.add(d)
                 d += DAY
 
+    def _my_turn(self) -> bool:
+        """V70 : vrai si c'est à nous d'interroger l'API ; sinon le prochain essai attend notre place dans la file."""
+        if self.gate is None:
+            return True
+        if self._slot is None:
+            self._slot = self.gate.book()
+        if time.time() < self._slot:
+            self.rest_at = self._slot
+            return False
+        self._slot = None
+        return True
+
     def _rest_page(self) -> bool:
+        if not self._my_turn():
+            return False
         self.rest_at = time.time() + self.rest_pause
         d0 = day_of(self.head_t) if self.head_t is not None else None
         try:
@@ -253,6 +298,8 @@ class TradeSync:
         self.rest_errors = 0
         stop = self.q[0][0] if self.q else None
         n = 0
+        if len(rows or []) >= 200 and self._finer(float(rows[0]["p"]), fpm.finest(str(r["p"]) for r in rows)):
+            return True
         for r in rows or []:
             a = int(r["a"])
             if a <= self.head_id:
@@ -275,6 +322,31 @@ class TradeSync:
         if not full:
             self.poll_at = time.time() + 5.0                         # au present : une page toutes les 5 s si le flux en direct manque
         return full
+
+    def _finer(self, price: float, tick: float) -> bool:
+        """V70 : l'empreinte a ete faite avec un pas de cotation trop gros (jusqu'a la V69, il etait lu sur un seul prix) : tout est relu au bon
+        pas, quelques archives. Renvoie True si c'est le cas."""
+        fp, step = self.fp, fpm.storage_step(price, tick)
+        if fp is None or tick > fp.tick * 0.75 or step > fp.step * 0.75:
+            return False
+        self._restart(step, tick)
+        return True
+
+    def _restart(self, step: float | None = None, tick: float | None = None) -> None:
+        """Repart d'une empreinte vide (fichiers compris)."""
+        for f in self.dir.glob("*.json.gz"):
+            try:
+                f.unlink()
+            except OSError:
+                pass
+        for s in (self.done, self.missing, self.dirty, self.day_last):
+            s.clear()
+        self.flow.reset()
+        self.head_id = self.head_t = self.tail_start = None
+        self.catching_up, self.rest_at, self.state = True, 0.0, "relecture au bon pas de prix"
+        self.fp = fpm.Footprint(step, tick) if step else None
+        if self.fp is not None:
+            self._save_meta()
 
     # ---------- archives quotidiennes ----------
     def wanted_days(self):
@@ -324,6 +396,9 @@ class TradeSync:
 
     def _load_day(self, d: int, raw: bytes):
         dflow = sfm.SizeFlow()
+        head = archive_tick(raw) if self.fp is not None else None
+        if head is not None:
+            self._finer(*head)
         res = parse_day(raw, self.fp.step if self.fp else None, self.fp.tick if self.fp else None, dflow)
         if res is None:
             self.missing[d] = time.time() + RETRY_404
@@ -357,11 +432,11 @@ class TradeSync:
 
     def _anchor_rest(self, day: int):
         """Pas d'archive utilisable : la queue commence a minuit UTC du jour `day` (premier numero de transaction donne par l'API)."""
-        if self.head_id is not None or time.time() < self.rest_at:
+        if self.head_id is not None or time.time() < self.rest_at or not self._my_turn():
             return
         self.rest_at = time.time() + self.rest_pause
         try:
-            rows = self.get(self.rest_path, {"symbol": self.symbol, "startTime": day, "endTime": day + 3_599_999, "limit": 1})
+            rows = self.get(self.rest_path, {"symbol": self.symbol, "startTime": day, "endTime": day + 3_599_999, "limit": 1000})     # meme poids que pour une seule
         except Exception as e:
             self.error = f"API aggTrades : {e}"
             return
@@ -369,7 +444,7 @@ class TradeSync:
             return
         r = rows[0]
         if self.fp is None:
-            tk = fpm.tick_of(str(r["p"]))
+            tk = fpm.finest(str(x["p"]) for x in rows)
             self.fp = fpm.Footprint(fpm.storage_step(float(r["p"]), tk), tk)
             self._save_meta()
         self.head_id, self.head_t, self.tail_start = int(r["a"]) - 1, day, day
@@ -381,8 +456,7 @@ class TradeSync:
 
     def _save_meta(self):
         try:
-            self.dir.mkdir(parents=True, exist_ok=True)
-            (self.dir / "meta.json").write_text(json.dumps({"step": self.fp.step, "tick": self.fp.tick, "symbol": self.symbol}), encoding="utf-8")
+            write_text(self.dir / "meta.json", json.dumps({"step": self.fp.step, "tick": self.fp.tick, "symbol": self.symbol, "v": 70}))
         except OSError as e:
             self.error = f"écriture : {e}"
 
@@ -405,6 +479,12 @@ class TradeSync:
         except (OSError, ValueError):
             return
         self.fp = fpm.Footprint(float(meta["step"]), float(meta["tick"]))
+        if not meta.get("v"):                                        # V70 : empreinte d'une version d'avant : pas de prix verifie une fois
+            grid = self.long.grid() if self.long is not None and self.market == "perp" else None
+            if grid and self.fp.tick > grid[1] * 1.5 and self.fp.step > grid[0] * 1.5:
+                self._restart()
+                return
+            self._save_meta()
         keep = set(self.wanted_days()) | {day_of(self.now_ms())}
         best = None
         for f in sorted(self.dir.glob("*.json.gz")):
@@ -413,6 +493,7 @@ class TradeSync:
             except ValueError:
                 continue
             if d not in keep:
+                self._summary(d, f)
                 try:
                     f.unlink()                                       # hors de la fenetre : supprime
                 except OSError:
@@ -436,6 +517,18 @@ class TradeSync:
             self.head_id, self.head_t = best[1], best[2]
             self.tail_start = best[2]
         self.state = "fichiers chargés"
+
+    def _summary(self, d: int, f: Path) -> None:
+        """V70 : avant d'effacer un jour sorti de la fenêtre, son résumé exact (volume à chaque prix) est gardé dans l'historique long."""
+        L = self.long
+        if L is None or not L.wants(d // DAY):
+            return
+        try:
+            fp = fpm.Footprint(self.fp.step, self.fp.tick)
+            fp.load_blob(gzip.decompress(f.read_bytes()))
+            L.offer(d // DAY, fp)
+        except (OSError, ValueError, EOFError, KeyError):
+            pass                                                     # fichier illisible : ce jour garde le résumé de ses bougies d'une minute
 
     def housekeeping(self):
         if self.fp is None:

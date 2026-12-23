@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from data.files import write_text
+
 ROOT = Path(__file__).resolve().parent
 
 
@@ -29,8 +31,43 @@ def _load_env_file(path: Path) -> dict:
                 line = line[7:].lstrip()
             if line and not line.startswith("#") and "=" in line:
                 k, v = line.split("=", 1)
-                out[k.strip()] = v.strip().strip('"').strip("'")
+                k, v = k.strip(), v.strip()
+                if k not in FOLDERS and v[:1] not in ("\"", "'"):
+                    v = re.split(r"\s#", v, maxsplit=1)[0].rstrip()    # V70 : « 8765   # mon port » : le commentaire ne fait plus partie de la valeur
+                out[k] = v.strip('"').strip("'")
     return out
+
+
+FOLDERS = ("TERMINAL_DATA_DIR", "TERMINAL_SYNC_DIR")                # un nom de dossier peut contenir « # »
+
+
+def day_text(raw, default: str) -> str:
+    """V70 : date « 2024-01-31 » ou « 31/01/2024 » -> « 2024-01-31 » ; la valeur par defaut si elle est illisible."""
+    for f in ("%Y-%m-%d", "%d/%m/%Y"):
+        try:
+            return datetime.strptime(str(raw).strip(), f).strftime("%Y-%m-%d")
+        except ValueError:
+            continue
+    return default
+
+
+def number(raw, default) -> float:
+    """V70 : nombre ecrit a la main dans .env : « 10,5 », « 20 $ », « 1 000 ». Ce qui n'est pas un nombre donne la valeur par defaut : avant,
+    une virgule ou une unite empechait le terminal de demarrer."""
+    if isinstance(raw, (int, float)):
+        return float(raw)
+    m = re.search(r"[+-]?\d[\d.,]*", re.sub(r"[\s\u00a0\u202f'_]", "", str(raw)))
+    if not m:
+        return float(default)
+    t = m.group(0).rstrip(".,")
+    if "." in t and "," in t:                                       # les deux signes : le dernier est la virgule, l'autre separe les milliers
+        t = t.replace("," if t.rfind(".") > t.rfind(",") else ".", "").replace(",", ".")
+    elif t.count(",") > 1 or t.count(".") > 1:
+        t = t.replace(",", "").replace(".", "")
+    try:
+        return float(t.replace(",", "."))
+    except ValueError:
+        return float(default)
 
 
 def env_sources(env_path: Path) -> list:
@@ -94,14 +131,14 @@ class Config:
     sizeflow_days: int = 14               # V39 : jours de transactions du marche SPOT (flux par taille d'ordre) ; et jours recents du perpetuel dont l'archive est relue une fois pour ce flux ; 0 = spot desactive
     sizeflow_history_days: int = 90       # V40.1 : historique a l'heure du flux par taille (archives relues une fois, quelques Ko gardes par jour) ; 0 = coupe
     binance_spot_ws: str = "wss://stream.binance.com:9443"   # V39 : flux temps reel Binance spot (transactions)
-    footprint_days: int = 62              # V23 : jours de transactions exactes (archives Binance Vision + API + direct) ; 62 couvre le mois precedent ; 0 = desactive
+    footprint_days: int = 15              # V23 : jours de transactions exactes (archives Binance Vision + API + direct) ; V70 : 15 au lieu de 62 (jour, semaine en cours et precedente) : les jours plus anciens gardent leur resume exact (data/longhist.py) ; 0 = desactive
     heatmap_symbols: tuple = ("BTCUSDT",)   # V28 : heatmap du carnet (photos des carnets Binance, OKX, Bybit, Coinbase) ; () = desactivee
     heatmap_days: int = 180                 # V29 : memoire longue de la heatmap du carnet et archives Binance (jours) ; V47 : la carte des liquidations a son propre reglage (liqmap_days) ; 0 = rien de plus que les 24 h
     liqmap_days: int = 1900               # V47 : carte des liquidations (jours) : jusqu'au debut des archives d'interet ouvert de Binance (decembre 2021) ; 0 = coupee
     binance_ws_public: str = "wss://fstream.binance.com/public"   # flux a haute frequence de Binance futures (profondeur du carnet)
     okx_ws: str = "wss://ws.okx.com:8443/ws/v5/public"            # carnet OKX (nombre d'ordres par prix), public, sans cle
     anchor_date: str = "2024-01-01"      # VWAP ancree
-    history_years: int = 0                # historique d'analyse (bougies 1h) : 0 = le plus long possible (depuis septembre 2019)
+    history_years: int = 0                # bougies 1h de Binance gardées en mémoire (statistiques, idées) : 0 = toutes (depuis septembre 2019) ; le graphique et les profils remontent plus loin (data/longhist.py)
     # fenetre autour du prix et confluences (en ATR du timeframe affiche)
     dist_atr: float = 8.0
     min_dist_pct: float = 1.5
@@ -191,13 +228,14 @@ def load_config(env_path: Path | None = None) -> Config:
     env.update({k: v for k, v in os.environ.items() if k.startswith(("TERMINAL_", "TELEGRAM_")) and v.strip()})
     c = Config()
     g = env.get
+    num = lambda key, default: number(g(key, default), default)
     c.source = g("TERMINAL_SOURCE", c.source).lower()
     if c.source != "binance" and not test_doubles():
         c.source = "binance"                 # V45 : le terminal ne montre plus que des donnees reelles (un ancien .env « simulated » est ignore)
     c.symbols = tuple(s.strip().upper() for s in g("TERMINAL_SYMBOLS", ",".join(c.symbols)).split(",") if s.strip())
     c.host = g("TERMINAL_HOST", c.host)
-    c.port = int(g("TERMINAL_PORT", c.port))
-    c.refresh_seconds = max(3, int(g("TERMINAL_REFRESH_SECONDS", c.refresh_seconds)))
+    c.port = int(num("TERMINAL_PORT", c.port))
+    c.refresh_seconds = max(3, int(num("TERMINAL_REFRESH_SECONDS", c.refresh_seconds)))
     c.binance_ws = g("TERMINAL_BINANCE_WS", c.binance_ws).rstrip("/")
     c.coinbase_ws = g("TERMINAL_COINBASE_WS", c.coinbase_ws).rstrip("/")
     c.live_ws = g("TERMINAL_LIVE_WS", "1").lower() not in ("0", "false", "non", "no")
@@ -208,35 +246,35 @@ def load_config(env_path: Path | None = None) -> Config:
     c.etf_on = g("TERMINAL_ETF", "1").lower() not in ("0", "false", "non", "no")
     c.etf_key = g("TERMINAL_SOSOVALUE_API_KEY", "").strip()
     try:
-        c.whale_usd = max(100_000.0, min(100_000_000.0, float(g("TERMINAL_WHALE_USD", c.whale_usd))))
+        c.whale_usd = max(100_000.0, min(100_000_000.0, num("TERMINAL_WHALE_USD", c.whale_usd)))
     except ValueError:
         pass
-    c.footprint_days = max(0, min(400, int(float(g("TERMINAL_FOOTPRINT_DAYS", c.footprint_days)))))
-    c.sizeflow_days = max(0, min(62, int(float(g("TERMINAL_SIZEFLOW_DAYS", c.sizeflow_days)))))
-    c.sizeflow_history_days = max(0, min(1500, int(float(g("TERMINAL_SIZEFLOW_HISTORY_DAYS", c.sizeflow_history_days)))))
+    c.footprint_days = max(0, min(400, int(num("TERMINAL_FOOTPRINT_DAYS", c.footprint_days))))
+    c.sizeflow_days = max(0, min(62, int(num("TERMINAL_SIZEFLOW_DAYS", c.sizeflow_days))))
+    c.sizeflow_history_days = max(0, min(1500, int(num("TERMINAL_SIZEFLOW_HISTORY_DAYS", c.sizeflow_history_days))))
     c.binance_spot_ws = g("TERMINAL_BINANCE_SPOT_WS", c.binance_spot_ws).rstrip("/")
     hm = g("TERMINAL_HEATMAP", ",".join(c.heatmap_symbols)).strip()
     c.heatmap_symbols = () if hm.lower() in ("0", "false", "non", "no", "") else tuple(x.strip().upper() for x in hm.split(",") if x.strip())
-    c.heatmap_days = max(0, min(1100, int(float(g("TERMINAL_HEATMAP_DAYS", c.heatmap_days)))))
-    c.liqmap_days = max(0, min(4000, int(float(g("TERMINAL_LIQMAP_DAYS", c.liqmap_days)))))
+    c.heatmap_days = max(0, min(1100, int(num("TERMINAL_HEATMAP_DAYS", c.heatmap_days))))
+    c.liqmap_days = max(0, min(4000, int(num("TERMINAL_LIQMAP_DAYS", c.liqmap_days))))
     c.binance_ws_public = g("TERMINAL_BINANCE_WS_PUBLIC", c.binance_ws_public).rstrip("/")
     c.okx_ws = g("TERMINAL_OKX_WS", c.okx_ws)
-    c.anchor_date = g("TERMINAL_ANCHOR_DATE", c.anchor_date)
-    c.history_years = max(0, min(10, int(float(g("TERMINAL_HISTORY_YEARS", c.history_years)))))
+    c.anchor_date = day_text(g("TERMINAL_ANCHOR_DATE", c.anchor_date), c.anchor_date)
+    c.history_years = max(0, min(10, int(num("TERMINAL_HISTORY_YEARS", c.history_years))))
     c.alert_tf = g("TERMINAL_ALERT_TF", c.alert_tf)
-    c.alert_min_score = int(g("TERMINAL_ALERT_MIN_SCORE", c.alert_min_score))
-    c.alert_cooldown_hours = float(g("TERMINAL_ALERT_COOLDOWN_HOURS", c.alert_cooldown_hours))
+    c.alert_min_score = int(num("TERMINAL_ALERT_MIN_SCORE", c.alert_min_score))
+    c.alert_cooldown_hours = num("TERMINAL_ALERT_COOLDOWN_HOURS", c.alert_cooldown_hours)
     c.alert_mode = "all" if g("TERMINAL_ALERT_MODE", c.alert_mode).lower() == "all" else "ideas"
     c.alert_zones = g("TERMINAL_ALERT_ZONES", "1").lower() not in ("0", "false", "non", "no")
     c.alert_sweep = g("TERMINAL_ALERT_SWEEP", "1").lower() not in ("0", "false", "non", "no")
     c.alert_macro = g("TERMINAL_ALERT_MACRO", "1").lower() not in ("0", "false", "non", "no")
     c.signal_on = g("TERMINAL_SIGNALS", "1").lower() not in ("0", "false", "non", "no")
-    c.signal_min_score = max(40.0, min(95.0, float(g("TERMINAL_SIGNAL_MIN_SCORE", c.signal_min_score))))
-    c.signal_max_week = max(1, min(10, int(float(g("TERMINAL_SIGNAL_MAX_WEEK", c.signal_max_week)))))
-    c.signal_max_per_symbol = max(1, min(10, int(float(g("TERMINAL_SIGNAL_MAX_PER_SYMBOL", c.signal_max_per_symbol)))))
-    c.signal_min_struct = max(4.0, min(20.0, float(g("TERMINAL_SIGNAL_MIN_STRUCT", c.signal_min_struct))))
-    c.signal_leverage = max(1.0, min(125.0, float(g("TERMINAL_SIGNAL_LEVERAGE", c.signal_leverage))))
-    c.signal_valid_hours = max(4, min(168, int(float(g("TERMINAL_SIGNAL_VALID_HOURS", c.signal_valid_hours)))))
+    c.signal_min_score = max(40.0, min(95.0, num("TERMINAL_SIGNAL_MIN_SCORE", c.signal_min_score)))
+    c.signal_max_week = max(1, min(10, int(num("TERMINAL_SIGNAL_MAX_WEEK", c.signal_max_week))))
+    c.signal_max_per_symbol = max(1, min(10, int(num("TERMINAL_SIGNAL_MAX_PER_SYMBOL", c.signal_max_per_symbol))))
+    c.signal_min_struct = max(4.0, min(20.0, num("TERMINAL_SIGNAL_MIN_STRUCT", c.signal_min_struct)))
+    c.signal_leverage = max(1.0, min(125.0, num("TERMINAL_SIGNAL_LEVERAGE", c.signal_leverage)))
+    c.signal_valid_hours = max(4, min(168, int(num("TERMINAL_SIGNAL_VALID_HOURS", c.signal_valid_hours))))
     c.signal_direction = {"long": "long", "short": "short", "both": "both"}.get(g("TERMINAL_SIGNAL_DIRECTION", c.signal_direction).strip().lower(), "both")
     c.signal_trend_gate = g("TERMINAL_SIGNAL_TREND_GATE", "1").lower() not in ("0", "false", "non", "no")
     c.signal_opposite = "never" if g("TERMINAL_SIGNAL_OPPOSITE", c.signal_opposite).strip().lower() == "never" else "hedge"
@@ -245,15 +283,15 @@ def load_config(env_path: Path | None = None) -> Config:
     c.x_token = g("TERMINAL_X_BEARER_TOKEN", "").strip()
     from data.social import clean_handles
     c.x_accounts = tuple(clean_handles(g("TERMINAL_X_ACCOUNTS", "")))
-    c.x_posts = max(5, min(20, int(float(g("TERMINAL_X_POSTS", c.x_posts)))))
+    c.x_posts = max(5, min(20, int(num("TERMINAL_X_POSTS", c.x_posts))))
     c.x_api_base = g("TERMINAL_X_API_BASE", c.x_api_base).rstrip("/")
-    c.stats_horizon = int(g("TERMINAL_STATS_HORIZON", c.stats_horizon))
-    c.stats_k = float(g("TERMINAL_STATS_K", c.stats_k))
+    c.stats_horizon = int(num("TERMINAL_STATS_HORIZON", c.stats_horizon))
+    c.stats_k = num("TERMINAL_STATS_K", c.stats_k)
     c.update_auto = g("TERMINAL_UPDATE_AUTO", "1").lower() not in ("0", "false", "non", "no")
     c.update_repo = g("TERMINAL_UPDATE_REPO", c.update_repo).strip().strip("/") or "Quantherself-max/DEV-claude"
     c.update_branch = g("TERMINAL_UPDATE_BRANCH", c.update_branch).strip() or "auto"
     c.update_token = g("TERMINAL_GITHUB_TOKEN", "").strip()
-    c.update_minutes = max(10, min(1440, int(float(g("TERMINAL_UPDATE_MINUTES", c.update_minutes)))))
+    c.update_minutes = max(10, min(1440, int(num("TERMINAL_UPDATE_MINUTES", c.update_minutes))))
     c.update_api = g("TERMINAL_UPDATE_API", c.update_api).rstrip("/")
     c.chat_key = g("TERMINAL_ANTHROPIC_API_KEY", "").strip()
     c.chat_model = g("TERMINAL_CHAT_MODEL", c.chat_model).strip() or "claude-opus-5-5"
@@ -261,7 +299,7 @@ def load_config(env_path: Path | None = None) -> Config:
     c.macro_week_telegram = g("TERMINAL_MACRO_WEEK_TELEGRAM", "0").lower() in ("1", "true", "oui", "yes")
     c.macro_month_telegram = g("TERMINAL_MACRO_MONTH_TELEGRAM", "0").lower() in ("1", "true", "oui", "yes")
     c.chat_telegram = g("TERMINAL_CHAT_TELEGRAM", "1").lower() not in ("0", "false", "non", "no")
-    c.chat_budget = max(0.0, min(1000.0, float(g("TERMINAL_CHAT_BUDGET", c.chat_budget))))
+    c.chat_budget = max(0.0, min(1000.0, num("TERMINAL_CHAT_BUDGET", c.chat_budget)))
     c.telegram_token = clean_token(g("TELEGRAM_BOT_TOKEN", ""))
     c.telegram_chat_id = clean_chat(g("TELEGRAM_CHAT_ID", ""))
     c.telegram_api_base = g("TELEGRAM_API_BASE", c.telegram_api_base)
@@ -271,8 +309,10 @@ def load_config(env_path: Path | None = None) -> Config:
 
 
 def write_env(path: Path, updates: dict) -> None:
-    """Met a jour (ou cree) le fichier .env en gardant les autres lignes et les commentaires."""
-    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    """Met a jour (ou cree) le fichier .env en gardant les autres lignes et les commentaires.
+    V70 : un .env ecrit par le Bloc-notes en ANSI est relu comme au demarrage (avant : erreur, plus aucun reglage ne s'enregistrait), et le
+    fichier est remplace d'un seul coup."""
+    lines = _read_text(path).splitlines() if path.exists() else []
     done = set()
     out = []
     for line in lines:
@@ -285,21 +325,41 @@ def write_env(path: Path, updates: dict) -> None:
     for k, v in updates.items():
         if k not in done:
             out.append(f"{k}={v}")
-    path.write_text("\n".join(out) + "\n", encoding="utf-8")
+    text = "\n".join(out) + "\n"
     try:
-        os.chmod(path, 0o600)            # le token Telegram n'est lisible que par toi
-    except OSError:
-        pass
+        write_text(path, text, 0o600)    # le token Telegram n'est lisible que par toi
+    except OSError:                      # dossier ou l'on ne peut rien creer : reecriture sur place, comme avant
+        path.write_text(text, encoding="utf-8")
 
 
 def migrate_env(path: Path, data_dir) -> bool:
-    """Migrations uniques de .env (V13.1 : sens des idees ; V42 : PUMPUSDT ajoute aux paires ; V46 : historique long a 90 jours).
-    True si .env a change."""
+    """Migrations uniques de .env (V13.1 : sens des idees ; V42 : PUMPUSDT ajoute aux paires ; V46 : historique long a 90 jours ;
+    V70 : transactions exactes a 15 jours). True si .env a change."""
     a = _migrate_direction(path, data_dir)
     b = _migrate_pump(path, data_dir)
     c = _migrate_history(path, data_dir)
     d = _migrate_heatmap_back(path, data_dir)
-    return a or b or c or d
+    e = _migrate_trades(path, data_dir)
+    return a or b or c or d or e
+
+
+def _migrate_trades(path: Path, data_dir) -> bool:
+    """Migration unique (V70) : les transactions exactes passent de 62 a 15 jours quand .env porte encore l'ancienne valeur par defaut (62) :
+    quatre fois moins de memoire et de telechargement, memes profils (chaque jour plus ancien garde son resume exact). Une seule fois : si tu
+    remets 62 ensuite, la valeur reste. True si .env a change."""
+    mark = Path(data_dir) / ".migrated-trades15"
+    if mark.exists():
+        return False
+    changed = False
+    try:
+        if path.exists() and _load_env_file(path).get("TERMINAL_FOOTPRINT_DAYS", "").strip() == "62":
+            write_env(path, {"TERMINAL_FOOTPRINT_DAYS": "15"})
+            changed = True
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        mark.write_text("V70 : transactions exactes sur 15 jours au lieu de 62, une seule fois\n", encoding="utf-8")
+    except OSError:
+        pass
+    return changed
 
 
 def _migrate_heatmap_back(path: Path, data_dir) -> bool:

@@ -16,15 +16,17 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from data.files import write_text
 from engine import explain as ex
 
 # modele -> (nom, $ par million de jetons en entree, en sortie, lecture du cache)
-MODELS = {"claude-opus-5-5": ("Claude Opus 5.5", 4.0, 20.0, 0.20), "claude-sonnet-5-5": ("Claude Sonnet 5.5", 2.0, 10.0, 0.20),
+MODELS = {"claude-opus-5-5": ("Claude Opus 5.5", 4.0, 20.0, 0.20), "claude-sonnet-5-5": ("Claude Sonnet 5.5", 2.0, 10.0, 0.10),
           "claude-haiku-4-5": ("Claude Haiku 4.5", 1.0, 5.0, 0.10)}
 DEFAULT_MODEL = "claude-opus-5-5"
 WEB_SEARCH_USD = 0.01                 # 10 $ les 1000 recherches
 HISTORY_TURNS = 6                     # echanges gardes pour la suite de la conversation
 MAX_CONTINUE = 3
+WAIT_S = 600.0                        # V70 : attente au plus d'une réponse (avant : 3 minutes ; une longue recherche web était coupée, renvoyée deux fois et facturée trois)
 MAX_TOOL_ROUNDS = 6                   # V52 : tours d'outils au plus par question (chaque tour peut lire plusieurs parties en parallele)
 
 SYSTEM = """Tu es l'assistant du terminal de trading de l'utilisateur (« Liq Terminal »). Il trade surtout SOL et BTC avec levier ; il lit le volume profile, le CVD, les VWAP et VWAP ancrés, la liquidité (poches de liquidation), et relie le marché à la macro, à la géopolitique et aux flux institutionnels. Il cherche l'argent partout où il se trouve.
@@ -34,7 +36,7 @@ Comment répondre :
 - Pas d'abréviation sans l'écrire en toutes lettres la première fois (par exemple « intérêt ouvert (Open Interest) »).
 - Appuie-toi d'abord sur les données du terminal jointes au message (horodatées en heure de Paris) et cite les chiffres. N'invente jamais un chiffre : si une donnée manque, dis-le.
 - Pour expliquer un mouvement de prix : donne la chronologie, puis sépare ce qui est MESURÉ (liquidations, intérêt ouvert, flux d'ordres, annonces, autres marchés au même moment) de ce qui est une HYPOTHÈSE. Si les données du terminal ne suffisent pas, cherche l'actualité du moment sur le web (annonces, géopolitique, ETF, déclarations, piratages, gros transferts) et donne tes sources.
-- Niveaux de preuve du terminal : seule la tendance de fond (moyennes 50 et 200 jours) est validée par son backtest ; le reste (financement, intérêt ouvert, flux, squeezes, options, macro) est du contexte sans avantage démontré. Ne présente jamais un indicateur non prouvé comme prédictif.
+- Niveaux de preuve du terminal : rien n'est « validé » aujourd'hui. Les idées de trade (divergences journalières) sont « prometteuses » : elles gagnent dans leur backtest, mais pas assez nettement pour écarter la chance. La tendance de fond (moyennes 50 et 200 jours) avait un avantage modeste sur tout l'historique du bitcoin, qui n'est plus démontré depuis 2022, et aucun sur SOL. Le reste (financement, intérêt ouvert, flux, squeezes, options, macro) est du contexte sans avantage démontré. Ne présente jamais un indicateur non prouvé comme prédictif.
 - Si on te demande quoi faire : des scénarios avec leurs niveaux d'invalidation et ce qui ferait changer d'avis, le risque du levier en une phrase, sans moraliser. Ce n'est pas un conseil financier et tu ne passes aucun ordre."""
 
 # V52 : ajouté au système quand l'assistant a les outils du terminal (alerts/terminaltools.py). Texte FIXE : il reste en cache d'une
@@ -42,7 +44,7 @@ Comment répondre :
 SYSTEM_TOOLS = """
 
 Outils du terminal :
-- Tu as des outils qui lisent les données du terminal À L'INSTANT : niveaux et zones, bougies avec delta et intérêt ouvert, profils de volume (du jour à tout l'historique), TPO, onglet Quant (CVD exact, comptant contre perpétuels, régime, carnet), options BTC et baleines, liquidations réelles et carte estimée, flux par taille d'ordre, idées de trade, macro, divergences, stratégie et régime, gamma.
+- Tu as des outils qui lisent les données du terminal À L'INSTANT : niveaux et zones, bougies avec delta et intérêt ouvert, profils de volume (du jour à tout l'historique), TPO, onglet Quant (CVD exact, comptant contre perpétuels, régime, carnet), options BTC et baleines, liquidations réelles et carte estimée, flux par taille d'ordre, idées de trade, macro, divergences, stratégie et régime, gamma, et le contrôle des données (sources à jour, chiffres recoupés).
 - Le résumé joint au message ne donne que l'essentiel. Dès que la question porte sur un niveau, un flux, un chiffre précis ou une partie du terminal, appelle les outils utiles au lieu de deviner ; plusieurs à la fois si besoin, en restant sobre (deux à quatre appels suffisent d'habitude).
 - La paire et l'unité de temps que l'utilisateur regarde sont indiquées : prends-les par défaut s'il n'en nomme pas.
 - Un outil qui renvoie « erreur » : dis que cette donnée manque, n'invente rien. Cite les chiffres avec leur unité et leur heure (heure de Paris)."""
@@ -85,6 +87,28 @@ NO_KEY = ("Message bien reçu, le bot fonctionne. Pour discuter librement avec m
           "Sans clé : /etat (le terminal en bref) et /idees (idées en cours).")
 STRANGER = ("Ce bot est privé : il ne répond qu'au chat id enregistré dans le terminal.\n"
             "Ton chat id est : {chat}\nSi ce bot est le tien, copie ce nombre dans le terminal : Réglages → Telegram → chat id, puis Enregistrer.")
+
+
+RETRIES = 2                           # nouveaux essais quand le service est surchargé ou la connexion coupée
+
+
+def send(anthropic, fn, pause: float = 1.0):
+    """V70 : un envoi à Claude, et deux nouveaux essais après une coupure ou une surcharge, mais JAMAIS après une attente trop longue : la
+    question est partie, Claude y travaille et elle est facturée (le module officiel la renvoyait alors deux fois)."""
+    late = getattr(anthropic, "APITimeoutError", None)
+    for k in range(RETRIES + 1):
+        try:
+            return fn()
+        except (anthropic.APIConnectionError, anthropic.APIStatusError) as e:
+            code = getattr(e, "status_code", None)
+            again = code is None or code in (408, 409, 429) or code >= 500
+            if k == RETRIES or not again or (late and isinstance(e, late)):
+                raise
+            try:
+                wait = float(e.response.headers.get("retry-after"))
+            except (AttributeError, TypeError, ValueError):
+                wait = pause * 2 ** k
+            time.sleep(max(0.0, min(30.0, wait)))
 
 
 def sdk():
@@ -170,7 +194,7 @@ def build_context(svc, now: int) -> str:
         lines.append(f"=== {sym} : {ex.f(price, 2)} ({', '.join(chg)}) ; amplitude moyenne d'une bougie d'une heure : {ex.f(an.get('atrPct'), 2)} %")
         tr = h.get("trend")
         if tr:
-            lines.append(f"Tendance de fond (validée par le backtest) : {tr['label']} ; cours {ex.f(tr['distFast'], 1, True)} % face à la moyenne 50 jours, {ex.f(tr['distSlow'], 1, True)} % face à la moyenne 200 jours.")
+            lines.append(f"Tendance de fond (contexte : pas d'avantage démontré depuis 2022) : {tr['label']} ; cours {ex.f(tr['distFast'], 1, True)} % face à la moyenne 50 jours, {ex.f(tr['distSlow'], 1, True)} % face à la moyenne 200 jours.")
         bi = h.get("bias")
         if bi:
             lines.append(f"Biais statistique : {bi['label']}" + (" (validé)" if bi.get("validated") else " (non validé : ne bat pas le hasard, ignoré)") + ".")
@@ -296,7 +320,7 @@ class Assistant:
         h = self.state["history"]
         cut = max((i for i, x in enumerate(h) if x["role"] == "system"), default=-1)
         msgs = [{"role": x["role"], "content": x["text"]} for x in h[cut + 1:]
-                if x["role"] in ("user", "assistant") and x.get("ok", True) and x.get("src") != "bilan"]       # commentaires du bilan macro : hors conversation
+                if x["role"] in ("user", "assistant") and x.get("ok", True) and x.get("src") not in ("bilan", "mois")]       # commentaires des bilans macro (semaine, V70 : et mois) : hors conversation
         msgs = msgs[-2 * HISTORY_TURNS:]
         while msgs and msgs[0]["role"] != "user":
             msgs.pop(0)
@@ -325,8 +349,12 @@ class Assistant:
             kw["tools"] = tools
         if model == "claude-haiku-4-5":
             return client.messages.create(**kw)
-        kw["output_config"] = {"effort": "medium"}
-        return client.beta.messages.create(betas=["server-side-fallback-2026-07-01"], fallbacks="default", **kw)    # refus d'un filtre : autre modele, meme appel
+        new = {"output_config": {"effort": "medium"}, "fallbacks": "default"}                              # refus d'un filtre : autre modele, meme appel
+        betas = ["server-side-fallback-2026-07-01"]
+        try:
+            return client.beta.messages.create(betas=betas, **new, **kw)
+        except TypeError:                                          # V70 : module installé il y a longtemps, qui ne connaît pas ces réglages : ils partent tels quels
+            return client.beta.messages.create(betas=betas, extra_body=new, **kw)
 
     @staticmethod
     def _mark_cache(msgs: list) -> None:
@@ -388,14 +416,21 @@ class Assistant:
                 seen = f"\n(L'utilisateur regarde {focus['symbol']}" + (f" en {focus['tf']}" if focus.get("tf") else "") + \
                        (f", onglet {focus['layout']}" if focus.get("layout") else "") + ".)"
             msgs.append({"role": "user", "content": f"<donnees_du_terminal>\n{ctx}\n</donnees_du_terminal>{seen}\n\n{question}"})
-            client = anthropic.Anthropic(api_key=c.chat_key, timeout=180.0, max_retries=2)
+            client = anthropic.Anthropic(api_key=c.chat_key, timeout=WAIT_S, max_retries=0)      # les nouveaux essais : voir send()
             usages, resp, done, read = [], None, [], []
+
+            def spend() -> float:                                  # V70 : compté aussi quand la question échoue en route : les premiers appels sont facturés
+                usd = self._cost(model, usages)
+                with self.lock:
+                    m = self.month()
+                    self.state["usage"][m] = round(self.state["usage"].get(m, 0.0) + usd, 6)
+                return usd
             self.progress = {"t0": time.time(), "q": question[:200], "steps": []}
             try:
                 rounds = 0
                 for _ in range(MAX_TOOL_ROUNDS + MAX_CONTINUE + 1):
                     self._mark_cache(msgs)
-                    resp = self._request(client, model, msgs, web_uses, defs)
+                    resp = send(anthropic, lambda: self._request(client, model, msgs, web_uses, defs))
                     usages.append(resp.usage)
                     done.append(resp)
                     for b in resp.content:                                      # recherches web faites par le serveur
@@ -423,26 +458,28 @@ class Assistant:
                         if out.startswith('{"erreur"'):
                             r["is_error"] = True
                         results.append(r)
-                    if rounds >= MAX_TOOL_ROUNDS:
+                    # V70 : après un tour où Claude a aussi cherché sur le web, la réponse ne doit contenir que des résultats d'outils
+                    if rounds >= MAX_TOOL_ROUNDS and not any(getattr(b, "type", "") == "server_tool_use" for b in resp.content):
                         results.append({"type": "text", "text": "Tu as lu assez de données : réponds maintenant, sans appeler d'autre outil."})
                     msgs = msgs + [{"role": "assistant", "content": resp.content}, {"role": "user", "content": results}]
             except anthropic.AuthenticationError:
-                return self._fail("Clé API refusée par Anthropic : vérifie-la dans Réglages → Discussion Claude.")
+                return self._fail("Clé API refusée par Anthropic : vérifie-la dans Réglages → Discussion Claude.", spend())
             except anthropic.PermissionDeniedError:
-                return self._fail("Cette clé API n'a pas accès à ce modèle.")
+                return self._fail("Cette clé API n'a pas accès à ce modèle.", spend())
             except anthropic.RateLimitError:
-                return self._fail("Trop de questions d'un coup pour ton compte Anthropic : réessaie dans une minute.")
+                return self._fail("Trop de questions d'un coup pour ton compte Anthropic : réessaie dans une minute.", spend())
             except anthropic.BadRequestError as e:
                 msg = str(getattr(e, "message", e))
-                return self._fail("Crédit API épuisé : recharge sur console.anthropic.com → Billing." if "credit" in msg.lower() else f"Requête refusée : {msg[:200]}")
+                return self._fail("Crédit API épuisé : recharge sur console.anthropic.com → Billing." if "credit" in msg.lower() else f"Requête refusée : {msg[:200]}", spend())
             except anthropic.APIStatusError as e:
-                return self._fail("Claude est surchargé en ce moment : réessaie dans une minute." if e.status_code >= 500 else f"Erreur de l'API Claude ({e.status_code}).")
-            except anthropic.APIConnectionError:
-                return self._fail("Pas de connexion à l'API Claude (internet ?).")
-            usd = self._cost(model, usages)
-            with self.lock:
-                m = self.month()
-                self.state["usage"][m] = round(self.state["usage"].get(m, 0.0) + usd, 6)
+                return self._fail("Claude est surchargé en ce moment : réessaie dans une minute." if e.status_code >= 500 else f"Erreur de l'API Claude ({e.status_code}).", spend())
+            except anthropic.APIConnectionError as e:
+                late = getattr(anthropic, "APITimeoutError", None)
+                return self._fail(f"Claude n'a pas répondu en {WAIT_S / 60:.0f} minutes : réessaie avec une question plus courte." if late and isinstance(e, late)
+                                  else "Pas de connexion à l'API Claude (internet ?).", spend())
+            except TypeError as e:
+                return self._fail(f"Module Claude trop ancien sur cet ordinateur : lance « python -m pip install -U anthropic », puis redémarre le terminal ({str(e)[:80]}).", spend())
+            usd = spend()
             if resp.stop_reason == "refusal":
                 return self._fail("Claude a refusé de répondre à cette question.", usd)
             text = "\n".join(b.text for b in resp.content if getattr(b, "type", "") == "text").strip()
@@ -500,8 +537,7 @@ class TelegramChat:
 
     def _save_offset(self, off: int):
         try:
-            self.offset_path.parent.mkdir(parents=True, exist_ok=True)
-            self.offset_path.write_text(json.dumps({"offset": off}))
+            write_text(self.offset_path, json.dumps({"offset": off}))
         except OSError:
             pass
 

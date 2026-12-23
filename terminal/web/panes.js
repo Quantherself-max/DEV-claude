@@ -62,7 +62,7 @@ class PaneStack {
       autoSize: true,
       layout: {background: {type: 'solid', color: 'rgba(0,0,0,0)'}, textColor: '#b2b5be', fontSize: 11, attributionLogo: false},   // le logo reste sur les bougies (et le lien en bas de page)
       rightPriceScale: {borderColor: '#2a2e39', scaleMargins: {top: 0.2, bottom: 0.06}, minimumWidth: this.w || 0, entireTextOnly: true},
-      timeScale: {visible: false, rightOffset: 16},
+      timeScale: {visible: false, rightOffset: 16, minBarSpacing: Panel.MIN_BAR},
       crosshair: {mode: LightweightCharts.CrosshairMode.Normal},
       localization: typeof Panel !== 'undefined' && Panel.LOCAL ? Panel.LOCAL : undefined,
     });
@@ -110,7 +110,7 @@ class PaneStack {
   static same(a, b) { return a && b && Math.abs(a.from - b.from) < 1e-4 && Math.abs(a.to - b.to) < 1e-4; }
   setRange(c, r) { const ts = c.timeScale(); if (!PaneStack.same(ts.getVisibleLogicalRange(), r)) ts.setVisibleLogicalRange(r); }
   follow(r) {
-    if (!r || this.busy || this.off) return;
+    if (!r || this.busy || this.off || LT.st.hold) return;               // V70 : bougies plus anciennes en cours d'ajout : une fois tous les graphiques servis
     this.busy = true;
     try { Object.values(this.win).forEach(w => this.setRange(w.chart, r)); } catch (e) { this.err(e); } finally { this.busy = false; }
   }

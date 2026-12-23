@@ -23,7 +23,7 @@ class SpecTests(unittest.TestCase):
     def test_normalize_rejects_garbage(self):
         bad = [None, [], "x", [{"kind": "rolling", "days": 0}], [{"kind": "rolling", "days": 99999}], [{"kind": "since", "date": "2025-13-40"}],
                [{"kind": "since", "date": "2999-01-01"}], [{"kind": "period", "period": "decade", "back": 0}],
-               [{"kind": "period", "period": "month", "back": 99}], [{"kind": "autre"}], ["texte"], [{"kind": "auto"}] * 1 + [{"kind": "rolling", "days": i + 1} for i in range(9)]]
+               [{"kind": "period", "period": "month", "back": 999}], [{"kind": "autre"}], ["texte"], [{"kind": "auto"}] * 1 + [{"kind": "rolling", "days": i + 1} for i in range(9)]]
         for b in bad:
             with self.assertRaises(ValueError, msg=str(b)):
                 vpx.normalize_specs(b)
@@ -123,7 +123,9 @@ class VwapSeriesTests(unittest.TestCase):
                 self.assertAlmostEqual(dv[i], self.brute_day_vwap(h1, base + i), places=9)
         first = [i for i in range(1, 200) if times[i] % D == 0]
         self.assertTrue(first)
-        self.assertTrue(all(dv[i] is None for i in first))                         # remise a zero : la ligne est coupee
+        self.assertEqual(s["cuts"]["D"], first)                                    # remise a zero : la page coupe la ligne ici
+        for i in first:                                                            # V70 : la premiere bougie du jour a deja sa valeur
+            self.assertAlmostEqual(dv[i], self.brute_day_vwap(h1, base + i), places=9)
         self.assertTrue(all(sd >= 0 for sd in s["sd"]["D"] if sd is not None))
         self.assertEqual(set(s["vwap"]), {"D", "W", "M", "Y"})
 
@@ -135,8 +137,9 @@ class VwapSeriesTests(unittest.TestCase):
         self.assertIn("W", s["vwap"])
         day = h1[-60].t // D * D
         s4 = vwapx.series(h1, [day + 4 * H, day + 8 * H, day + 12 * H], 4 * H, [])
-        self.assertIsNone(s4["vwap"]["D"][0])                                        # 1re bougie du graphique : pas de segment
-        self.assertIsNotNone(s4["vwap"]["D"][2])
+        self.assertEqual(s4["cuts"]["D"], [])                                        # rien a couper avant la 1re bougie du graphique
+        first = [k for k in h1 if day <= k.t < day + 8 * H]                          # V70 : sa valeur compte la journee depuis minuit
+        self.assertAlmostEqual(s4["vwap"]["D"][0], sum((k.h + k.l + k.c) / 3 * k.v for k in first) / sum(k.v for k in first), places=9)
         sel = [k for k in h1 if day <= k.t < day + 16 * H]                           # valeur prise a la FIN de la bougie 12h-16h
         want = sum((k.h + k.l + k.c) / 3 * k.v for k in sel) / sum(k.v for k in sel)
         self.assertAlmostEqual(s4["vwap"]["D"][2], want, places=9)

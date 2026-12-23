@@ -24,6 +24,7 @@ import array
 import base64
 import bisect
 import calendar
+import http.client
 import math
 import os
 import pickle
@@ -579,6 +580,7 @@ class HeatRecorder:
         self._saved = 0.0
         self._lt_saved = 0.0
         self._lt_next = None
+        self.loop_error = ""                                        # V70 : dernière erreur de la boucle de la mémoire longue
 
     def sample(self, name: str) -> bool:
         st = self.state[name]
@@ -649,14 +651,18 @@ class HeatRecorder:
                 lng.tried[key] = now
                 try:
                     rows = self.archive(day)
-                except Exception as e:                              # réseau coupé : on réessaie au prochain tour
+                    cols = depth_columns(rows, price_at) if rows is not None else None
+                except (OSError, http.client.HTTPException) as e:   # réseau coupé : on réessaie au prochain tour
                     self.arch["error"] = f"{type(e).__name__}: {e}"[:160]
                     lng.tried.pop(key, None)
                     break
-                if rows is None:
+                except Exception as e:                              # V70 : archive abîmée : ce jour-là sera redemandé plus tard, les plus anciens continuent
+                    self.arch["error"] = f"archive du {key} illisible ({type(e).__name__})"
+                    continue
+                if cols is None:
                     self.arch["missing"] += 1
                     continue
-                for w, b0, arr in depth_columns(rows, price_at):
+                for w, b0, arr in cols:
                     if not lng.has("binance", w):
                         lng.add("archive", w, b0, arr)
                 got += 1
@@ -676,21 +682,30 @@ class HeatRecorder:
         except OSError:
             pass
 
+    def _guard(self, what: str, fn) -> None:
+        """V70 : une erreur est notée au lieu de tuer la boucle (elle s'arrêtait alors sans rien dire jusqu'au redémarrage)."""
+        try:
+            fn()
+            if self.loop_error.startswith(what):
+                self.loop_error = ""
+        except Exception as e:
+            self.loop_error = f"{what} : {type(e).__name__}: {e}"[:160]
+
     def _long_loop(self):
         nxt_arch, nxt_prune = time.monotonic() + (0 if self.prefill else 20), 0.0
         while not self.stop_ev.wait(5.0 if self._lt_next is None else 30.0):
-            self.summarize()
+            self._guard("résumé", self.summarize)
             if time.monotonic() >= nxt_prune:
                 nxt_prune = time.monotonic() + 3600
                 if self.book.long is not None:
-                    self.book.long.prune(int(self.now() * 1000))
+                    self._guard("ménage", lambda: self.book.long.prune(int(self.now() * 1000)))
             if self.archive is not None and time.monotonic() >= nxt_arch:
-                self.fetch_archives()
+                self._guard("archives", self.fetch_archives)
                 waiting = self.arch["state"].startswith("en attente")
-                nxt_arch = time.monotonic() + (30 if waiting else 600 if self.arch["error"] else 3 * 3600)
+                nxt_arch = time.monotonic() + (30 if waiting else 600 if self.arch["error"] or self.loop_error else 3 * 3600)
             if self.book.long is not None and self.book.long.dirty and self.now() - self._lt_saved > 900:
                 self._lt_saved = self.now()
-                self._save_long()
+                self._guard("sauvegarde", self._save_long)
 
     def _boot(self):
         """Mode simulé : attend le premier prix, range quelques heures de photos d'un coup, puis lance les photos régulières."""
@@ -762,7 +777,7 @@ class HeatRecorder:
         if lng is None:
             return {"on": False}
         return {"on": True, "days": lng.days, "since": lng.since(EXCHANGES), "archiveSince": lng.since(("archive",)),
-                "archive": dict(self.arch)}
+                "archive": dict(self.arch), "error": self.loop_error}
 
 
 # ---------- sources réelles ----------

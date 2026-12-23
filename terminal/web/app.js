@@ -7,7 +7,9 @@ const pxDec = p => { const a = Math.abs(p || 0); return a >= 1000 ? 0 : a >= 1 ?
 const fmtP = p => p == null || isNaN(p) ? '-' : Math.abs(p) >= 1000 ? Math.round(p).toLocaleString('fr-FR') : p.toFixed(pxDec(p)).replace('.', ',');
 // format des prix des graphiques (lightweight-charts) : écrits comme partout ailleurs (V69 : « 85 250 » au lieu de « 85250.00 »), 2 décimales
 // de 1 à 1000 $, sinon autant que pxDec (jamais 0,00 pour PUMP)
-const NF = {}, pxFormat = p => { const d = pxDec(p), f = NF[d] || (NF[d] = new Intl.NumberFormat('fr-FR', {minimumFractionDigits: d, maximumFractionDigits: d})); return {type: 'custom', minMove: Math.pow(10, -d), formatter: v => f.format(v)}; };
+// V70 : `low` = plus bas prix affiché : le bitcoin de 2010 à 6 centimes reste lisible sur la même échelle que celui à 100 000 $
+const NF = {}, nf = d => NF[d] || (NF[d] = new Intl.NumberFormat('fr-FR', {minimumFractionDigits: d, maximumFractionDigits: d}));
+const pxFormat = (p, low) => { const d = pxDec(p), k = low > 0 && low < 1000 && p >= 1000 ? Math.max(d, pxDec(low)) : d; return {type: 'custom', minMove: Math.pow(10, -k), formatter: v => low > 0 && v < 0 ? '' : nf(k > d ? Math.max(d, Math.min(k, pxDec(v))) : d).format(v)}; };
 const fmtPct = v => (v > 0 ? '+' : '') + v.toFixed(2).replace('.', ',') + ' %';
 const UP = '#14b39c', DN = '#f2415a', AMB = '#fbb315';
 const num = (v, d = 2) => v == null ? '-' : v.toFixed(d).replace('.', ',');
@@ -79,8 +81,8 @@ function explain(name) {
   return '';
 }
 
-const st = {symbol: null, tf: '1h', data: null, mode: 'ess', pools: true, ppools: true, sel: null, key: null, version: 0, cfg: null, rail: 'market', ctype: 'candles', nav: 0, ov: null,
-  lastBar: 0, lastBarObj: null, heat: null, liqs: null, an: null, series: null, vpd: null, serN: 0, vpFocus: null,
+const st = {logs: {}, hold: false, symbol: null, tf: '1h', data: null, mode: 'ess', pools: true, ppools: true, sel: null, key: null, version: 0, cfg: null, rail: 'market', ctype: 'candles', nav: 0, ov: null,
+  lastBar: 0, okBar: 0, lastBarObj: null, heat: null, liqs: null, an: null, series: null, vpd: null, serN: 0, vpFocus: null,
   liqOpts: {hours: 168, pools: true, sweeps: true, real: true, profile: true},
   vpOpts: {vD: true, vW: true, vM: false, vY: false, bands: false, avwap: true, profiles: true, range: false},
   layout: 'main', prevLayout: null, sideOpen: true, ws: {}, instTab: null, minGrade: 9, heatEx: ['binance', 'okx', 'bybit', 'coinbase'], bookHeat: null, liqMap: null, ind: null,
@@ -218,7 +220,7 @@ setInterval(() => { if (document.visibilityState === 'visible' && Date.now() - s
 const RAILS = ['market', 'ideas', 'levels', 'agenda', 'objects'];
 function savePrefs() {
   syncSoon();
-  try { localStorage.setItem('liqPrefs', JSON.stringify({mode: st.mode, pools: st.pools, ppools: st.ppools, liqOpts: st.liqOpts, vpOpts: st.vpOpts, layout: st.layout, side: st.sideOpen, rail: st.rail, ctype: st.ctype, nav: st.nav, plan: st.planOn, planHide: st.planHide.slice(-80), planShow: st.planShow.slice(-80), theme: st.theme, mainOpts: st.mainOpts, mtf: st.mtf, tpoKinds: st.tpoKinds, tpoOpts: st.tpoOpts, tpoGroups: st.tpoGroups, gexView: st.gexView, utabs: st.utabs, tabOrder: st.tabOrder, tabHide: st.tabHide, ws: st.ws, instTab: st.instTab, v: 28})); } catch (e) { /* stockage indisponible */ }
+  try { localStorage.setItem('liqPrefs', JSON.stringify({mode: st.mode, pools: st.pools, ppools: st.ppools, liqOpts: st.liqOpts, vpOpts: st.vpOpts, layout: st.layout, side: st.sideOpen, rail: st.rail, ctype: st.ctype, nav: st.nav, plan: st.planOn, planHide: st.planHide.slice(-80), planShow: st.planShow.slice(-80), theme: st.theme, mainOpts: st.mainOpts, mtf: st.mtf, tpoKinds: st.tpoKinds, tpoOpts: st.tpoOpts, tpoGroups: st.tpoGroups, gexView: st.gexView, utabs: st.utabs, tabOrder: st.tabOrder, tabHide: st.tabHide, ws: st.ws, instTab: st.instTab, logs: st.logs, v: 28})); } catch (e) { /* stockage indisponible */ }
 }
 function loadPrefs() {
   try {
@@ -236,6 +238,7 @@ function loadPrefs() {
     if (RAILS.includes(p.rail)) st.rail = p.rail;                                // V69 : panneau de droite, type de graphique, menu rangé une fois
     if (Panel.TYPES.some(t => t[0] === p.ctype)) st.ctype = p.ctype;
     if (Number.isFinite(p.nav)) st.nav = p.nav;
+    if (p.logs && typeof p.logs === 'object') Object.keys(p.logs).forEach(k => { if (TF_SEC[k] && typeof p.logs[k] === 'boolean') st.logs[k] = p.logs[k]; });      // V70 : échelle logarithmique, par unité de temps
     if (typeof p.plan === 'boolean') st.planOn = p.plan;
     if (Array.isArray(p.planHide)) st.planHide = p.planHide.filter(x => typeof x === 'string');
     if (Array.isArray(p.planShow)) st.planShow = p.planShow.filter(x => typeof x === 'string');
@@ -297,7 +300,7 @@ function applyLayout() {
   document.body.dataset.view = LAYOUTS[st.layout] ? st.layout : 'user';
   ['#ctypeBtn', '#indBtn'].forEach(k => { $(k).hidden = !chart; });
   const tfs = chart || st.layout === 'pair', draws = chart || st.layout === 'tpo';                 // aucun séparateur sans bouton à côté
-  $('#tfs').hidden = !tfs; ['#undoBtn', '#redoBtn'].forEach(k => { $(k).hidden = !draws; });
+  $('#tfs').hidden = !tfs; $('#perBtn').hidden = !chart; ['#undoBtn', '#redoBtn'].forEach(k => { $(k).hidden = !draws; });
   [['tf', tfs], ['ind', chart], ['draw', draws]].forEach(([k, on]) => { document.querySelector(`#deskbar .vsep[data-sep="${k}"]`).hidden = !on; });
   applyRail();
   setTimeout(() => { panels.forEach(p => p.visible() && p.resetView()); st.version++; refreshAll(); }, 90);
@@ -336,8 +339,9 @@ function createPanels() {
   let sr = false, sx = false;
   panels.forEach(p => {
     p.chart.timeScale().subscribeVisibleLogicalRangeChange(r => {
-      if (sr || !r || !p.visible()) return;
+      if (sr || st.hold || !r || !p.visible()) return;
       sr = true; panels.forEach(q => { if (q !== p && q.visible()) q.chart.timeScale().setVisibleLogicalRange(r); }); sr = false;
+      Passe.onRange(r);                                            // V70 : près du bord gauche, les bougies plus anciennes sont demandées
     });
     p.chart.subscribeCrosshairMove(param => {                      // la croix suit la meme heure dans les autres graphiques
       if (sx || !p.visible()) return;
@@ -358,6 +362,24 @@ const live = {ws: null, sym: null, price: null, t: 0, wsT: 0, src: '', bar: null
   retry: 0, retryTimer: null, opened: 0, panelT: 0, polling: false};
 const liveFresh = () => live.price != null && live.sym === st.symbol && Date.now() - live.t < 5000;
 const livePrice = d => liveFresh() ? live.price : d.price;
+// V70 : variation sur 24 h d'une paire, la même partout dans la page : le prix du moment face à celui d'il y a 24 heures (/api/prices)
+function change24(sym) {
+  const o = ((st.ov && st.ov.symbols) || []).find(x => x.symbol === sym);
+  if (!o || !(o.price > 0) || !Number.isFinite(o.change24)) return null;
+  const px = sym === st.symbol && st.data && st.data.symbol === sym ? livePrice(st.data) : o.price;
+  return px > 0 ? (px / o.price * (1 + o.change24 / 100) - 1) * 100 : o.change24;
+}
+// V70 : points d'une courbe ; `cuts` : rang des bougies où elle repart de zéro (nouveau jour, nouvelle semaine…). Le trait qui y mène est effacé :
+// la bibliothèque relierait sinon l'ancienne VWAP à la nouvelle par une oblique qui n'existe pas
+function linePts(times, v, cuts) {
+  const out = times.map((t, i) => v && v[i] != null ? {time: t, value: v[i]} : {time: t}), at = new Set(cuts || []);
+  let later = false, cut = false;
+  for (let i = out.length - 1; i >= 0; i--) {
+    if (out[i].value != null) { if (cut) { out[i].color = 'rgba(0,0,0,0)'; cut = false; } later = true; }
+    if (later && at.has(i)) cut = true;
+  }
+  return out;
+}
 function onTick(price, tms, src) {
   if (!(price > 0)) return;
   live.price = price; live.t = Date.now(); live.src = src; live.dirty = true;
@@ -433,8 +455,7 @@ function liveRender() {                                          // appele a cha
   }
   if (live.dirty) {
     live.dirty = false;
-    const t = fmtP(live.price), el = document.querySelector('#instTabs button.on .pp');
-    if (el && el.textContent !== t) el.textContent = t;
+    Desk.tickTab(live.price);
     if (hasMod('Rail')) Rail.onPrice(live.price);
   }
 }
@@ -461,7 +482,7 @@ function banner(kind, html) {
   b.className = kind; b.hidden = false;
   if (b.innerHTML !== html) b.innerHTML = html;
 }
-const NEED_API = 69;                                                   // niveau d'interface attendu du programme (server.py, API_LEVEL) : le détail par version est dans README.md
+const NEED_API = 70;                                                   // niveau d'interface attendu du programme (server.py, API_LEVEL) : le détail par version est dans README.md
 const LAUNCHER = /Mac/.test(navigator.platform || navigator.userAgent) ? 'Lancer-Terminal-Mac.command' : 'Lancer-Terminal-Windows.bat';
 const serverOld = () => !!st.cfg && !(st.cfg.api >= NEED_API);
 function updateBanner(d) {
@@ -472,7 +493,7 @@ function updateBanner(d) {
   else if (st.stale) banner(c.supervised ? 'warn' : 'bad', c.supervised ? '<span>Nouvelle version copiée dans le dossier du terminal : redémarrage automatique en cours…</span>'
     : `<span>⚠ Une <b>nouvelle version</b> a été copiée dans le dossier du terminal : <b>ferme la fenêtre noire « Liq Terminal »</b> puis relance <b>${LAUNCHER}</b> pour l'utiliser.</span>`);
   else if (d && d.error && d.source !== 'simulated') banner('bad', `<span>Problème de données Binance : ${esc(d.error)}</span><button data-open-settings>Tester la connexion</button>`);
-  else if (!d && c.source === 'binance') banner('warn', '<span>Chargement de l\'historique Binance (la première fois : plusieurs minutes pour tout l\'historique depuis 2019, ensuite quelques secondes)…</span>');
+  else if (!d && c.source === 'binance') banner('warn', '<span>Chargement de l\'historique Binance (la première fois : quelques minutes ; ensuite quelques secondes)…</span>');
   else if (c.source === 'simulated') banner('warn', '<span>⚠ Données <b>SIMULÉES</b> : les prix sont fictifs, c\'est pour découvrir le terminal.</span><button data-open-settings class="primary">Passer aux vraies données Binance</button>');
   else banner(null);
 }
@@ -485,49 +506,59 @@ function header(d) {
   tb.className = 'badge ' + (ts.error ? 'bad' : st.cfg && st.cfg.telegram ? 'ok' : '');
   tb.title = (ts.reason || 'Configurer Telegram dans les réglages') + ' : clique pour le diagnostic.';
   const age = Math.max(0, Math.round(Date.now() / 1000 - d.lastUpdate));
-  $('#status').textContent = d.error ? 'erreur' : `à jour, il y a ${age} s`;
+  $('#status').textContent = d.error ? 'erreur' : d.lastUpdate ? `à jour, il y a ${age} s` : 'premier passage en cours…';       // V70 : 0 tant que le premier passage n'est pas fini
   $('#status').className = d.error ? 'bad' : 'muted';
   updateBanner(d);
 }
 // bougies du graphique : mise a jour douce (ne deplace pas la vue) ; la bougie en cours garde les extremes et la cloture du flux
 function pushBars(d) {
-  const key = d.symbol + '|' + d.tf, reset = key !== st.key;
-  let bars = d.candles.map(c => ({time: c[0], open: c[1], high: c[2], low: c[3], close: c[4]}));
+  const key = d.symbol + '|' + d.tf, reset = key !== st.key, cs = d.candles, bar = c => ({time: c[0], open: c[1], high: c[2], low: c[3], close: c[4]});
+  let bars;
   if (reset) {
-    st.key = key; live.bar = null;
+    st.key = key; live.bar = null; bars = cs.map(bar);
     st.lastBar = bars.length ? bars[bars.length - 1].time : 0;
   } else {
-    bars = bars.filter(b => b.time >= st.lastBar).map(b => {
+    // V70 : depuis la dernière bougie de la lecture précédente (elle était en cours) : fermée depuis, elle prend ses valeurs officielles, et des
+    // bougies manquées (ordinateur en veille) sont ajoutées. Avant, elle gardait pour toujours la mèche et la clôture du flux en direct
+    let i = cs.length; while (i > 0 && cs[i - 1][0] >= Math.min(st.lastBar, st.okBar)) i--;
+    i = Math.max(0, i - 2);                                                  // et les deux d'avant : Binance peut corriger une bougie juste après sa clôture
+    bars = cs.slice(i).map(c => {
+      let b = bar(c);
       const lb = live.bar;
       if (lb && lb.time === b.time && liveFresh()) { b = {...b, high: Math.max(b.high, lb.high), low: Math.min(b.low, lb.low), close: lb.close}; live.bar = b; }
       st.lastBar = Math.max(st.lastBar, b.time);
       return b;
     });
   }
-  panels.forEach(p => p.setBars(reset ? d.candles.map(c => ({time: c[0], open: c[1], high: c[2], low: c[3], close: c[4]})) : bars, reset));
-  const all = d.candles[d.candles.length - 1];
+  panels.forEach(p => p.setBars(bars, reset));
+  const all = cs[cs.length - 1];
+  st.okBar = all[0];
   st.lastBarObj = {time: all[0], open: all[1], high: all[2], low: all[3], close: all[4]};
   if (live.bar && live.bar.time === st.lastBarObj.time) st.lastBarObj = {...live.bar};
-  if (reset) { document.body.classList.remove('swap'); setTimeout(() => { panels.forEach(p => p.visible() && p.resetView()); }, 150); }
+  if (reset) {
+    document.body.classList.remove('swap');
+    setTimeout(() => { if (Passe.pending(st.data)) Passe.settle(); else panels.forEach(p => p.visible() && p.resetView()); }, 150);      // V70 : une période ou une date demandée
+  }
 }
 function apply(d) {
   if (d.liquidity && d.liquidity.extraPools && d.liquidity.extraPools.length) d.liquidity.pools = d.liquidity.pools.concat(d.liquidity.extraPools);   // N°1 et N°2 hors de la liste (affichage seul)
   st.data = d;
   if (d.now) st.clockOff = d.now - Date.now();
+  if (!Passe.join(d)) st.key = null;                                      // V70 : bougies plus anciennes déjà chargées, gardées devant ; s'il manque des bougies entre les deux, on repart de zéro
   pushBars(d); header(d); panels.forEach(p => p.rebuildLines());
   if (hasMod('Rail')) Rail.onData(d);
   Desk.renderLegend(); Desk.renderTabs();
   st.version++;
 }
-// V46 : recolle les dernières bougies reçues à l'historique déjà affiché (même longueur qu'avant) ; null s'il manque des bougies entre les deux
+// V46 : recolle les dernières bougies reçues à l'historique déjà affiché ; null s'il manque des bougies entre les deux. V70 : plus rien n'est
+// coupé à gauche (chaque bougie garde son numéro, comme dans la bibliothèque graphique)
 function mergeTail(prev, tail) {
   if (!prev || !prev.length || !tail || !tail.length) return null;
   const t0 = tail[0][0];
   let i = prev.length - 1;
   while (i >= 0 && prev[i][0] > t0) i--;
   if (i < 0 || prev[i][0] !== t0) return null;                     // la première bougie reçue doit exister dans l'historique
-  const out = prev.slice(0, i).concat(tail);
-  return out.length > prev.length && prev.length >= 1500 ? out.slice(out.length - prev.length) : out;
+  return prev.slice(0, i).concat(tail);
 }
 let timer = null;
 async function poll() {
@@ -546,6 +577,8 @@ async function poll() {
     if (boot) st.boot = boot;
     st.stale = r.headers.get('X-Terminal-Stale') === '1';             // V17.1 : nouvelle version copiee, ancien programme encore lance
     d = await r.json();
+    const m2 = st.mainOpts || {};                                  // V70 : on a changé de paire ou d'unité de temps pendant la demande : cette réponse n'est plus la bonne
+    if (reqKey !== [st.symbol, st.tf, m2.gexScope || 'all', m2.gexSrc || 'all'].join('|')) return;
   }
   catch (e) { $('#status').textContent = 'terminal injoignable : redémarrage en cours, ou la fenêtre du programme est fermée'; $('#status').className = 'bad'; return; }
   try {
@@ -569,15 +602,17 @@ async function poll() {
   } catch (e) { console.error(e); $('#status').textContent = 'erreur d\'affichage : ' + e.message; $('#status').className = 'bad'; }
 }
 // unité de temps du graphique ; V28 : retenue par la vue en cours (la Heatmap garde ses 5 minutes, le Graphique son heure)
-function setTf(tf) {
+function setTf(tf, aimed) {
   if (!st.cfg || !st.cfg.tfs.includes(tf)) return;
   const changed = tf !== st.tf;
+  if (!aimed && changed) { Passe.drop(); Passe.keep(tf); }               // V70 : on regardait le passé : la même date reste au milieu de l'écran
   st.tf = tf; Desk.rememberTf(tf);
   document.querySelectorAll('#tfs button').forEach(x => x.classList.toggle('on', x.dataset.tf === tf));
   if (!changed) return;
   st.sel = null; st.data = null; st.series = null; st.vpd = null; st.bookHeat = null; st.liqMap = null; st.ind = null; document.body.classList.add('swap'); poll(); refreshAll();
 }
 function resetSymbolData() {
+  Passe.drop();
   document.body.classList.add('swap');                                   // V69 : l'ancien graphique s'efface en attendant les bougies de la nouvelle paire
   st.flow = null;
   st.sel = null; st.data = null; st.heat = null; st.liqs = null; st.an = null; st.series = null; st.vpd = null; st.key = null; st.sig = null; st.planKey = null; st.planSig = ''; st.plans = [];
@@ -593,6 +628,7 @@ function buildControls(cfg) {
     st.symbol = sel.value; st.instTab = st.symbol; st.layout = Desk.wsOf(st.symbol).layout || 'main';      // V28 : chaque instrument garde sa vue
     resetSymbolData(); Desk.apply(); applyLayout(); liveConnect(); cbConnect(); poll(); pollAnalysis(); refreshAll(); pollPrices(); pollSignals(); MTF.refresh(); TPO.refresh();
     if (st.page === 'quant' && hasMod('QUANTV')) QUANTV.refresh();
+    if (window.Controle) Controle.onSymbol();
   };
   if (st.instTab === 'PAIR' && cfg.symbols.length >= 2) Desk.wsOf(st.symbol).layout = 'pair';      // V69 : « BTC + SOL » est une vue comme les autres
   st.instTab = st.symbol;
@@ -721,7 +757,7 @@ async function pollLiqs() {
   clearTimeout(liqTimer);
   if (!needs('liq')) return;
   liqTimer = setTimeout(pollLiqs, 8000);
-  try { st.liqs = await api(`/api/liqs?symbol=${st.symbol}&hours=24`); st.version++; } catch (e) { /* rien */ }
+  try { const sym = st.symbol, r = await api(`/api/liqs?symbol=${sym}&hours=24`); if (sym === st.symbol) { st.liqs = r; st.version++; } } catch (e) { /* rien */ }
 }
 async function pollVP() {
   clearTimeout(vpTimer);
@@ -741,9 +777,9 @@ async function pollVP() {
 
 // V69 : profils de la vue Grille et dates d'ancrage des VWAP (avant : onglet VP du panneau de texte). Un clic ajoute ou retire.
 const specKey = s => s.kind === 'auto' ? 'auto' : s.kind === 'rolling' ? 'r' + s.days : s.kind === 'since' ? 's' + s.date : `p${s.period}${s.back || 0}`;
-const specText = s => s.kind === 'auto' ? 'Automatique, selon l\'unité de temps' : s.kind === 'rolling' ? `${s.days} derniers jours` : s.kind === 'since' ? `Depuis le ${s.date.split('-').reverse().join('/')}` :
+const specText = s => s.kind === 'auto' ? 'Automatique, selon l\'unité de temps' : s.kind === 'rolling' ? (s.days >= 730 ? `${Math.round(s.days / 365.25)} dernières années` : `${s.days} derniers jours`) : s.kind === 'since' ? (s.date <= '2010-07-17' ? 'Tout l\'historique' : `Depuis le ${s.date.split('-').reverse().join('/')}`) :
   ({day: ['Aujourd\'hui', 'Veille'], week: ['Semaine en cours', 'Semaine dernière'], month: ['Mois en cours', 'Mois dernier'], quarter: ['Trimestre en cours', 'Trimestre dernier'], year: ['Année en cours', 'Année dernière']}[s.period] || [s.period, s.period])[s.back ? 1 : 0] + (s.back > 1 ? ` (−${s.back})` : '');
-const VP_CHOICES = [{kind: 'auto'}, ...[7, 30, 90, 180, 365].map(days => ({kind: 'rolling', days})), ...[['week', 0], ['week', 1], ['month', 0], ['month', 1], ['quarter', 0], ['year', 0], ['year', 1]].map(([period, back]) => ({kind: 'period', period, back}))];
+const VP_CHOICES = [{kind: 'auto'}, ...[7, 30, 90, 180, 365, 730, 1460, 2920].map(days => ({kind: 'rolling', days})), {kind: 'since', date: '2010-07-17'}, ...[['week', 0], ['week', 1], ['month', 0], ['month', 1], ['quarter', 0], ['year', 0], ['year', 1]].map(([period, back]) => ({kind: 'period', period, back}))];
 async function saveVP(specs, anchors) {
   try { const r = await api('/api/vps', {specs, anchors}); if (st.vpd) { st.vpd.specs = r.specs; st.vpd.anchors = r.anchors; } await pollVP(); poll(); return true; }
   catch (e) { toast(e.message); return false; }
@@ -767,12 +803,14 @@ async function pollXProf() {
   const kinds = Panel.longKinds(st.mainOpts);
   if (!kinds.length || !needs('main')) { st.xprof = null; return; }
   xprofTimer = setTimeout(pollXProf, 60000);
-  const sym = st.symbol, key = sym + '|' + kinds.join(',');
+  // V70 : « tout l'historique » : activité relative ou dollars ; lignes égales en pourcentage quand l'échelle est logarithmique
+  const whole = kinds.includes('A') ? `&mode=${st.mainOpts.vpCount === 'usd' ? 'usd' : 'rel'}${Passe.isLog() ? '&log=1' : ''}` : '';
+  const sym = st.symbol, key = sym + '|' + kinds.join(',') + whole;
   if (pollXProf.key === key && Date.now() - pollXProf.at < 4000) return;     // même demande il y a moins de 4 s (démarrage) : inutile
   pollXProf.key = key; pollXProf.at = Date.now();
   try {
-    const r = await api(`/api/profiles?symbol=${sym}&kinds=${kinds.join(',')}`);
-    if (sym !== st.symbol || !r.ready) return;
+    const r = await api(`/api/profiles?symbol=${sym}&kinds=${kinds.join(',')}${whole}`);
+    if (sym !== st.symbol || !r.ready || pollXProf.key !== key) return;
     st.xprof = {symbol: sym, profiles: r.profiles || {}}; st.version++;
   } catch (e) { /* rien : la prochaine lecture réessaie */ }
 }
@@ -802,13 +840,13 @@ async function pollFlow() {
   flowTimer = setTimeout(pollFlow, o.dom ? 400 : 2000);
   const g = main.flowGeom(), sym = st.symbol;
   if (!g || !st.data) return;
-  const since = st.data.candles.length ? st.data.candles[0][0] * 1000 : 0;
+  const cs = st.data.candles, since = cs.length ? cs[Math.max(0, cs.length - 3000)][0] * 1000 : 0;      // V70 : pas les bougies remontées du passé (aucun ordre n'y est connu)
   try {
     const f = await api(`/api/flow?symbol=${sym}&step=${g.step}&rows=${o.dom ? g.rows : 4}&center=${g.center}&since=${since}`);
     if (sym === st.symbol) { st.flow = f; st.version++; }
   } catch (e) { /* le serveur repondra au prochain essai */ }
 }
-const fmtQty = q => q == null || isNaN(q) ? '-' : q >= 1e6 ? (q / 1e6).toFixed(1).replace('.', ',') + 'M' : q >= 1e4 ? Math.round(q / 1e3) + 'k' : q >= 1e3 ? (q / 1e3).toFixed(1).replace('.', ',') + 'k'
+const fmtQty = q => q == null || isNaN(q) ? '-' : q >= 1e9 ? (q / 1e9).toFixed(1).replace('.', ',') + 'Md' : q >= 1e6 ? (q / 1e6).toFixed(1).replace('.', ',') + 'M' : q >= 1e4 ? Math.round(q / 1e3) + 'k' : q >= 1e3 ? (q / 1e3).toFixed(1).replace('.', ',') + 'k'
   : q >= 100 ? String(Math.round(q)) : q >= 10 ? q.toFixed(1).replace('.', ',') : q >= 1 ? q.toFixed(2).replace('.', ',') : q.toFixed(3).replace('.', ',');
 const fmtUsdShort = v => v >= 1e6 ? (v / 1e6).toFixed(v >= 1e7 ? 0 : 1).replace('.', ',') + 'M' : v >= 1e3 ? Math.round(v / 1e3) + 'k' : String(Math.round(v || 0));
 // ouvre une unite de la grille multi-unites dans le graphique principal (carnet, poches, zones…)
@@ -1062,8 +1100,8 @@ async function openSettings(section) {
     document.querySelectorAll('input[name=source]').forEach(r => r.checked = r.value === s.source);
     $('#symbols').value = s.symbols.join(',');
     $('#histYears').value = String(s.historyYears || 0);
-    $('#fpDays').value = String(s.footprintDays ?? 62);
-    if ($('#sizeHistDays')) { const v = String(s.sizeHistDays ?? 180), sel = $('#sizeHistDays'); if (![...sel.options].some(o => o.value === v)) sel.add(new Option(v + ' jours', v)); sel.value = v; }
+    { const v = String(s.footprintDays ?? 15), sel = $('#fpDays'); if (![...sel.options].some(o => o.value === v)) sel.add(new Option(v + ' jours', v)); sel.value = v; }
+    if ($('#sizeHistDays')) { const v = String(s.sizeHistDays ?? 90), sel = $('#sizeHistDays'); if (![...sel.options].some(o => o.value === v)) sel.add(new Option(v + ' jours', v)); sel.value = v; }
     renderFpState(s.trades, s.source);
     $('#tgToken').value = '';
     $('#tgToken').placeholder = s.telegram.tokenHint ? `token enregistré (${s.telegram.tokenHint}) : laisse vide pour le garder` : '123456789:AA...';
@@ -1250,11 +1288,11 @@ function loop() {
 function hasMod(name) { try { return typeof window[name] !== 'undefined' || new Function('return typeof ' + name + ' !== "undefined"')(); } catch (e) { return false; } }
 // V54.3 : quand un fichier n'arrive pas, la page demande au serveur qui l'a arrêté : le serveur (il répond une erreur), le navigateur
 // (le serveur envoie le fichier mais une extension l'empêche d'arriver ou de s'exécuter) ou le serveur arrêté.
-const MOD_WHY = {}, MODS = [['QUANTV', 'qtab.js'], ['GEXV', 'gex.js'], ['Dessins', 'dessins.js'], ['Rail', 'rail.js'], ['Macro', 'macro.js'], ['Ideas', 'ideas.js'], ['Backtest', 'backtest.js']];
+const MOD_WHY = {}, MODS = [['QUANTV', 'qtab.js'], ['GEXV', 'gex.js'], ['Dessins', 'dessins.js'], ['Rail', 'rail.js'], ['Macro', 'macro.js'], ['Ideas', 'ideas.js'], ['Backtest', 'backtest.js'], ['Controle', 'controle.js']];
 const MOD_OF = Object.fromEntries(MODS.map(([g, f]) => [f, g]));
 // V69 : fichiers dont toute la page a besoin (dessin des graphiques, icônes, formes). S'il en manque un, les fichiers suivants n'ont pas pu
 // démarrer non plus : les redemander ne suffit pas. La page se recharge une fois toute seule, puis elle dit clairement ce qui manque.
-const CORE = [['LightweightCharts', 'lightweight-charts.standalone.production.js', 'vendor/'], ['VIZ', 'viz.js'], ['PaneStack', 'panes.js'], ['Panel', 'panels.js'], ['Formes', 'formes.js'], ['Desk', 'desk.js'], ['MTF', 'mtf.js'], ['TPO', 'tpo.js']];
+const CORE = [['LightweightCharts', 'lightweight-charts.standalone.production.js', 'vendor/'], ['VIZ', 'viz.js'], ['Passe', 'passe.js'], ['PaneStack', 'panes.js'], ['Panel', 'panels.js'], ['Formes', 'formes.js'], ['Desk', 'desk.js'], ['MTF', 'mtf.js'], ['TPO', 'tpo.js']];
 async function coreLost() {
   const lost = CORE.filter(([g]) => !hasMod(g)), KEY = 'lt.again';
   if (!lost.length) { try { sessionStorage.removeItem(KEY); } catch (e) { /* navigation privée */ } return false; }
@@ -1317,20 +1355,26 @@ let pxTimer = null;
 async function pollPrices() {
   clearTimeout(pxTimer);
   pxTimer = setTimeout(pollPrices, document.hidden ? 15000 : 3000);
-  try { const r = await api('/api/prices'); st.ov = {symbols: r.symbols || []}; Desk.renderTabs(); sigChip(); } catch (e) { /* le prochain passage réessaiera */ }
+  try { const r = await api('/api/prices'); st.ov = {symbols: r.symbols || []}; Desk.renderTabs(); sigChip(); if (hasMod('QUANTV')) QUANTV.prices(); } catch (e) { /* le prochain passage réessaiera */ }
 }
 // V28 : un seul témoin d'état dans l'en-tête (le détail s'ouvre d'un clic) : source, prix en direct, Telegram, niveaux
 function headStatus() {
   const src = $('#srcBadge'), tg = $('#tgBadge'), lv = $('#liveBadge'), stt = $('#status');
-  const bad = /bad/.test(stt.className) || /bad/.test(tg.className), warn = /warn/.test(lv.className) || (!lv.hidden && !/ok/.test(lv.className) && st.cfg && st.cfg.wsBase);
+  // V70 : la classe exacte. Avant, « bad » était cherché dans tout le texte et trouvé dans « badge » : la pastille était rouge même quand tout allait bien
+  const has = (el, c) => el.classList.contains(c);
+  const bad = has(stt, 'bad') || has(tg, 'bad'), warn = has(lv, 'warn') || (!lv.hidden && !has(lv, 'ok') && st.cfg && st.cfg.wsBase);
   const sim = st.cfg && st.cfg.source === 'simulated';
   const [txt, dot] = /injoignable/.test(stt.textContent) ? ['Terminal injoignable', 'bad'] : /erreur/i.test(tg.textContent) ? ['Telegram en erreur', 'bad'] : sim ? ['Données simulées', 'warn'] :
     [lv.hidden || /TEMPS/.test(lv.textContent) ? 'En direct' : /DIFF/.test(lv.textContent) ? 'Différé' : 'Prix ~1 s', bad ? 'bad' : warn ? 'warn' : 'ok'];
-  const t = $('#hStatusTxt'), d = $('#hDot');
-  if (t.textContent !== txt) t.textContent = txt;
-  if (d.className !== dot) d.className = dot;
+  // V70 : le contrôle permanent des données (controle.js) compte aussi : une source utile en retard passe la pastille à l'orange, des prix arrêtés au rouge
+  const ck = window.Controle && Controle.state(), t = $('#hStatusTxt'), d = $('#hDot'), b = $('#hStatus');
+  const say = ck && ck.state === 'bad' && dot !== 'bad' ? ck.text : txt, col = ck && ck.state === 'bad' ? 'bad' : ck && ck.state === 'warn' && dot === 'ok' ? 'warn' : dot;
+  const tip = ck ? ck.text + (ck.why ? '\n' + ck.why : '') : 'État du terminal';
+  if (t.textContent !== say) t.textContent = say;
+  if (d.className !== col) d.className = col;
+  if (b.title !== tip) b.title = tip;
 }
-$('#hStatus').onclick = e => { e.stopPropagation(); const p = $('#hStatusPop'); p.hidden = !p.hidden; };
+$('#hStatus').onclick = e => { e.stopPropagation(); const p = $('#hStatusPop'); p.hidden = !p.hidden; if (!p.hidden && window.Controle) Controle.show(); };
 document.addEventListener('click', e => { const p = $('#hStatusPop'); if (!p.hidden && !e.target.closest('.hstat')) p.hidden = true; });
 async function bootConfig() {
   const t0 = Date.now();
@@ -1366,8 +1410,8 @@ function openSymbol(sym, page) {
   loadPrefs();
   const cfg = await bootConfig();
   window.LT = {serverNow: () => Date.now() + (st.clockOff || 0), st, api, fmtP, pxDec, pxFormat, fmtPct, num, sPct, pr, edgeOf, edgeChip, TF_SEC, TF_LABEL, TF_TITLE, barStart, barEnd, leftTxt, rgba, COL_L, COL_S, byId, ladderZones, essentialZones, shownZones,
-    serverOld, LAUNCHER, OPEN_ST, shownPools, impOf, fmtQty, fmtUsdShort, pollFlow, openTf, levelColor, livePrice, placeLabels, usdFmt, biasHtml, oppOf, parisAt, select, savePrefs, syncAllTools, refreshAll, maximize, pollHeat, PER, openSymbol, setPlan, updatePlan, togglePlan, planReset, planVisible,
-    panels: () => panels, switchSymbol, applyLayout, toast, syncSoon, setTf, showErr, icons, popMenu, closePop, openRail, cbGap, explain, ageFmt, ageTxt, timeFr, showCard, openSettings, poll, pollVP, pollSignals, saveVP};
+    serverOld, LAUNCHER, OPEN_ST, shownPools, impOf, fmtQty, fmtUsdShort, pollFlow, openTf, levelColor, livePrice, change24, linePts, placeLabels, usdFmt, biasHtml, oppOf, parisAt, select, savePrefs, syncAllTools, refreshAll, maximize, pollHeat, PER, openSymbol, setPlan, updatePlan, togglePlan, planReset, planVisible,
+    panels: () => panels, switchSymbol, applyLayout, toast, syncSoon, setTf, showErr, icons, popMenu, closePop, openRail, cbGap, explain, ageFmt, ageTxt, timeFr, showCard, openSettings, poll, pollVP, pollSignals, saveVP, pollXProf};
   // V53.1 : chaque étape du démarrage est protégée : une erreur est affichée, et le chargement des données part quand même
   const step = (name, fn) => { try { fn(); } catch (e) { showErr(e, 'démarrage (' + name + ')'); } };
   if (await coreLost()) return;                                         // V69 : fichier commun absent : un nouvel essai, puis la cause
@@ -1378,6 +1422,8 @@ function openSymbol(sym, page) {
     'chargement de ' + x.file + (hasMod(MOD_OF[x.file] || '-') ? ' (réparé : rechargé)' : '')));
   step('bureau', () => Desk.init(window.LT));
   step('icônes', () => icons());
+  step('historique', () => Passe.init(window.LT));                      // V70 : bougies plus anciennes, période ou date, échelle logarithmique
+  step('contrôle des données', () => { if (window.Controle) Controle.init(window.LT); });                  // V70 : menu d'état
   step('panneau', () => { if (hasMod('Rail')) Rail.init(window.LT, $('#railBox')); else $('#railBox').innerHTML = modMissing('du panneau', 'rail.js'); });
   Object.entries(PAGE_MOD).forEach(([k, [name, box, file]]) => step(PAGES[k], () => { const m = modOf(name), el = document.getElementById(box); if (m) m.init(window.LT, el); else el.innerHTML = modMissing(PAGES[k], file); }));
   document.body.classList.toggle('theme-nuit', st.theme === 'nuit');

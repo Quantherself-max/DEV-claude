@@ -45,6 +45,21 @@ class PriceLiquidity:
         self._hc = [x[0] for x in self.highs]
         self._lc = [x[0] for x in self.lows]
         self._cache = (None, None)
+        self._beyond = None                     # V70 : plus bas et plus hauts atteints depuis chaque bougie (voir `passed`)
+
+    def passed(self, level: float, kind: str, since_ms: int, forming=None) -> bool:
+        """V70 : le prix est-il alle AU-DELA du niveau apres la bougie `since_ms` ? Ses ordres d'arret ont alors deja ete executes."""
+        b = self.b
+        if self._beyond is None:
+            lo, hi = list(b.l), list(b.h)
+            for i in range(len(lo) - 2, -1, -1):
+                lo[i], hi[i] = min(lo[i], lo[i + 1]), max(hi[i], hi[i + 1])
+            self._beyond = (lo, hi)
+        j = bisect_right(b.t, since_ms)
+        f = forming if forming is not None and forming.t > since_ms else None
+        if kind == "low":
+            return (j < len(b.t) and self._beyond[0][j] < level) or (f is not None and f.l < level)
+        return (j < len(b.t) and self._beyond[1][j] > level) or (f is not None and f.h > level)
 
     def recent_swings(self, now_ms: int, days: float = SWING_DAYS):
         """Pivots deja confirmes a now_ms et vieux de moins de `days` jours."""
@@ -87,10 +102,12 @@ class PriceLiquidity:
             j -= 1
         return None
 
-    def pools(self, price: float, atr: float, now_ms: int, ext, max_dist_pct: float = 0.10, forming=None):
+    def pools(self, price: float, atr: float, now_ms: int, ext, max_dist_pct: float = 0.10, forming=None, crossed=None):
         """Poches pres du prix. `ext` : [(nom, prix, 'low'|'high', score, instant_de_naissance_ms)] (extremes de periodes, recalcules
         a chaque appel : le plus bas du jour peut etre balaye 20 minutes apres sa creation).
-        Renvoie des dicts compatibles avec les poches OI : side ('long' = stops sous un creux), price, lo, hi, score, src, born."""
+        Renvoie des dicts compatibles avec les poches OI : side ('long' = stops sous un creux), price, lo, hi, score, src, born.
+        V70 : avec `crossed` ({nom d'un extreme de periode: deja depasse}, voir live_extremes), chaque poche dit aussi `taken` : vrai si le
+        prix a depasse TOUS ses niveaux (ses ordres d'arret sont partis). Sans lui (etudes, regles mesurees), rien ne change."""
         cand = [(p, kind, score, name, self.formed_at(p, kind, now_ms, forming) or born) for name, p, kind, score, born in ext if p]
         cand += self._swing_candidates(now_ms)
         cand = [c for c in cand if abs(c[0] / price - 1) <= max_dist_pct]
@@ -110,6 +127,8 @@ class PriceLiquidity:
                     lo, hi = (px - w, px) if kind == "low" else (px, px + w)
                     out.append({"side": "long" if kind == "low" else "short", "price": px, "lo": lo, "hi": hi, "score": score,
                                 "src": best[3] + (" (égaux)" if len(cur) > 1 else ""), "born": min(c2[4] for c2 in cur), "size": 0.0, "magnet": False})
+                    if crossed is not None:
+                        out[-1]["taken"] = all(crossed[c2[3]] if c2[3] in crossed else self.passed(c2[0], c2[1], c2[4], forming) for c2 in cur)
                 cur = [c] if c is not None else []
         return out
 
@@ -129,6 +148,25 @@ def extremes_from_trackers(tr, now_ms: int):
             out.append((f"plus bas {CUR_TXT[kind]}", a.low, "low", sc, a.start))
             out.append((f"plus haut {CUR_TXT[kind]}", a.high, "high", sc, a.start))
     return out
+
+
+def live_extremes(tr, forming, now_ms: int):
+    """V70 : les memes extremes pour l'affichage en direct, bougie d'une heure en cours comprise (elle peut ouvrir un nouveau jour ou creuser un
+    nouveau plus bas). Retourne (liste `ext` de pools(), {nom: vrai si la periode en cours a deja depasse ce niveau})."""
+    out, crossed = [], {}
+    for kind in ("D", "W", "M"):
+        s = tr[kind].snapshot(forming)
+        prev = s["prev"]
+        for side, txt, beyond in (("low", "plus bas", lambda a, b: a < b), ("high", "plus haut", lambda a, b: a > b)):
+            if prev:
+                name = f"{txt} {PREV_TXT[kind]}"
+                out.append((name, prev[side], side, SCORES[kind], now_ms))
+                crossed[name] = bool(s["n"]) and beyond(s[side], prev[side])
+            if s["n"]:
+                name = f"{txt} {CUR_TXT[kind]}"
+                out.append((name, s[side], side, SCORES[kind.lower() + "H"], s["start"]))
+                crossed[name] = False
+    return out, crossed
 
 
 def detect_sweeps(pools, b: Bars, i: int, now_ms: int, hours: float = 8.0, reclaim_bars: int = 6, eps: float = 0.0002):

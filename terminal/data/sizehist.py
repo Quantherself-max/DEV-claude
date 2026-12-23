@@ -6,7 +6,8 @@ fois, les archives quotidiennes aggTrades de Binance Vision (perpetuel ou spot),
 (achats et ventes de chaque taille, en dollars) et jette le reste : quelques Ko par jour sur le disque, mais tout le volume de l'archive a
 telecharger (estimation : plusieurs dizaines de Mo par jour pour le BTC, beaucoup moins pour le SOL).
 Les jours encore presents dans le flux a la minute (data/trades.py) sont additionnes par heure sans rien telecharger. Du plus recent au
-plus ancien : le cumul s'allonge vers le passe au fil du chargement."""
+plus ancien : le cumul s'allonge vers le passe au fil du chargement.
+V70 : les 90 derniers jours sont livres avec le terminal (data/recentpack.py) : seuls les jours d'apres sont a lire."""
 from __future__ import annotations
 import io
 import json
@@ -50,7 +51,8 @@ class SizeHistory:
     """Historique a l'heure d'une paire sur un marche. `minute` : le TradeSync du meme marche (ses jours complets sont additionnes au lieu
     d'etre telecharges) ; `days` : jours d'historique voulus (0 = rien)."""
 
-    def __init__(self, symbol: str, market: str, folder, days: int, minute=None, fetch=http_bytes, now_ms=None, pause: float = PAUSE):
+    def __init__(self, symbol: str, market: str, folder, days: int, minute=None, fetch=http_bytes, now_ms=None, pause: float = PAUSE,
+                 seed=None):
         self.symbol, self.market = symbol.upper(), market
         self.dir = Path(folder) / market / self.symbol
         self.days = max(0, int(days))
@@ -60,6 +62,7 @@ class SizeHistory:
         self.pause = pause
         self.base = VISION_SPOT if market == "spot" else VISION
         self.flow = sfm.SizeFlow(HOUR)
+        self.seed = seed                                                   # V70 : seed() -> {jour : 240 valeurs} livrées avec le terminal (data/recentpack.py)
         self.done: set[int] = set()
         self.missing: dict[int, float] = {}
         self.mb = 0.0
@@ -153,6 +156,11 @@ class SizeHistory:
 
     def load(self):
         keep = set(self.wanted_days())
+        for d, vals in (self.seed() if self.seed is not None else {}).items():
+            if d in keep:
+                self.flow.put_day(d, vals)
+                self.flow.cover(d, d + DAY)
+                self.done.add(d)
         for f in sorted(self.dir.glob("*.json")):
             try:
                 d = int(datetime.strptime(f.name[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp() * 1000)

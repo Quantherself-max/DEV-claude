@@ -22,7 +22,7 @@ import math
 from bisect import bisect_left
 from datetime import datetime, timezone
 
-from .sessionvp import fill, nice_step, nodes, spread
+from .sessionvp import fill, last_of_day, nice_step, nodes
 
 MIN = 60_000
 H = 60 * MIN
@@ -128,8 +128,8 @@ def _va(cnt, poc):
 
 
 def profile(bars, start: int, end: int, bracket_ms: int, step: float, min_single: int = MIN_SINGLE, ib_ms: int | None = None,
-            fp=None, span: int = 300_000, now=None):
-    """Profil TPO de la seance. None sans donnees. Lignes : [prix bas, nombre de lettres, lettres, volume, delta (None sans volume acheteur)]."""
+            fp=None, span: int = 300_000, now=None, past: dict | None = None):
+    """Profil TPO de la seance. None sans donnees. `past` (V70) : journées dont le volume à chaque prix est déjà connu (engine/vap.Day). Lignes : [prix bas, nombre de lettres, lettres, volume, delta (None sans volume acheteur)]."""
     br = brackets(bars, start, end, bracket_ms)
     if not br or step <= 0:
         return None
@@ -146,8 +146,13 @@ def profile(bars, start: int, end: int, bracket_ms: int, step: float, min_single
     vol, buy = [0.0] * n, [0.0] * n
     sel = [k for k in bars if start <= k.t < end]
     ex_v = 0.0
-    for k in sel:
-        if fill(k, k0, n, step, vol, buy, True, fp, span, now):          # V23 : volume et delta au prix pres quand les transactions couvrent la bougie
+    for i, k in enumerate(sel):
+        x = past.get(k.t // DAY) if past else None
+        if x is not None:
+            if last_of_day(sel, i):
+                x.add_rows(k0, n, step, vol, buy)
+            ex_v += k.v if x.x else 0.0
+        elif fill(k, k0, n, step, vol, buy, True, fp, span, now):        # V23 : volume et delta au prix pres quand les transactions couvrent la bougie
             ex_v += k.v
     has_tb = any(k.tb > 0 for k in sel)
     mid = (n - 1) / 2
@@ -398,10 +403,12 @@ def composite(profiles, step):
             "high": (k0 + n) * step, "low": k0 * step}
 
 
-def sessions(bars, kind: str, now_ms: int, n: int | None = None, rows: int | None = None, cache: dict | None = None, fp=None):
+def sessions(bars, kind: str, now_ms: int, n: int | None = None, rows: int | None = None, cache: dict | None = None, fp=None, past=None, born: int = 0):
     """Profils des n dernieres seances (en cours comprise), du plus ancien au plus recent, chacun avec ses marques ('marks') et son contexte
     (type de journee, migration de la valeur, ouverture, regle des 80 %). Pas commun a toutes les seances : la mediane de leurs amplitudes
-    divisee par `rows`. `cache` garde les seances terminees. S'y ajoutent le profil composite et les POC vierges."""
+    divisee par `rows`. `cache` garde les seances terminees. S'y ajoutent le profil composite et les POC vierges. `past(debut, fin)` (V70) :
+    journées entières de la séance dont le volume à chaque prix est déjà connu ({numéro du jour : engine/vap.Day}). `born` : premier jour de la
+    paire (son mois de cotation, commencé en cours de route, est complet)."""
     spec = KINDS[kind]
     n, rows = n or spec["n"], rows or spec["rows"]
     empty = {"kind": kind, "label": spec["label"], "ibName": spec["ibName"], "ibRange": spec["ibRange"], "step": None, "sessions": [], "composite": None, "naked": []}
@@ -414,6 +421,8 @@ def sessions(bars, kind: str, now_ms: int, n: int | None = None, rows: int | Non
     while len(starts) < back:
         starts.append(session_start(kind, starts[-1] - 1))
     starts = [s for s in reversed(starts) if session_end(kind, s) > times[0]]
+    if len(starts) > 1 and starts[0] < times[0] and times[0] > born + DAY:          # V70 : la plus ancienne commence avant les bougies : plus haut, plus bas et POC faux
+        starts = starts[1:]
     spans = []
     for s in starts:
         e = session_end(kind, s)
@@ -431,11 +440,12 @@ def sessions(bars, kind: str, now_ms: int, n: int | None = None, rows: int | Non
     span = 3_600_000 if spec["bars"] == "h1" else 300_000
     for s, e, i0, i1, r in spans:
         current = s == cur
-        exact = fp is not None and fp.complete(s, e)                      # V23 : une seance terminee devenue exacte est recalculee
+        old = past(s, e) if past is not None else None
+        exact = (fp is not None and fp.complete(s, e), len(old or ()), sum(x.x for x in (old or {}).values()))   # V23 : une seance terminee devenue exacte est recalculee
         key = (kind, s, step, "v23", exact)
         p = None if current or cache is None else cache.get(key)
         if p is None:
-            p = profile(bars[i0:i1], s, e, spec["bracket"], step, ib_ms=spec["ib"], fp=fp, span=span, now=now_ms if current else None)
+            p = profile(bars[i0:i1], s, e, spec["bracket"], step, ib_ms=spec["ib"], fp=fp, span=span, now=now_ms if current else None, past=old)
             if p is None:
                 continue
             if cache is not None and not current:

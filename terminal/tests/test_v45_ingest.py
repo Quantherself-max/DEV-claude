@@ -359,8 +359,7 @@ class HubTest(unittest.TestCase):
         self.assertEqual(s["venues"]["5m"]["venues"][0]["id"], "okx_perp")
         self.assertEqual((s["venues"]["5m"]["venues"][0]["buyUsd"], s["venues"]["5m"]["deltaUsd"]), (17590.0, 17590.0 - 50.3))
         self.assertIn("bybit_perp", hub.errors)
-        p = s["profile"]["windows"]["day"]
-        self.assertEqual((p["poc"], p["volume"], p["cover"] > 0), (100.0, 20.0, True))
+        self.assertNotIn("profile", s)                                                             # V70 : un seul profil de volume, celui du graphique
         r = s["regime"]["15m"]
         self.assertNotIn("error", r)
         self.assertIn("financement", " ".join(r["notes"]))

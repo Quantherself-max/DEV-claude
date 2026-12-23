@@ -13,12 +13,10 @@ var Rail = (() => {                                                      // rech
   const none = (t, sub) => `<div class="em">${esc(t)}${sub ? `<small>${esc(sub)}</small>` : ''}</div>`;
 
   // ---------- Marché ----------
-  function dayRange(d, an, p) {                       // plus bas et plus haut des dernières 24 heures
-    const per = LT.TF_SEC[st().tf] || 3600, t0 = LT.serverNow() / 1000 - 86400;
-    let lo = p, hi = p;
-    if (d && per <= 14400) d.candles.forEach(c => { if (c[0] >= t0) { lo = Math.min(lo, c[3]); hi = Math.max(hi, c[2]); } });
-    else ((an && an.spark) || []).slice(-24).forEach(v => { lo = Math.min(lo, v); hi = Math.max(hi, v); });
-    return [lo, hi];
+  // plus bas et plus haut des dernières 24 heures ; V70 : donnés par le serveur, les mêmes sur toutes les unités de temps
+  function dayRange(p) {
+    const S = st(), o = ((S.ov && S.ov.symbols) || []).find(x => x.symbol === S.symbol) || {};
+    return ok(o.lo24) && ok(o.hi24) ? [Math.min(p, o.lo24), Math.max(p, o.hi24)] : [p, p];
   }
   // les quatre chiffres qui disent qui tient le marché ; le mot dit le sens, la couleur ne fait que l'appuyer
   function pulse(c) {
@@ -41,7 +39,7 @@ var Rail = (() => {                                                      // rech
   function market() {
     const S = st(), d = S.data, an = S.an && S.an.symbol === S.symbol ? S.an : null, p = price();
     if (!d || p == null) return head(`${esc(base(S.symbol))} / USDT`) + VIZ.load('Lecture du marché…');
-    const [lo, hi] = dayRange(d, an, p), ch = an ? an.change24 : (((S.ov && S.ov.symbols) || []).find(x => x.symbol === S.symbol) || {}).change24, c = an ? an.context || {} : {}, g = LT.cbGap && LT.cbGap();
+    const [lo, hi] = dayRange(p), ch = LT.change24(S.symbol), c = an ? an.context || {} : {}, g = LT.cbGap && LT.cbGap();
     const up = an && an.macro && (an.macro.upcoming || []).find(e => e.t > Date.now() && e.impact >= 2);
     return head(`${esc(base(S.symbol))} / USDT`, `<span class="muted small">perpétuel Binance</span>`) +
       `<div class="mk"><div><div class="big" data-big>${LT.fmtP(p)}</div>${ok(ch) ? `<span class="tg ${ch >= 0 ? 'up' : 'dn'}">${ch >= 0 ? '▲' : '▼'} ${num(Math.abs(ch), 2)} % en 24 h</span>` : ''}</div>${an ? VIZ.spark(an.spark.slice(-25), {w: 118, h: 46}) : ''}</div>` +
