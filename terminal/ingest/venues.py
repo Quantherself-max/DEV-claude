@@ -18,8 +18,13 @@ Deribit (www.deribit.com/api/v2/public)
   option_chain      les deux réunis en lignes pour quant.options
   ticker            ticker                         grecques publiées par Deribit (contrôle de nos formules)
   index_price       get_index_price
+  past_trades       les échanges d'options des jours passés (V71, history.deribit.com) ; option_past : ceux d'une seule option
+  settlements       prix de règlement des échéances passées ; dvol : indice de volatilité, jour par jour depuis mars 2021
 Chaque réponse qui porte un code d'erreur (retCode, code, error) lève IngestError : jamais de liste vide silencieuse."""
 from __future__ import annotations
+import calendar
+import threading
+import time
 from decimal import Decimal
 
 from quant.num import D, to_ms, units
@@ -28,6 +33,7 @@ from .core import HttpClient, IngestError, need
 BYBIT = "https://api.bybit.com"
 OKX = "https://www.okx.com"
 DERIBIT = "https://www.deribit.com"
+DERIBIT_PAST = "https://history.deribit.com"                             # V71 : échanges de plus de 24 heures (l'adresse habituelle les oublie), sans clé
 OKX_CT = {"BTC-USDT-SWAP": "0.01", "ETH-USDT-SWAP": "0.1", "SOL-USDT-SWAP": "1"}       # taille d'un contrat en pièces (documentation OKX)
 
 
@@ -144,12 +150,19 @@ def okx_mmr(contracts, tiers: list) -> Decimal:
 # =====================================================================================================
 #  Deribit
 # =====================================================================================================
-class Deribit:
-    def __init__(self, http: HttpClient | None = None):
-        self.http = http or HttpClient("Deribit", DERIBIT, rate=5.0, burst=10.0)
+BOOK = ("instrument_name", "open_interest", "mark_iv", "underlying_price", "estimated_delivery_price", "mark_price", "volume")
 
-    def _call(self, method: str, params: dict, ttl: float = 0.0, retries: int | None = None):
-        r = self.http.get(f"/api/v2/public/{method}", params, ttl=ttl, retries=retries)
+
+class Deribit:
+    def __init__(self, http: HttpClient | None = None, past: HttpClient | None = None):
+        self.http = http or HttpClient("Deribit", DERIBIT, rate=5.0, burst=10.0)
+        self.past = past or (self.http if http is not None else HttpClient("Deribit (archives)", DERIBIT_PAST, rate=2.0, burst=3.0, timeout=60.0, retries=3))
+        self.page = 10_000                                               # échanges par page d'archives (1 000 si le serveur refuse plus)
+        self._books: dict = {}
+        self._locks: dict = {}
+
+    def _call(self, method: str, params: dict, ttl: float = 0.0, retries: int | None = None, http: HttpClient | None = None, floats: bool = False):
+        r = (http or self.http).get(f"/api/v2/public/{method}", params, ttl=ttl, retries=retries, floats=floats)
         if not isinstance(r, dict) or "result" not in r:
             err = r.get("error") if isinstance(r, dict) else None
             raise IngestError(f"Deribit {method} : {err or 'réponse inattendue'}", "format")
@@ -171,13 +184,26 @@ class Deribit:
             raise IngestError(f"Deribit {kind} {currency} : aucune ligne", "format")
         return res, (to_ms(us) if us else None)
 
+    def book(self, currency: str = "BTC", kind: str = "option", max_age: float = 0.0) -> tuple:
+        """V71 : la même chose, partagée : une réponse reçue il y a moins de `max_age` secondes est rendue telle quelle. Le gamma, la page Quant et le
+        flux d'options lisaient chacun le carnet entier de leur côté."""
+        key = (currency, kind)
+        with self._locks.setdefault(key, threading.Lock()):
+            hit = self._books.get(key)
+            if hit is None or time.monotonic() - hit[2] > max_age:
+                rows, t = self.book_summary(currency, kind)
+                if kind == "option":                                      # gardé jusqu'à la prochaine lecture : seulement les champs dont le terminal se sert
+                    rows = [{k: s[k] for k in BOOK if k in s} for s in rows]
+                hit = self._books[key] = (rows, t, time.monotonic())
+            return hit[0], hit[1]
+
     def option_chain(self, currency: str = "BTC") -> dict:
         """Chaîne complète : {"t": heure serveur, "index": prix de l'indice, "rows": [...]}. Chaque ligne : name, strike, kind, expiry,
         oi (pièces), iv (fraction), f (prix à terme de l'échéance), mark (prime en pièces), size ; en FLOTTANTS pour le modèle de Black
         (voir quant.options), sauf oiText (texte exact de l'intérêt ouvert). Les options sans intérêt ouvert sont gardées (le sourire de
         volatilité en a besoin) ; celles sans volatilité ou sans prix à terme sont écartées et comptées dans `skipped`."""
         inst = self.instruments(currency, "option")
-        res, t = self.book_summary(currency, "option")
+        res, t = self.book(currency, "option", max_age=240.0)
         rows, skipped, index = [], 0, None
         for s in res:
             i = inst.get(s.get("instrument_name"))
@@ -200,10 +226,66 @@ class Deribit:
         """V51 : une page de transactions d'options, de la plus ancienne à la plus récente : (transactions brutes, il en reste). Une journée
         de BTC fait environ 13 pages (4 Mo)."""
         res, _ = self._call("get_last_trades_by_currency_and_time", {"currency": currency, "kind": "option", "start_timestamp": int(start_ms),
-                                                                      "end_timestamp": int(end_ms), "count": count, "sorting": "asc"}, retries=2)
+                                                                      "end_timestamp": int(end_ms), "count": count, "sorting": "asc"}, retries=2, floats=True)
+        return self._trades(res)
+
+    @staticmethod
+    def _trades(res) -> tuple:
         if not isinstance(res, dict) or not isinstance(res.get("trades"), list):
             raise IngestError("Deribit : transactions d'options illisibles", "format")
         return res["trades"], bool(res.get("has_more"))
+
+    def _past(self, method: str, params: dict) -> tuple:
+        """Une page d'archives. Si l'adresse des archives est injoignable, l'adresse habituelle est essayée avec sa demande d'historique."""
+        for n in sorted({self.page, 1000}, reverse=True):
+            try:
+                res, _ = self._call(method, {**params, "count": n, "sorting": "asc", "include_old": "true"}, http=self.past, floats=True)
+                self.page = n
+                return self._trades(res)
+            except IngestError as e:
+                if e.status == 400 and n > 1000:                         # page trop grande pour ce serveur
+                    continue
+                if e.kind in ("network", "blocked") and self.past is not self.http:
+                    res, _ = self._call(method, {**params, "count": 1000, "sorting": "asc", "historical": "true"}, retries=1, floats=True)
+                    return self._trades(res)
+                raise
+        raise IngestError("Deribit : archives refusées", "http")
+
+    def past_trades(self, currency: str, start_ms: int, end_ms: int) -> tuple:
+        """V71 : échanges d'options d'une période passée, du plus ancien au plus récent : (échanges bruts, il en reste)."""
+        return self._past("get_last_trades_by_currency_and_time", {"currency": currency, "kind": "option", "start_timestamp": int(start_ms), "end_timestamp": int(end_ms)})
+
+    def option_past(self, name: str, start_seq: int, end_seq: int) -> tuple:
+        """V71 : échanges d'une option, par numéro de suite."""
+        return self._past("get_last_trades_by_instrument", {"instrument_name": name, "start_seq": int(start_seq), "end_seq": int(end_seq)})
+
+    def settlements(self, index: str = "btc_usd", count: int = 60) -> dict:
+        """V71 : {heure de l'échéance (08:00 UTC) : prix de règlement} des dernières échéances."""
+        res, _ = self._call("get_delivery_prices", {"index_name": index, "offset": 0, "count": count}, retries=2)
+        out = {}
+        for x in (res or {}).get("data") or []:
+            try:
+                out[calendar.timegm(time.strptime(x["date"], "%Y-%m-%d")) * 1000 + 8 * 3_600_000] = float(x["delivery_price"])
+            except (KeyError, TypeError, ValueError):
+                continue
+        if not out:
+            raise IngestError("Deribit : prix de règlement illisibles", "format")
+        return out
+
+    def dvol(self, currency: str, start_ms: int, end_ms: int, resolution: str = "1D") -> list:
+        """V71 : indice de volatilité : [[heure d'ouverture, ouverture, haut, bas, clôture]], du plus ancien au plus récent."""
+        rows: dict = {}
+        for _ in range(12):
+            res, _ = self._call("get_volatility_index_data", {"currency": currency, "start_timestamp": int(start_ms), "end_timestamp": int(end_ms), "resolution": resolution},
+                                retries=2, floats=True)
+            if not isinstance(res, dict) or not isinstance(res.get("data"), list):
+                raise IngestError("Deribit : indice de volatilité illisible", "format")
+            rows.update({int(r[0]): r for r in res["data"] if len(r) >= 5})
+            nxt = res.get("continuation")
+            if not nxt or not res["data"] or int(nxt) <= start_ms or int(nxt) >= end_ms:
+                break
+            end_ms = int(nxt)
+        return [rows[k] for k in sorted(rows)]
 
     def ticker(self, name: str) -> dict:
         res, us = self._call("ticker", {"instrument_name": name}, retries=2)

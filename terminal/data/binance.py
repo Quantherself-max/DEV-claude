@@ -10,7 +10,7 @@ import urllib.parse
 import urllib.request
 
 from engine.atr import Candle, INTERVAL_MS
-from . import listing
+from . import listing, net
 from .base import DataError, Source
 
 FAPI = "https://fapi.binance.com"
@@ -38,11 +38,11 @@ class BinanceSource(Source):
             raise DataError(f"pause demandée par le serveur (trop de requêtes) : reprise dans {int(left) + 1} s ({srv.split('//')[-1]})")
         for attempt in range(retries):
             try:
-                req = urllib.request.Request(url, headers={"User-Agent": "liq-terminal/1.0"})
+                req = urllib.request.Request(url, headers={"User-Agent": "liq-terminal/1.0", **net.ACCEPT})
                 with urllib.request.urlopen(req, timeout=timeout or self.timeout) as r:
-                    return json.loads(r.read().decode("utf-8"))
+                    return json.loads(net.body(r).decode("utf-8"))
             except urllib.error.HTTPError as e:
-                body = e.read().decode("utf-8", "replace")[:200]
+                body = net.error_text(e)
                 if e.code in (429, 418):
                     # V46 : « trop de requetes » (429) ou adresse bannie (418). Reessayer tout de suite aggrave le blocage (Binance
                     # allonge le bannissement) : on arrete d'appeler ce serveur pendant la duree qu'il annonce (sinon 60 s / 120 s).

@@ -125,11 +125,17 @@ class TerminalTools:
                  "financement (pour 8 heures) sur Binance, Bybit, OKX, et pour le BTC le CVD par bourse et le réseau Bitcoin. Le moteur démarre à la première "
                  "demande : l'historique de 24 heures peut prendre une minute.",
                  {"paire": S}, ["paire"]),
-            tool("options_btc", "Options BTC de Deribit : exposition gamma, bascule du gamma, murs de calls et de puts, max pain par échéance, "
-                 "volatilité implicite et skew ; les baleines des 24 dernières heures (ordres au-dessus du seuil, avec stratégie, prime, delta et "
-                 "vega nets) ; les variations de l'intérêt ouvert de chaque option sur 24 heures (accumulations et réductions).",
-                 {"seuil_baleines_usd": {"type": "number", "description": "Notionnel minimal d'une baleine en dollars (1000000, 5000000 ou 10000000)"}},
-                 []),
+            tool("options_btc", "Flux d'options du Bitcoin (page Options), lu échange par échange chez Deribit. « flux » : de quel côté penchent les paris, "
+                 "ce qui pèse, achète-t-on du mouvement, et ce flux annonce-t-il la suite (mesuré). « paris » : les plus gros ordres (stratégie, prime, "
+                 "ce qu'il faut pour gagner, gain du moment) et leur bilan. « niveaux » : où les vendeurs d'options freinent ou accélèrent le prix, avec "
+                 "leurs positions MESURÉES quand elles sont connues. « amplitude » : fourchettes attendues, chances de toucher chaque prix (corrigées par "
+                 "ce qui est arrivé depuis 2021), prix de la peur. « echeances » : ce qui expire, max pain. Avec `prix` et `avant_le` : les chances de "
+                 "toucher CE prix avant cette date.",
+                 {"parties": {"type": "array", "items": {"type": "string", "enum": ["flux", "paris", "niveaux", "amplitude", "echeances"]},
+                              "description": "Parties voulues (flux et niveaux par défaut)"},
+                  "heures": {"type": "integer", "enum": [4, 24, 72, 168, 720], "description": "Fenêtre du flux et des paris, en heures (24 par défaut)"},
+                  "prix": {"type": "number", "description": "Prix du Bitcoin en dollars dont on veut les chances d'être touché (facultatif)"},
+                  "avant_le": {"type": "string", "description": "Date AAAA-MM-JJ, avec `prix` (facultatif)"}}, []),
             tool("liquidations", "Liquidations : réelles sur 1, 4 et 24 heures pour la paire (longs et shorts, plus grosses), liquidations du BTC "
                  "par bourse sur 6, 12, 24 et 48 heures avec les gros ordres exécutés, et la carte des liquidations estimée (où des positions à "
                  "levier seraient liquidées au-dessus et en dessous du prix, en dollars).",
@@ -148,8 +154,8 @@ class TerminalTools:
             tool("strategie_et_regime", "Mesures historiques d'une paire : stratégie VWAP de l'utilisateur (rebonds et clôtures sur VWAP et VWAP "
                  "ancrés), régime de marché, et ce que le backtest valide ou non.",
                  {"paire": S}, ["paire"]),
-            tool("gamma_options", "Onglet GEX : profil du gamma des options BTC par strike (Deribit, Bybit, OKX), murs, bascule, plus fort gamma, "
-                 "mouvement attendu, échéances."),
+            tool("gamma_options", "Vue Gamma : effet des vendeurs d'options sur le prix du BTC, strike par strike : plafond, plancher, accélérateur, bascule, "
+                 "mouvement attendu, échéances. `measured` vrai : positions mesurées sur les échanges ; faux : convention habituelle (supposée)."),
             tool("controle_des_donnees", "Contrôle permanent des données du terminal pour une paire : chaque source (bougies, transactions, intérêt "
                  "ouvert, funding, options, macro, historique) est-elle à jour, et les chiffres recoupés par deux chemins sont-ils justes ? À lire quand "
                  "l'utilisateur doute d'un chiffre, demande si les données sont à jour, ou quand un autre outil rend une valeur surprenante.",
@@ -173,13 +179,16 @@ class TerminalTools:
     def label(self, name: str, args: dict) -> str:
         """Ce que l'outil a lu, en clair (pour la page)."""
         names = {"niveaux_et_zones": "niveaux et zones", "bougies": "bougies", "profils_volume": "profils de volume", "tpo": "TPO",
-                 "quant": "Quant", "options_btc": "options BTC et baleines", "liquidations": "liquidations", "flux_par_taille": "flux par taille",
+                 "quant": "Quant", "options_btc": "flux d'options", "liquidations": "liquidations", "flux_par_taille": "flux par taille",
                  "idees_et_signaux": "idées de trade", "macro": "macro", "divergences": "divergences", "strategie_et_regime": "stratégie et régime",
                  "gamma_options": "gamma des options", "controle_des_donnees": "contrôle des données", "web_search": "recherche web"}
         a = args or {}
         bits = [str(a[k]).replace("USDT", "") for k in ("paire", "unite", "seance", "periode") if a.get(k)]
-        if a.get("periodes"):
-            bits.append("+".join(a["periodes"]))
+        for k in ("periodes", "parties"):
+            if a.get(k):
+                bits.append("+".join(a[k]))
+        if a.get("prix"):
+            bits.append(f"{float(a['prix']):,.0f} $".replace(",", " "))
         if a.get("nombre"):
             bits.append(f"{a['nombre']} bougies")
         if a.get("query"):
@@ -278,7 +287,86 @@ class TerminalTools:
             s["note"] = "moteur en démarrage : les fenêtres longues peuvent être incomplètes (voir « cover »)"
         return dump(s, cap=10)
 
-    def t_options_btc(self, seuil_baleines_usd=5_000_000):
+    def t_options_btc(self, parties=None, heures=24, prix=None, avant_le=None):
+        """V71 : la page Options, condensée ; sans elle (flux coupé), l'ancien résumé de la chaîne d'options."""
+        v = getattr(self.app, "options", None)
+        if v is None:
+            return self._options_old()
+        v.f.touch()
+        st, now, h = v.state(), v.desk.now_ms(), heures if heures in (4, 24, 72, 168, 720) else 24
+        if not st["ready"]:
+            return dump({"erreur": st["error"] or "première lecture des options en cours, réessaie dans une minute"})
+        out = {"bitcoin": st["spot"], "carnet_lu": st["chainT"], "echanges_lus_jusqu_a": st["tradeT"], "erreur_de_lecture": st["error"]}
+        if prix:
+            end = int(datetime.strptime(str(avant_le)[:10], "%Y-%m-%d").replace(tzinfo=PARIS).timestamp() * 1000) + DAY - 60_000 if avant_le else now + 7 * DAY
+            x = v.touch(float(prix), end)
+            out["chances_de_toucher"] = {"erreur": x["error"]} if x.get("error") else {
+                "prix": x["price"], "avant": x["t"], "en_vrai_depuis_2021_pct": 100 * x["lived"], "annonce_par_les_options_pct": 100 * x["touch"],
+                f"finir_{'au-dessus' if x['up'] else 'en dessous'}_a_cette_date_pct": 100 * x["end"]}
+        for part in dict.fromkeys(parties or ([] if prix else ["flux", "niveaux"])):
+            f = {"flux": self._opt_flux, "paris": self._opt_paris, "niveaux": self._opt_niveaux, "amplitude": self._opt_amplitude, "echeances": self._opt_echeances}.get(part)
+            if f:
+                out[part] = f(v, h) or {"erreur": "pas encore lu"}
+        return dump(out, cap=30)
+
+    @staticmethod
+    def _opt_flux(v, h):
+        d = v.flux(h)
+        if not d["n"]:
+            return None
+        cb, cs, pb, ps = d["prem"]
+        J = ("moins de 2 jours", "2 à 10 jours", "10 à 45 jours", "plus de 45 jours")
+        words = {0: "équilibré", 1: "légèrement", 2: "nettement", 3: "très nettement"}
+        return {"fenetre_heures": h, "part_lue": d["cover"], "echanges": d["n"], "penchant": words[d["level"]] + ("" if not d["dir"] else " à la hausse" if d["dir"] > 0 else " à la baisse"),
+                "paris_hausse_usd_de_delta": d["up"], "paris_baisse_usd_de_delta": d["down"], "plus_desequilibre_que_pct_des_periodes_passees": f"pas assez de passé : {int(d['usualDays'])} jours lus, il en faut {d['needDays']}" if d["rank"] is None else int(100 * d["rank"] + 1e-9),
+                "jours_de_passe_compares": d["usualDays"],
+                "primes_usd": {"calls achetés": cb, "calls vendus": cs, "puts achetés": pb, "puts vendus": ps}, "hausse_moins_baisse_par_echeance": dict(zip(J, d["tenors"])),
+                "blocs_negocies": d["blocks"], "carnet_public": d["screen"], "vega_net_usd": d["vega"], "lecture_vega": "positif : les pressés achètent du mouvement ; négatif : ils le vendent",
+                "ce_qui_pese_le_plus": [{"ordre": w["title"], "delta_usd": w["delta"], "heure": w["t"], "bloc": w["block"]} for w in d["why"]],
+                "ce_flux_annonce_t_il_la_suite": [f"{s['window']} h plus tard : " + (f"pas encore assez de jours lus ({s['days']} sur {s['need']:.0f})" if not s["ready"] else
+                                                  f"même sens que le flux dans {100 * s['hit']:.0f} % des cas ; le hasard donne {100 * s['lo']:.0f} à {100 * s['hi']:.0f} % : "
+                                                  + {"annonce": "il annonce", "inverse": "il annonce l'inverse", "rien": "il n'annonce rien"}[s["verdict"]]) for s in d["study"]]}
+
+    @staticmethod
+    def _opt_paris(v, h):
+        d, lean = v.paris(h), {"up": "à la hausse", "down": "à la baisse", "move": "grand mouvement", "calm": "calme"}
+        oc = {1: "ouvre une position", -1: "ferme une position"}
+        return {"fenetre_heures": h, "gros_ordres": d["count"], "les_plus_gros": [
+            {"heure": o["t"], "ordre": o["title"], "pari": lean.get(o["lean"]), "prime_nette_usd": o["prem"], "prime_echangee_usd": o["gross"], "gagne": o["need"], "echeance": o["exp"],
+             "gain_du_moment_usd": o["gain"], "termine": o["done"], "bloc": o["block"], "couvert": o["hedged"], "position": oc.get(o["oc"])} for o in d["orders"][:12]],
+            "bilan_30_jours": d["past"] and {"jours_lus": d["past"]["days"], "paris": d["past"]["n"], "gagnants": d["past"]["win"], "gain_total_usd": d["past"]["gain"], "primes_usd": d["past"]["paid"],
+                                             "par_sens [nombre, gagnants, gain]": {lean.get(k, k): x for k, x in d["past"]["lean"].items()}}}
+
+    @staticmethod
+    def _opt_niveaux(v, h):
+        d = v.niveaux()
+        if not d:
+            return None
+        x, u, near = d["real"] if d["measured"] else d["usual"], d["usual"], lambda L: [s for s in L if abs(s / d["spot"] - 1) <= 0.15]
+        return {"positions": f"mesurées sur les échanges ({100 * d['known']:.0f} % du poids connu)" if d["measured"] else f"supposées (convention habituelle ; {100 * d['known']:.0f} % seulement est mesuré)",
+                "effet_au_prix_actuel": "freinent" if x["total"] >= 0 else "accélèrent", "usd_a_echanger_pour_1_pct": x["total"], "bascule": x["flip"], "freins": near(x["brakes"]), "accelerateurs": near(x["accels"]),
+                "si_le_prix_bouge [usd, + achètent, - vendent]": {f"+{f['pct']} %": f["up"] for f in x["flows"]} | {f"-{f['pct']} %": f["down"] for f in x["flows"]},
+                "ce_que_dit_le_calcul_le_plus_repandu": "freinent" if u["total"] >= 0 else "accélèrent", "etf_blackrock_interet_ouvert_btc": (d.get("ibit") or {}).get("oi"), "deribit_interet_ouvert_btc": (d.get("ibit") or {}).get("deribit"),
+                "limite": "effet calculé ; sur les données testées, il n'a pas prouvé à lui seul qu'il fait bouger le prix"}
+
+    @staticmethod
+    def _opt_amplitude(v, h):
+        d = v.amplitude()
+        if not d:
+            return None
+        return {"fourchettes_8_chances_sur_10": {f"{n} j": [r[0], r[3]] for n, r in d["ranges"].items()}, "une_chance_sur_deux": {f"{n} j": [r[1], r[2]] for n, r in d["ranges"].items()},
+                "en_vrai_depuis_2021": {f"{n} j": f"le prix a fini {x[3]} fois sur 100 dans la fourchette de 8 sur 10 ({x[0]} jours testés)" for n, x in d["held"].items()},
+                "chances_de_toucher_pct": {"dates": d["dates"], "prix": {str(k): [round(100 * c[1]) for c in row] for k, row in d["grid"]}},
+                "volatilite_30_jours_pct": d["iv30"], "bitcoin_reel_30_jours_pct": d["real30"], "rang_sur_un_an_pct": d["dvol"] and round(100 * d["dvol"]["rank"]),
+                "prix_de_la_peur": {"put_a_moins_10_pct_usd": d["fear"].get("put"), "call_a_plus_10_pct_usd": d["fear"].get("call"), "rapport": d["fear"].get("ratio"), "rapport_normal": d["fear"].get("fair")}}
+
+    @staticmethod
+    def _opt_echeances(v, h):
+        d = v.echeances()
+        return d and {"liste": [{"date": e["t"], "usd": e["usd"], "calls_btc": e["calls"], "puts_btc": e["puts"], "max_pain": e["pain"], "part_de_l_effet_pct": round(100 * e["share"])} for e in d["list"][:12]],
+                      "max_pain": f"le prix s'en est rapproché {d['pain']['24'][0]} fois sur {d['pain']['24'][1]} la veille des échéances mesurées : pile ou face"}
+
+    def _options_old(self, seuil_baleines_usd=5_000_000):
         hub = getattr(self.app, "quant", None)
         if hub is None:
             return dump({"erreur": "options indisponibles (données simulées ou TERMINAL_QUANT=0)"})

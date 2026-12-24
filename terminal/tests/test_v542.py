@@ -28,7 +28,7 @@ class LoadGuardTest(unittest.TestCase):
                   "if (hasMod('Rail')) Rail.init(window.LT, $('#railBox')); else $('#railBox').innerHTML = modMissing('du panneau', 'rail.js');",
                   "(window.__early || []).forEach(", "Ctrl + F5", "Cmd + Maj + R"):
             self.assertIn(s, app, s)
-        mods = {"QUANTV": "qtab.js", "GEXV": "gex.js", "Rail": "rail.js", "Macro": "macro.js", "Ideas": "ideas.js", "Backtest": "backtest.js"}
+        mods = {"QUANTV": "qtab.js", "GEXV": "gex.js", "Rail": "rail.js", "Opt": "options.js", "Macro": "macro.js", "Ideas": "ideas.js", "Backtest": "backtest.js"}
         for name, f in mods.items():
             self.assertIn(f"['{name}', '{f}']", app, name)                                                                                      # fichier redemandé s'il n'est pas arrivé
             self.assertRegex(read(f), rf"(?m)^var {name} = \(\(\) => \{{")                                                                        # rechargeable : une seconde exécution reste possible

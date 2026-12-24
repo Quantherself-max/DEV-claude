@@ -147,8 +147,11 @@ class PageTest(unittest.TestCase):
         js = read("qtab.js")
         for s in ("Qui achète, où est le levier, que font les gros", '<h2 class="sec">Le levier <small>', '<h2 class="sec">Les gros acteurs <small>', "Pression du marché", "Prix et achats nets",
                   "Positions ouvertes", "De quel côté est la foule ?", "Qui ouvre, qui ferme ?", "Positions fermées de force", "Positions menacées",
-                  "Achats de calls", "Ventes de calls", "Achats de puts", "Ventes de puts", "Funding maintenant"):
+                  "Funding maintenant"):
             self.assertIn(s, js, s)
+        opt = read("options.js")                                          # V71 : les quatre familles d'options sur leur page
+        for s in ("Calls achetés", "Calls vendus", "Puts achetés", "Puts vendus"):
+            self.assertIn(s, opt, s)
         css = read("style.css")
         for s in (".qcol{", ".qfill{", ".qh{", ".qcr{", ".qx{", ".qmore"):
             self.assertIn(s, css, s)

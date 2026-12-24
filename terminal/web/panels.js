@@ -783,11 +783,11 @@ class Panel {
     const b = r[i], key = [b.time, b.high, b.low, b.close, this.host.clientWidth > 700, r.length].join('|');
     if (key === this.ohKey) return;
     this.ohKey = key;
-    const f = LT.fmtP, ref = i ? r[i - 1].close : b.open, ch = (b.close / ref - 1) * 100, up = b.close >= ref, cs = LT.st.data ? LT.st.data.candles : [];
+    const f = LT.fmtP, ref = i ? r[i - 1].close : b.open, ch = (b.close / ref - 1) * 100, cs = LT.st.data ? LT.st.data.candles : [];
     const j = Passe.lower(cs, b.time), v = j < cs.length && cs[j][0] === b.time ? cs[j][5] : null;      // V70 : cherché par son heure (avant : perdu après quelques bougies)
     const src = this.host.querySelector('.lg-src'), from = Passe.source(b.time);                      // V70 : la bourse d'où vient la bougie pointée
     if (src && src.textContent !== from) { src.textContent = from; src.classList.toggle('old', from !== 'Binance'); }
-    el.innerHTML = (this.host.clientWidth > 700 ? `<i>O</i>${f(b.open)}<i>H</i>${f(b.high)}<i>B</i>${f(b.low)}<i>C</i>` : '') + `${f(b.close)}<b class="${up ? 'up' : 'dn'}">${ch >= 0 ? '+' : '−'}${LT.num(Math.abs(ch))} %</b>` + (v != null && this.host.clientWidth > 820 ? `<i>Vol</i>${LT.fmtQty(v)}` : '');
+    el.innerHTML = (this.host.clientWidth > 700 ? `<i>O</i>${f(b.open)}<i>H</i>${f(b.high)}<i>B</i>${f(b.low)}<i>C</i>` : '') + `${f(b.close)}<b class="${ch >= 0.005 ? 'up' : ch <= -0.005 ? 'dn' : ''}">${ch >= 0.005 ? '+' : ch <= -0.005 ? '−' : ''}${LT.num(Math.abs(ch))} %</b>` + (v != null && this.host.clientWidth > 820 ? `<i>Vol</i>${LT.fmtQty(v)}` : '');
   }
   // compte a rebours de la bougie en cours, sous l'etiquette du prix (comme TradingView) : hh:mm:ss, ou mm:ss sous une heure
   countdown() {
@@ -870,7 +870,7 @@ class Panel {
     const o = LT.st.mainOpts || {};
     if (this.kind !== 'main') return [];
     const sm = o.sizeMkt || 'both';                                          // V39 : flux par taille d'ordre, une fenêtre par marché
-    const ks = ['delta', 'dspot', 'cvd', 'oi', 'liq', 'fund'].filter(k => o[k]).concat(o.sizes ? ['szs', 'szp'].filter(k => sm === 'both' || sm === (k === 'szs' ? 'spot' : 'perp')) : []);   // V55 : ordre d'origine comme TradingView
+    const ks = ['delta', 'dspot', 'cvd', 'oi', 'liq', 'fund', 'optf'].filter(k => o[k]).concat(o.sizes ? ['szs', 'szp'].filter(k => sm === 'both' || sm === (k === 'szs' ? 'spot' : 'perp')) : []);   // V55 : ordre d'origine comme TradingView
     const ord = typeof Desk !== 'undefined' && Desk.paneCfg ? Desk.paneCfg().order : [];     // V53 : l'ordre choisi avec ▲ ▼
     const rank = k => { const i = ord.indexOf(k); return i < 0 ? 100 + ks.indexOf(k) : i; };
     return ks.sort((a, b) => rank(a) - rank(b));
@@ -903,6 +903,7 @@ class Panel {
   // montant court et signé : 1,2 k · 3,4 M · 1,25 Md
   static big(v, sign = true) {
     if (v == null || isNaN(v)) return '-';
+    if (!v) return '0';                                                    // V71 : « +0,00 $ » n'apprend rien de plus que « 0 $ »
     const x = Math.abs(v), sg = sign ? (v >= 0 ? '+' : '−') : (v < 0 ? '−' : ''), f = (n, d) => n.toFixed(d).replace('.', ',');
     const t = x >= 1e9 ? f(x / 1e9, 2) + ' Md' : x >= 1e6 ? f(x / 1e6, x >= 1e8 ? 0 : 1) + ' M' : x >= 1e4 ? f(x / 1e3, 0) + ' k' : x >= 1e3 ? f(x / 1e3, 1) + ' k' : x >= 10 ? f(x, 0) : f(x, 2);
     return sg + t;
@@ -933,7 +934,7 @@ class Panel {
   static get SUB_DN() { return '#f2415a'; }
   static get CVD_PERP() { return '#9887ef'; }                               // V69 : perpétuels violet, comptant ambre, partout
   static get CVD_SPOT() { return '#d28e05'; }
-  static get IND_PANES() { return ['oi', 'delta', 'dspot', 'cvd', 'liq', 'fund']; }
+  static get IND_PANES() { return ['oi', 'delta', 'dspot', 'cvd', 'liq', 'fund', 'optf']; }
   static get VERY_UP() { return '#2ee6c8'; }
   static get VERY_DN() { return '#ff5d73'; }
   deltaInfo(I) {                                                           // mémoire : force de chaque bougie et volume par heure
@@ -948,6 +949,18 @@ class Panel {
     const key = [I.symbol, I.tf, SV.length, I.times[I.times.length - 1], SV[L], usd].join('|');
     if (this._si && this._si.key === key) return this._si;
     return (this._si = {key, SV, pw: Panel.deltaPower(SV)});
+  }
+  optInfo(I) {                                                             // V71 : force du flux d'options de chaque bougie, et son cumul (depuis le début, ou de chaque jour)
+    const V = I.optNet || [], L = V.length - 1, day = (LT.st.mainOpts || {}).optMode === 'cumD' && (LT.TF_SEC[I.tf] || 0) < 86400;
+    const key = [I.symbol, I.tf, V.length, I.times[L], V[L], V[L - 1], I.optT, day].join('|');
+    if (this._oi2 && this._oi2.key === key) return this._oi2;
+    let run = 0, prev = null, on = false;
+    const cum = I.times.map((tm, i) => {
+      if (day) { const k = LT.barStart(tm, '1d'); if (prev !== null && k !== prev) run = 0; prev = k; }
+      if (V[i] != null) { run += V[i]; on = true; }
+      return on ? run : null;
+    });
+    return (this._oi2 = {key, pw: Panel.deltaPower(V), cum});
   }
   static cvdLine(I, vals) {
     const rs = Panel.cvdReset(I);
@@ -991,16 +1004,17 @@ class Panel {
     // V55 : une fenêtre par donnée, comme TradingView : delta perpétuel, delta comptant, CVD (perpétuel et / ou comptant), intérêt ouvert,
     // liquidations (shorts en haut, longs en bas), funding ; chacune sur sa propre échelle, avec son nom sur l'étiquette de l'échelle
     const cvdM = ['perp', 'spot', 'both'].includes(o.cvdMode) ? o.cvdMode : 'both', has = k => ok && panes.includes(k), spotIn = ok && Array.isArray(I.spotDelta);
+    const oOn = has('optf') && Array.isArray(I.optNet), oCum = o.optMode === 'cum' || o.optMode === 'cumD';     // V71 : flux d'options
     const fOn = has('fund') && Array.isArray(I.funding), lOn = has('liq') && Array.isArray(I.liqLong) && Array.isArray(I.liqShort);
     const want = {oiS: has('oi') && o.oiMode !== 'chg', oiH: has('oi') && o.oiMode === 'chg', dS: has('delta'), sdS: has('dspot') && spotIn,
       cvdS: has('cvd') && cvdM !== 'spot', spS: has('cvd') && cvdM !== 'perp' && spotIn, lqS: lOn, lqL: lOn,
-      fdS: fOn && o.fundMode !== 'cum', fdC: fOn && o.fundMode === 'cum' && Array.isArray(I.fundCum)};
+      fdS: fOn && o.fundMode !== 'cum', fdC: fOn && o.fundMode === 'cum' && Array.isArray(I.fundCum), ofS: oOn && !oCum, ofC: oOn && oCum};
     for (const m of ['s', 'p']) for (let j = 0; j < 5; j++) want[`sz${m}${j}`] = j < zsets[m].length;
     for (const k of ['dT2p', 'dT2n', 'dT4p', 'dT4n']) want[k] = want.dS && o.deltaThr === true;      // V53.2 : seuils qui suivent la normale (V55 : au choix)
     const prim = {oi: want.oiS ? 'oiS' : want.oiH ? 'oiH' : '', delta: want.dS ? 'dS' : '', dspot: want.sdS ? 'sdS' : '', cvd: want.cvdS ? 'cvdS' : want.spS ? 'spS' : '',
-      liq: want.lqS ? 'lqS' : '', fund: want.fdS ? 'fdS' : want.fdC ? 'fdC' : ''};
-    const PK = {oiS: 'oi', oiH: 'oi', dS: 'delta', sdS: 'dspot', cvdS: 'cvd', spS: 'cvd', lqS: 'liq', lqL: 'liq', fdS: 'fund', fdC: 'fund', dT2p: 'delta', dT2n: 'delta', dT4p: 'delta', dT4n: 'delta'};
-    const OWN = {oiS: 'oi', oiH: 'oi', dS: 'dl', sdS: 'sdl', cvdS: 'cvd', spS: 'cvds', lqS: 'lq', lqL: 'lq', fdS: 'fd', fdC: 'fd'};
+      liq: want.lqS ? 'lqS' : '', fund: want.fdS ? 'fdS' : want.fdC ? 'fdC' : '', optf: want.ofS ? 'ofS' : want.ofC ? 'ofC' : ''};
+    const PK = {oiS: 'oi', oiH: 'oi', dS: 'delta', sdS: 'dspot', cvdS: 'cvd', spS: 'cvd', lqS: 'liq', lqL: 'liq', fdS: 'fund', fdC: 'fund', ofS: 'optf', ofC: 'optf', dT2p: 'delta', dT2n: 'delta', dT4p: 'delta', dT4n: 'delta'};
+    const OWN = {oiS: 'oi', oiH: 'oi', dS: 'dl', sdS: 'sdl', cvdS: 'cvd', spS: 'cvds', lqS: 'lq', lqL: 'lq', fdS: 'fd', fdC: 'fd', ofS: 'of', ofC: 'of'};
     const paneOf = k => PK[k] || (k[2] === 's' ? 'szs' : 'szp');
     for (const k of Object.keys(want)) if (!want[k] && this[k]) this.dropSub(k);
     const mk = (k, sid, make) => {                                       // crée la série dans sa fenêtre (ou la recrée si la fenêtre ou l'échelle a changé)
@@ -1033,6 +1047,9 @@ class Panel {
     if (want.lqL) mk('lqL', sidOf('lqL'), (c, sid) => c.addHistogramSeries({...tag('lqL', 'Longs'), color: DN}));
     if (want.fdS) mk('fdS', sidOf('fdS'), (c, sid) => c.addHistogramSeries(tag('fdS', 'Funding')));
     if (want.fdC) mk('fdC', sidOf('fdC'), (c, sid) => c.addLineSeries({...tag('fdC', 'Funding'), color: '#f5c26b', lineWidth: 1.5, crosshairMarkerVisible: false}));
+    if (want.ofS) mk('ofS', sidOf('ofS'), (c, sid) => c.addHistogramSeries(tag('ofS', 'Options')));
+    if (want.ofC) mk('ofC', sidOf('ofC'), (c, sid) => c.addBaselineSeries({...tag('ofC', 'Options'), baseValue: {type: 'price', price: 0}, topLineColor: UP, bottomLineColor: DN,
+      topFillColor1: 'rgba(20,179,156,.22)', topFillColor2: 'rgba(20,179,156,.02)', bottomFillColor1: 'rgba(242,65,90,.02)', bottomFillColor2: 'rgba(242,65,90,.22)', lineWidth: 1.6, crosshairMarkerVisible: false}));
     S.zones('delta', {});
     const lk = [panes.join('/'), shared, S.carKey, ...Object.keys(want).map(k => !!this[k])].join();
     if (lk !== this.paneKey) { this.paneKey = lk; this.indKey = ''; this.sizeKey = ''; }
@@ -1055,7 +1072,7 @@ class Panel {
     if (!ok) { Panel.IND_PANES.forEach(pk => this.subLevels(pk, null)); return; }
     const F = I.funding || [], an = o.fundMode === 'an', usd = o.deltaUnit === 'usd', SD = I.spotDelta || [], L = I.times.length - 1, LL = I.liqLong || [], LS = I.liqShort || [];
     const dk = [I.symbol, I.tf, I.times.length, I.times[L], JSON.stringify(I.oi[L]), I.delta[L], (I.pos || [])[L], SD.length, SD[SD.length - 1], F.length, F[F.length - 1], I.fundEst,
-      I.liqRev, LL[L], LS[L], o.fundMode, o.oiMode, o.oiColor, o.deltaUnit, o.deltaThr, cvdM, o.cvdReset, st.theme, lk].join('|');
+      I.liqRev, LL[L], LS[L], (I.optNet || []).length, (I.optNet || [])[L], I.optT, o.optMode, o.fundMode, o.oiMode, o.oiColor, o.deltaUnit, o.deltaThr, cvdM, o.cvdReset, st.theme, lk].join('|');
     if (dk === this.indKey) return;
     this.indKey = dk;
     const a = (c, al) => /^#[0-9a-f]{6}$/i.test(c) ? `rgba(${parseInt(c.slice(1, 3), 16)},${parseInt(c.slice(3, 5), 16)},${parseInt(c.slice(5, 7), 16)},${al})` : c;
@@ -1091,6 +1108,8 @@ class Panel {
       const est = I.fundEst != null && i >= I.fundEst, strong = v >= 0.03 || v <= -0.01;
       return {time: tm, value: an ? v * 3 * 365 : v, color: a(v >= 0 ? Panel.FUND_UP : Panel.FUND_DN, est ? 0.35 : strong ? 0.95 : 0.55)};
     }).filter(keep));
+    if (this.ofS) put('ofS', bars(I.optNet, this.optInfo(I).pw));             // V71
+    if (this.ofC) { const c = this.optInfo(I).cum; put('ofC', I.times.map((tm, i) => c[i] == null ? {time: tm} : {time: tm, value: c[i]}).filter(keep)); }
     if (this.fdC) put('fdC', I.times.map((tm, i) => I.fundCum[i] == null ? {time: tm} : {time: tm, value: I.fundCum[i]}).filter(keep));
     // repères chiffrés (lignes « haut » / « bas » ou seuils du funding) : des lignes de prix, avec leur valeur sur l'échelle de la fenêtre
     for (const pk of Panel.IND_PANES) this.subLevels(pk, panes.includes(pk) ? this.paneGrid(pk, I, L, ok, 'L') : null);
@@ -1124,9 +1143,25 @@ class Panel {
       big > 0 && small > 0 ? 'gros et petits achètent ensemble' : big < 0 && small < 0 ? 'gros et petits vendent ensemble' : 'flux équilibré';
     return [l1, [`${N} bougies : ${txt}`, {txt: `gros ${Panel.big(big)} $`, col: Panel.SZ_COL3[2]}, {txt: `moyens ${Panel.big(mid)} $`, col: Panel.SZ_COL3[1]}, {txt: `petits ${Panel.big(small)} $`, col: Panel.SZ_COL3[0]}]];
   }
+  static optWin(I, idx) {                                                 // V71 : les 24 dernières bougies, en ne comptant que celles dont les échanges ont été lus
+    const w = {n: 0, net: 0, up: 0, dn: 0};
+    for (let i = Math.max(0, idx - 23); i <= idx; i++) if (I.optNet[i] != null) { w.n++; w.net += I.optNet[i]; w.up += I.optUp[i] || 0; w.dn -= I.optDn[i] || 0; }
+    w.txt = w.n > 1 ? `${w.n} bougies` : '1 bougie lue';
+    return w;
+  }
+  static optNone(I, idx) {                                                // V71 : pourquoi cette bougie n'a pas de barre : en cours, pas encore lue, ou plus vieille que tout ce qui a été lu
+    const t = I.times[idx] * 1000;
+    return t > (I.optT || 0) - 6e5 ? 'bougie en cours de lecture' : I.optSince && t >= I.optSince ? 'bougie pas encore lue' : 'avant le premier échange lu';
+  }
   paneLines(k, I, idx) {
     const o = LT.st.mainOpts || {}, unit = I.unit, pct = (x, d = 2) => (x >= 0 ? '+' : '−') + Math.abs(x * 100).toFixed(d).replace('.', ',') + ' %';
     if (k === 'fund') return [Panel.fundText(I, idx, o.fundMode), Panel.fundAggText(I)];
+    if (k === 'optf') {                                                   // V71
+      if (!I.optOk) return ['Flux d\'options · première lecture des échanges en cours'];
+      const v = I.optNet[idx], W = Panel.optWin(I, idx);
+      return [v == null ? 'Flux d\'options · ' + Panel.optNone(I, idx) : `Flux d'options ${Panel.big(v)} $ : paris à la hausse ${Panel.big(I.optUp[idx], false)} $, à la baisse ${Panel.big(-I.optDn[idx], false)} $`,
+        `${W.txt} : ${Panel.big(W.net)} $`, 'Chaque pari est compté pour ce qu\'il vaut en Bitcoin (son delta), dans le sens de celui qui était pressé. Échanges de Deribit' + (I.optSince ? ` lus depuis le ${new Date(I.optSince).toLocaleDateString('fr-FR', {day: '2-digit', month: '2-digit', year: '2-digit'})}` : '')];
+    }
     if (k === 'oi') {
       const c = I.oi[idx];
       if (!c) return ['Intérêt ouvert · pas de relevé pour cette bougie'];
@@ -1210,7 +1245,7 @@ class Panel {
     const L = I.times.length - 1;
     const key = [k, I.symbol, I.tf, L, I.times[L], idx, JSON.stringify(I.oi[L]), I.delta[L], (I.funding || [])[L], o.oiMode, o.cvdMode, o.deltaCvd, o.deltaUnit,
       o.cvdReset, o.fundMode, !!this.oiS, !!this.oiH, !!this.cvdS, !!this.spS, !!this.dS, !!this.fdS, !!this.fdC, !!this.sdS, !!this.lqS,
-      (I.spotDelta || []).length, (I.spotDelta || [])[L], I.liqRev].join('|');
+      (I.spotDelta || []).length, (I.spotDelta || [])[L], I.liqRev, !!this.ofS, !!this.ofC, (I.optNet || [])[L], I.optT, o.optMode].join('|');
     const c = this._pg || (this._pg = {}), ck = k + slot;              // V53 : une mémoire pour les lignes (dernière bougie), une pour la lecture (croix)
     if (!c[ck] || c[ck].key !== key) c[ck] = {key, g: this.computePaneGrid(k, I, idx, o)};
     const g = c[ck].g;
@@ -1278,6 +1313,12 @@ class Panel {
       const T = trend(sums(V), fmt); if (T) tags.push(T);
       return {sel: k === 'dspot' ? 'sdS' : 'dS', fmt, lv, tags};
     }
+    if (k === 'optf') {                                                    // V71 : par bougie, ou cumulé : le zéro, et la tendance sur 24 bougies
+      if (!Array.isArray(I.optNet) || (!this.ofS && !this.ofC)) return null;
+      const ps = [0]; I.optNet.forEach((v, i) => ps.push(ps[i] + (v || 0)));
+      const T = trend(i => (i >= N && I.optNet[i - N + 1] != null ? ps[i + 1] - ps[i + 1 - N] : null), v => Panel.big(v) + ' $'); if (T) tags.push(T);
+      return {sel: this.ofS ? 'ofS' : 'ofC', fmt: v => Panel.big(v) + ' $', lv: [{v: 0, txt: 'zéro', col: 'rgba(180,186,200,.45)', noAxis: true}], tags};
+    }
     if (k === 'liq') return {sel: 'lqS', fmt: v => Panel.big(Math.abs(v), false) + ' $', lv: [{v: 0, txt: 'zéro', col: 'rgba(180,186,200,.45)', noAxis: true}], tags: []};
     if (k === 'fund') {
       const F = I.funding || [], an = o.fundMode === 'an', cum = o.fundMode === 'cum' && this.fdC, m = an ? 1095 : 1;
@@ -1310,7 +1351,7 @@ class Panel {
     panes.forEach(k => {
       const sz = k === 'szs' || k === 'szp';
       const lines = sz ? (zok ? Panel.sizeLines(k, Z, zi) : [(k === 'szs' ? 'Spot' : 'Perpétuel') + ' · par taille d\'ordre · chargement…']) :
-        !ok || (k === 'fund' && !Array.isArray(I.funding)) || (k === 'liq' && !Array.isArray(I.liqLong)) ? [Panel.HEAD_NAME[k] + ' · chargement…'] : this.paneLines(k, I, idx);
+        !ok || (k === 'fund' && !Array.isArray(I.funding)) || (k === 'liq' && !Array.isArray(I.liqLong)) || (k === 'optf' && !Array.isArray(I.optNet)) ? [Panel.HEAD_NAME[k] + ' · chargement…'] : this.paneLines(k, I, idx);
       const G = this.paneGrid(k, I, sz ? zi : idx, sz ? zok : ok, 'H');   // V43 : niveau et tendance
       // V54 : tête courte (nom, valeur, verdict ; puis une phrase), la lecture complète d'avant reste au survol
       const tx = ln => typeof ln === 'string' ? ln : (ln || []).map(p => typeof p === 'string' ? p : p.txt).join(' · ');
@@ -1320,7 +1361,7 @@ class Panel {
     });
   }
   // V54 : en tête de chaque fenêtre, l'essentiel : r1 = nom, valeur, verdict en couleur ; r2 = une phrase sur les dernières bougies
-  static get HEAD_NAME() { return {delta: 'Delta perp', dspot: 'Delta comptant', cvd: 'CVD', oi: 'Intérêt ouvert', liq: 'Liquidations', fund: 'Funding', szs: 'Flux spot', szp: 'Flux perpétuel'}; }
+  static get HEAD_NAME() { return {delta: 'Delta perp', dspot: 'Delta comptant', cvd: 'CVD', oi: 'Intérêt ouvert', liq: 'Liquidations', fund: 'Funding', optf: 'Flux d\'options', szs: 'Flux spot', szp: 'Flux perpétuel'}; }
   deltaStrong(I, idx, DV, spot = false) {                                  // achats et ventes forts des 24 dernières bougies
     const pw = (spot ? this.spotInfo(I) : this.deltaInfo(I)).pw, NB = Math.min(24, idx + 1);
     let fb = 0, fs = 0;
@@ -1351,6 +1392,17 @@ class Panel {
       if (!c) return {r1: [name, val('pas de relevé pour cette bougie')]};
       return {r1: [name, val(`${Panel.big(c[3], false)} ${I.unit}`), code != null ? chip(Panel.POS_TXT[code], Panel.POS_COL[code]) : null],
         r2: [S && S.bars && S.dominant != null ? {txt: `${S.bars} bougies : ${Panel.POS_TXT[S.dominant]} dominent`, col: Panel.POS_COL[S.dominant]} : null, ...tags]};
+    }
+    if (k === 'optf') {                                                    // V71 : de quel côté penchent les paris de cette bougie, et des 24 dernières
+      if (!Array.isArray(I.optNet)) return {r1: [name, val('chargement…')]};
+      if (!I.optOk) return {r1: [name, val(I.optPast == null ? 'indisponible' : 'première lecture en cours')], r2: ['les échanges des derniers jours arrivent un par un']};
+      const v = I.optNet[idx], X = this.optInfo(I), x = X.pw.r[idx], lv = Panel.powerLevel(x), W = Panel.optWin(I, idx);
+      if (v == null) return {r1: [name, val(Panel.optNone(I, idx))], r2: I.optSince ? [`lus depuis le ${new Date(I.optSince).toLocaleDateString('fr-FR', {day: '2-digit', month: '2-digit'})}`] : []};
+      const {net, up, dn} = W, cum = this.ofC ? X.cum[idx] : null, now = cum != null ? cum : v, lean = up + dn > 0 ? net / (up + dn) : 0;
+      return {r1: [name, val(`${Panel.big(now)} $`, now > 0 ? UP : now < 0 ? DN : NT),
+        lv != null && lv >= 2 && v ? chip(`${v > 0 ? 'gros paris à la hausse' : 'gros paris à la baisse'} · ${x < 10 ? x.toFixed(1).replace('.', ',') : Math.round(x)} × la normale`, v > 0 ? UP : DN) :
+          chip(`${W.txt} : ${Math.abs(lean) < 0.05 ? 'les paris s\'équilibrent' : `${W.n > 1 ? 'penchent' : 'penche'} à la ${lean > 0 ? 'hausse' : 'baisse'}`}`, Math.abs(lean) < 0.05 ? NT : lean > 0 ? UP : DN)],
+        r2: [`${W.txt} : ${Panel.big(up, false)} $ à la hausse, ${Panel.big(dn, false)} $ à la baisse`]};
     }
     if (k === 'fund') {
       const F = I.funding || [], v = F[idx];
@@ -1560,20 +1612,20 @@ class Panel {
     ctx.globalAlpha = 0.75 * fade;
     strikes.forEach(x => {
       if (split) {
-        ctx.fillStyle = '#4386f7'; ctx.fillRect(0, x.y - 3, Math.max(1, barMax * Math.abs(x.calls) / mx), 3);
-        ctx.fillStyle = '#e76624'; ctx.fillRect(0, x.y + 1, Math.max(1, barMax * Math.abs(x.puts) / mx), 3);
+        [[x.calls, -3], [x.puts, 1]].forEach(([v, dy]) => { ctx.fillStyle = v > 0 ? '#4386f7' : '#e76624'; if (v) ctx.fillRect(0, x.y + dy, Math.max(1, barMax * Math.abs(v) / mx), 3); });   // V71 : la couleur suit l'effet (mesuré, un call peut accélérer)
       } else {
         ctx.fillStyle = x.net >= 0 ? '#4386f7' : '#e76624'; ctx.fillRect(0, x.y - 2, Math.max(1, barMax * Math.abs(x.net) / mx), 4);
       }
     });
     ctx.globalAlpha = fade;
-    const COL = Panel.GEX_COL, ESS = ['callwall', 'putwall', 'flip', 'absgamma', 'emup', 'emdn'], all = mo.gexLevels === 'all';
+    const COL = Panel.GEX_COL, ESS = ['callwall', 'putwall', 'flip', 'absgamma', 'accel', 'emup', 'emdn'], all = mo.gexLevels === 'all';
     const labels = [];
     g.levels.forEach(k => {
       if (!all && !ESS.includes(k.kind) && !(k.kind === 'strike' && k.vwap && k.vwap.length)) return;
       const y = Y(k.price);
       if (y == null || y < 0 || y > h - 24) return;
       const em = k.kind === 'emup' || k.kind === 'emdn';
+      if (em && mo.optc) return;                                           // V71 : l'éventail dit la même chose, en mieux
       ctx.strokeStyle = COL[k.kind] || COL.strike; ctx.lineWidth = k.kind === 'strike' || em ? 1 : 1.4;
       ctx.setLineDash(k.kind === 'flip' ? [] : k.kind === 'strike' ? [1, 4] : em ? [2, 4] : [7, 4]);
       ctx.beginPath(); ctx.moveTo(barMax + 4, y); ctx.lineTo(plotW, y); ctx.stroke();
@@ -1591,16 +1643,88 @@ class Panel {
     if (g.stale) this.tag(barMax + 8, 14, 'Options : lecture de plus de 30 minutes', '#fff', 'rgba(90,96,112,.85)', false, true);
     ctx.globalAlpha = 1;
   }
-  static get GEX_COL() { return {callwall: '#22b8cf', putwall: '#22b8cf', flip: '#fbb315', strike: '#7c879d', absgamma: '#9887ef', maxpain: '#9887ef', emup: '#7c879d', emdn: '#7c879d'}; }
-  static get GEX_NAME() { return {callwall: 'Plafond', putwall: 'Plancher', flip: 'Bascule', strike: 'Palier', absgamma: 'Aimant', maxpain: 'Max pain', emup: 'Haut attendu 24 h', emdn: 'Bas attendu 24 h'}; }
+  static get GEX_COL() { return {callwall: '#22b8cf', putwall: '#22b8cf', flip: '#fbb315', strike: '#7c879d', absgamma: '#9887ef', maxpain: '#9887ef', emup: '#7c879d', emdn: '#7c879d', accel: '#e76624'}; }
+  static get GEX_NAME() { return {accel: 'Accélérateur', callwall: 'Plafond', putwall: 'Plancher', flip: 'Bascule', strike: 'Palier', absgamma: 'Aimant', maxpain: 'Max pain', emup: 'Haut attendu 24 h', emdn: 'Bas attendu 24 h'}; }
   static gexLines(g) {                                                    // pour la légende du graphique : la lecture, puis le détail (au survol)
     const n = (v, d = 1) => LT.num(Math.abs(v), d), m = v => `${n(v / 1e6, 0)} M$`, s = g.sign;
     const f2 = (g.flows || []).find(f => f.pct === 2), flow = v => `${v > 0 ? 'achètent' : 'vendent'} ${m(v)}`;
     const src = (g.sources || []).map(x => x.ex).join(', '), scope = {all: 'toutes les échéances', week: 'les 7 prochains jours', front: 'la prochaine échéance'}[g.scope] || '';
     return [s > 0 ? 'freinent le prix' : s < 0 ? 'accélèrent le prix' : 'effet neutre',
       [g.flip != null && g.flipDistPct != null ? `Le prix est ${g.flipDistPct >= 0 ? 'au-dessus' : 'en dessous'} de la bascule (${n(g.flipDistPct)} %).` : '', f2 ? `S'il monte de 2 %, les vendeurs d'options ${flow(f2.up)} ; s'il baisse de 2 %, ils ${flow(f2.down)}.` : '',
-        g.em && g.em.day ? `Mouvement attendu en 24 h : ± ${n(g.em.day.pct)} %.` : '', src ? `Calcul : ${scope}, ${src}.` : ''].filter(Boolean).join(' ')];
+        g.em && g.em.day ? `Mouvement attendu en 24 h : ± ${n(g.em.day.pct)} %.` : '', src ? `Calcul : ${scope}, ${src}.` : '',
+        g.measured ? `Positions des vendeurs d'options mesurées sur tous leurs échanges (${n(g.known * 100, 0)} % connu).` : 'Sens des positions supposé (convention habituelle), pas mesuré.'].filter(Boolean).join(' '), g.measured ? 'mesuré' : 'supposé'];
   }
+  // V71 : éventail des prix attendus, à droite de la dernière bougie : huit chances sur dix (clair), une sur deux (plus marqué), d'après ce que
+  // paient les options pour chaque prix. Il part du prix en direct ; entre deux dates calculées, l'écart grandit comme la racine du temps.
+  drawOptCone(L, h) {
+    const st = LT.st, O = st.optc, ctx = this.ctx; this.coneAt = null;
+    if (!st.mainOpts.optc || st.symbol !== 'BTCUSDT' || !O || !O.cone || !O.cone.length || !(O.spot > 0)) return;
+    const live = LT.livePrice(L.d), k = live / O.spot, t0 = LT.serverNow(), cs = L.d.candles, last = cs[cs.length - 1][0], per = LT.TF_SEC[st.tf] || 3600, xr = (this.rightLimit || L.plotW) - 2;
+    const P = [[t0, live, live, live, live, live], ...O.cone.filter(c => c[0] > t0).map(c => [c[0], ...c.slice(1).map(v => v * k)])];
+    const at = t => {                                                     // [10 %, 25 %, 50 %, 75 %, 90 %] à l'heure t
+      if (t <= t0) return P[0].slice(1);
+      const i = P.findIndex(p => p[0] >= t); if (i < 1) return null;
+      const a = P[i - 1], b = P[i], w = (Math.sqrt(t - t0) - Math.sqrt(a[0] - t0)) / (Math.sqrt(b[0] - t0) - Math.sqrt(a[0] - t0));
+      return a.slice(1).map((v, j) => v + (b[j + 1] - v) * w);
+    };
+    const x0 = Math.max(L.xr, this.timeX(t0 / 1000, L)), T = x => (last + (x - L.xr) / L.barW * per) * 1000, pts = [];
+    for (let x = x0; x < xr + 5; x += 5) { const q = at(Math.max(t0, T(Math.min(x, xr)))); if (!q) break; pts.push([Math.min(x, xr), ...q.map(v => this.series.priceToCoordinate(v))]); }
+    if (pts.length < 3 || pts.some(p => p.some(v => v == null))) return;
+    const band = (a, b, fill) => { ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(p[0], p[a]) : ctx.moveTo(p[0], p[a]))); [...pts].reverse().forEach(p => ctx.lineTo(p[0], p[b])); ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); };
+    const line = (a, col, d) => { ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(p[0], p[a]) : ctx.moveTo(p[0], p[a]))); ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.setLineDash(d); ctx.stroke(); ctx.setLineDash([]); };
+    band(1, 5, 'rgba(67,134,247,.10)'); band(2, 4, 'rgba(67,134,247,.13)');
+    line(1, 'rgba(134,179,255,.75)', []); line(5, 'rgba(134,179,255,.75)', []);
+    const e = pts[pts.length - 1], q = at(Math.max(t0, T(e[0])));
+    if (e[0] - x0 > 60 && q) [[1, q[0], 1], [5, q[4], -1]].forEach(([j, v, s]) => {                // le prix au bout de l'éventail, du côté extérieur
+      const y = e[j] + s * 10; if (y < 8 || y > this.candleBottom(h) - 8) return;
+      ctx.font = '600 11px ' + Panel.FONT; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(10,13,20,.85)'; ctx.strokeText(LT.fmtP(Math.round(v)), e[0] - 3, y); ctx.fillStyle = '#c9d8f5'; ctx.fillText(LT.fmtP(Math.round(v)), e[0] - 3, y);
+    });
+    this.coneAt = (x, y) => {                                             // bulle : la fourchette à la date pointée
+      if (x <= x0 + 2 || x > xr) return null;
+      const t = T(x), p = at(t); if (!p) return null;
+      const f = v => LT.fmtP(Math.round(v)), a = this.series.priceToCoordinate(p[0]), b = this.series.priceToCoordinate(p[4]);
+      if (a == null || b == null || y > a + 6 || y < b - 6) return null;
+      return `<b>Le ${new Date(t).toLocaleString('fr-FR', {timeZone: 'Europe/Paris', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit'})}</b><br>8 chances sur 10 entre <b>${f(p[0])}</b> et <b>${f(p[4])}</b><br>1 chance sur 2 entre <b>${f(p[1])}</b> et <b>${f(p[3])}</b><br>` +
+        `<span class="muted">D'après les prix des options. En vrai, depuis 2021, la fourchette « 8 sur 10 » a tenu 88 fois sur 100 à un jour, 87 à sept jours, 80 à trente jours.</span>`;
+    };
+  }
+  // V71 : gros paris sur les options, à l'heure et au prix où ils ont été pris : losange vert sous la bougie = à la hausse, rouge au-dessus = à la
+  // baisse, violet = sur un grand mouvement, gris = sur le calme. La taille suit la prime échangée ; les trois plus gros portent leur montant.
+  drawOptBets(L, h) {
+    const st = LT.st, O = st.optc, ctx = this.ctx, mo = st.mainOpts, min = mo.optbMin || 250000; this.betHits = [];
+    if (!mo.optb || st.symbol !== 'BTCUSDT' || !O || !O.bets || !O.bets.length) return;
+    const cs = L.d.candles, G = new Map(), xr = (this.rightLimit || L.plotW) - 2, WHO = Panel.BET;
+    O.bets.forEach(b => {
+      if (b[3] < min) return;
+      const tm = LT.barStart(b[0] / 1000, st.tf), k = tm + b[2], g = G.get(k);
+      if (g) { g.usd += b[3]; g.L.push(b); } else G.set(k, {tm, lean: b[2], usd: b[3], L: [b]});
+    });
+    const M = [];
+    G.forEach(g => {
+      const x = this.timeX(g.tm, L); if (x == null || x < -10 || x > xr) return;
+      const j = Passe.lower(cs, g.tm), c = cs[j] && cs[j][0] === g.tm ? cs[j] : null, r = 4.5 + Math.min(6, 2 * Math.log2(Math.max(1, g.usd / min)));
+      const p = g.lean === 'up' && c ? c[3] : g.lean === 'down' && c ? c[2] : g.L[0][1], y0 = this.series.priceToCoordinate(p); if (y0 == null) return;
+      M.push({...g, x, r, y: g.lean === 'up' ? y0 + r + 7 : g.lean === 'down' ? y0 - r - 7 : y0});
+    });
+    // les plus gros d'abord : un losange qui en couvrirait un autre n'est pas dessiné (sur 1D, dix paris le même jour), 40 au plus
+    const all = M.sort((a, b) => b.usd - a.usd).splice(0), bot = this.candleBottom(h);
+    all.forEach(m => { if (M.length < 40 && m.y > 6 && m.y < bot - 6 && !M.some(k => Math.abs(k.x - m.x) + Math.abs(k.y - m.y) < (k.r + m.r) * 0.9)) M.push(m); });
+    M.reverse();
+    const gain = b => (b[7] == null ? '' : ` · ${b[9] ? 'terminé' : 'pour l\'instant'} ${b[7] >= 0 ? '+' : '−'}${LT.fmtUsdShort(Math.abs(b[7]))} $`);
+    M.forEach(m => {
+      const [name, col] = WHO[m.lean] || WHO.calm;
+      ctx.beginPath(); ctx.moveTo(m.x, m.y - m.r); ctx.lineTo(m.x + m.r, m.y); ctx.lineTo(m.x, m.y + m.r); ctx.lineTo(m.x - m.r, m.y); ctx.closePath();
+      ctx.fillStyle = Panel.hexA(col, 0.92); ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(10,13,20,.9)'; ctx.stroke();
+      const T = [...m.L].sort((a, b) => b[3] - a[3]);
+      this.betHits.push({x: m.x, y: m.y, r: m.r + 4, html: `<b><i class="dot" style="background:${col}"></i> ${T.length > 1 ? `${T.length} gros paris` : 'Gros pari'} ${name}</b><br>` +
+        T.slice(0, 4).map(b => `${Panel.esc(b[5])} : <b>${LT.fmtUsdShort(b[3])} $</b><span class="muted">${gain(b)}</span>`).join('<br>') + (T.length > 4 ? `<br><span class="muted">et ${T.length - 4} autre${T.length > 5 ? 's' : ''}</span>` : '') +
+        `<br><span class="muted">${T.length > 1 ? 'à partir du' : 'pris le'} ${new Date(Math.min(...T.map(b => b[0]))).toLocaleString('fr-FR', {timeZone: 'Europe/Paris', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}).replace(', ', ' à ')}. Montant : ce qui a été payé pour ces options.</span>`});
+    });
+    M.forEach(m => (this._tagBoxes || (this._tagBoxes = [])).push({x: m.x - m.r, y: m.y - m.r, w: 2 * m.r, h: 2 * m.r}));      // un montant ne cache pas un losange
+    M.slice(-3).forEach(m => { this.placeTag(LT.fmtUsdShort(m.usd), m.x + m.r + 4, m.y, true, (WHO[m.lean] || WHO.calm)[2], this.th()); });       // les trois plus gros portent leur montant
+  }
+  static get BET() { return {up: ['à la hausse', '#14b39c', [20, 179, 156]], down: ['à la baisse', '#f2415a', [242, 65, 90]], move: ['sur un grand mouvement', '#9887ef', [152, 135, 239]], calm: ['sur le calme', '#7f8ba3', [160, 172, 196]]}; }
   drawPlan(L, h) {
     // V25.3 : les idées ENVOYÉES, à leurs niveaux figés, à partir de la bougie où elles sont parties ; terminées depuis moins de 48 h :
     // estompées avec leur résultat. La configuration du moment (pas envoyée) n'est dessinée que si tu la demandes, en gris, au bord droit.
@@ -1679,6 +1803,7 @@ class Panel {
     });
     this.drawPools(L, h);
     this.drawGex(L, h);
+    this.drawOptCone(L, h);
     this.drawPlan(L, h);
     const lv = byId(d.levels);
     this.drawSide(L, h);
@@ -1699,6 +1824,7 @@ class Panel {
     });
     this.drawVwapTags(L, h);
     this.drawBig(L, h);
+    this.drawOptBets(L, h);
     this.drawAbsorb(L, h);
     this.drawFlow(L, h, plotW - sessW);
     this.drawFooter(L, h);
@@ -2329,9 +2455,9 @@ class Panel {
     const st = LT.st, H = st.heat, tip = this.tipEl;
     if (this.kind === 'main') {                                         // V21 : bulle des absorptions
       const r = this.body.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
-      const near = (this.absHits || []).concat(this.bigHits || []).filter(q => Math.abs(q.x - x) <= q.r && Math.abs(q.y - y) <= (q.ry || q.r));
+      const near = (this.absHits || []).concat(this.bigHits || [], this.betHits || []).filter(q => Math.abs(q.x - x) <= q.r && Math.abs(q.y - y) <= (q.ry || q.r));
       const hit = near.sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y))[0];   // la marque la plus proche du pointeur
-      const hh = !hit && typeof Desk !== 'undefined' ? Desk.heatTip(this, x, y) : null;                 // V28 : montant en attente sous le pointeur
+      const hh = hit ? null : (this.coneAt && this.coneAt(x, y)) || (typeof Desk !== 'undefined' ? Desk.heatTip(this, x, y) : null);                 // V71 : éventail ; V28 : montant en attente sous le pointeur
       if (hh) { tip.innerHTML = hh; tip.hidden = false; tip.style.left = Math.max(4, Math.min(r.width - 300, x + 14)) + 'px'; tip.style.top = Math.max(4, Math.min(r.height - 80, y - 30)) + 'px'; return; }
       if (!hit) { tip.hidden = true; return; }
       tip.innerHTML = hit.html; tip.hidden = false;

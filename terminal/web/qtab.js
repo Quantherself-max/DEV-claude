@@ -7,13 +7,13 @@
 // ordres et liquidations du Bitcoin bourse par bourse, venus de l'ancien onglet Gamma).
 var QUANTV = (() => {                                                    // rechargeable (voir app.js, loadMissing)
   'use strict';
-  const V = VIZ, {C, esc, ok, num, sgn, pct, pc, usd, day, until, ago, icon, help} = V;
+  const V = VIZ, {C, esc, ok, num, sgn, pct, pc, usd, day, until, ago, icon, help, tiltPos, tiltWord} = V;
   const WIN = {
     d: {l: '24 h', say: 'sur 24 heures', tf: '15m', per: 9e5, n: 96, g: 4, k: 16, bar: 'par heure', pt: 'un point = 4 heures'},
     w: {l: '7 jours', say: 'sur 7 jours', tf: '1h', per: 36e5, n: 168, g: 6, k: 24, bar: 'par tranche de 6 heures', pt: 'un point = 1 jour'},
     m: {l: '30 jours', say: 'sur 30 jours', tf: '1h', per: 36e5, n: 720, g: 24, k: 120, bar: 'par jour', pt: 'un point = 5 jours'}};
   const KEY = 'lt.quantWin';
-  let LT = null, box = null, on = false, win = 'd', q = null, etf = null, gex = null, cex = null, err = {}, tm = {};
+  let LT = null, box = null, on = false, win = 'd', q = null, etf = null, gex = null, cex = null, opts = null, err = {}, tm = {};
   const ind = {}, sig = {}, KEEP = ['open', 'exl', 'wex', 'fund'];                                              // ind : 'BTCUSDT|1h' → séries du serveur
   try { win = WIN[localStorage.getItem(KEY)] ? localStorage.getItem(KEY) : 'd'; } catch (e) { win = 'd'; }
   const sym = () => LT.st.symbol, base = s => String(s || '').replace('USDT', ''), isBtc = () => sym() === 'BTCUSDT', fp = v => LT.fmtP(v);
@@ -213,9 +213,19 @@ var QUANTV = (() => {                                                    // rech
         V.more('Bourse par bourse, 24 heures', V.hbars(V24.filter(v => v.n).sort((a, b) => b.net - a.net).map(v => ({label: v.name, sub: v.market === 'perp' ? 'perpétuel' : 'comptant', v: v.net, txt: usd(v.net, true), help: `${num(v.n)} ordres : ${usd(v.buy)} d'achats, ${usd(v.sell)} de ventes`})), {div: true}), sig.wex),
       foot: low ? 'Lus seulement quand le terminal tourne : la journée est incomplète' : isBtc() ? '' : 'Le Bitcoin sert de repère pour ' + base(sym())});
   }
+  // V71 : l'essentiel des options en une carte, le reste sur la page Options ; sans flux lu (réglage coupé), l'effet de chaque prix comme avant
   function optCard() {
-    const B = gex && gex.ok !== false && gex.brief, t = 'Options sur le Bitcoin';
-    if (!B) return V.card({title: t, body: gex ? V.empty('Options indisponibles', gex.why || gex.error || '') : V.load()});
+    const B = gex && gex.ok !== false && gex.brief, t = 'Options sur le Bitcoin', R = opts && opts.ok && opts.d, F = R && R.flux && R.flux.n ? R.flux : null;
+    if (!B) return V.card({title: t, body: gex && !gex.wait ? V.empty('Options indisponibles', gex.why || gex.error || '') : V.load('Lecture des options…')});
+    if (F) {
+      const A = (B.accels || []).map(a => a.strike), q = B.price || B.spot, r = (R.ranges || {})['1'], lv = (n, v, help) => V.stat({label: n, value: ok(v) ? num(v, 0) : '–', sub: ok(v) ? pct((v / q - 1) * 100) : '', help}), w = tiltWord(F);
+      const wall = (n, v, side) => (ok(v) ? lv(n + ' probable', v, 'Là où les vendeurs d\'options freinent le plus : le prix a du mal à passer tant qu\'ils sont là.') : lv('Accélérateur', A.find(a => (side > 0 ? a >= q : a < q)), 'De ce côté, les vendeurs d\'options ne freinent pas : ils suivent le mouvement. Une cassure peut aller vite.'));
+      return V.card({title: t, right: '<a class="lk" href="#/options">page Options</a>', help: 'Celui qui est pressé achète un call ou vend un put s\'il croit à la hausse, l\'inverse s\'il croit à la baisse. Les vendeurs d\'options, eux, achètent et vendent du Bitcoin pour se couvrir : ils freinent ou accélèrent le prix.',
+        read: `Sur 24 heures, les paris ${F.dir ? `penchent <b class="${F.dir > 0 ? 'up' : 'dn'}">${esc(w.toLowerCase())}</b>` : 's\'équilibrent'}. Les vendeurs d'options ${B.sign >= 0 ? '<b>freinent</b> les mouvements' : '<b>accélèrent</b> les mouvements'}${ok(B.flip) ? ` ; ça s'inverse vers <b>${num(B.flip, 0)}</b>` : ''}.`,
+        body: `<div class="ctr" style="margin-bottom:10px">${V.gauge(tiltPos(F), {left: 'baisse', right: 'hausse', word: w})}</div>` + V.seg([{label: 'À la hausse', v: F.up, color: C.up, txt: usd(F.up)}, {label: 'À la baisse', v: Math.abs(F.down), color: C.dn, txt: usd(Math.abs(F.down))}]) +
+          `<div class="sts s3">${wall('Plancher', B.putWall, -1)}${wall('Plafond', B.callWall, 1)}${V.stat({label: 'D\'ici demain', value: r ? `${num(r[0] / 1000, 1)}–${num(r[3] / 1000, 1)}\u00a0k` : '–', sub: '8 chances sur 10', help: r ? `Entre ${num(r[0], 0)} et ${num(r[3], 0)} $, d'après le prix des options.` : ''})}</div>`,
+        foot: `Échanges de Deribit, ${B.measured ? 'positions mesurées' : 'positions supposées'}${isBtc() ? '' : ' · le Bitcoin sert de repère pour ' + base(sym())} · <button type="button" class="lk" data-gamma>vue Gamma</button>`});
+    }
     const p = B.price || B.spot, S = (B.strikes || []).filter(z => Math.abs(z.strike / p - 1) <= 0.13), up = B.callWall, dn = B.putWall, em = (B.em || {}).day, ref = B.zones || [];
     const at = v => { const i = S.findIndex(z => z.strike >= v); if (i < 0) return null; if (!i) return 0.5; const a = S[i - 1].strike, b = S[i].strike; return i - 0.5 + (v - a) / (b - a); };   // position d'un prix entre deux barres
     return V.card({title: t, right: '<button type="button" class="lk" data-gamma>vue Gamma complète</button>', help: 'Les vendeurs d\'options doivent acheter et vendre du Bitcoin pour se couvrir. Là où les barres sont bleues, ils freinent le prix ; là où elles sont orange, ils accélèrent ses mouvements.',
@@ -230,9 +240,6 @@ var QUANTV = (() => {                                                    // rech
     const oc = Q.onchain && Q.onchain.coinmetrics && Q.onchain.coinmetrics.last, mv = oc && oc.CapMVRVCur;
     if (isBtc() && ok(mv)) { const g = (mv - 1) * 100, fl = ok(oc.FlowInExNtv) && ok(oc.FlowOutExNtv) ? oc.FlowInExNtv - oc.FlowOutExNtv : null;
       out.push(V.card({title: 'Détenteurs de Bitcoin', help: 'Compare le prix au prix moyen payé par tous les détenteurs (MVRV). Sous 0 %, la plupart perdent de l\'argent : c\'est arrivé aux creux de 2018-2019 et de 2022.', read: `En moyenne, ils ${g >= 0 ? 'gagnent' : 'perdent'}`, body: `<div class="num ${tone(g)}">${pct(g, 0)}</div>` + (ok(fl) ? `<div class="kv"><span>${fl < 0 ? 'Pièces sorties des bourses' : 'Pièces arrivées sur les bourses'}</span><b>${num(Math.abs(fl))} BTC</b></div><p class="rd">${fl < 0 ? 'Moins de pièces prêtes à être vendues.' : 'Plus de pièces prêtes à être vendues.'}</p>` : ''), foot: 'Mesure du jour, publiée avec un ou deux jours de retard'})); }
-    const F = Q.optFlow && Q.optFlow.whales && Q.optFlow.whales.flows, z = F && [['Achats de calls', F.calls.buy, 1], ['Ventes de puts', F.puts.sell, 1], ['Ventes de calls', F.calls.sell, -1], ['Achats de puts', F.puts.buy, -1]];
-    if (isBtc() && z && F.orders) { const T = sum(z.map(a => a[1].contracts)), U = sum(z.filter(a => a[2] > 0).map(a => a[1].contracts));
-      out.push(V.card({title: 'Gros ordres d\'options, 24 h', help: 'Ordres d\'options d\'au moins 1 M$. Acheter un call ou vendre un put, c\'est parier sur la hausse ; l\'inverse, sur la baisse.', read: `${num(F.orders)} ordres : <b class="${U / T >= 0.5 ? 'up' : 'dn'}">${pc((U / T >= 0.5 ? U : T - U) / T * 100)}</b> misent sur la ${U / T >= 0.5 ? 'hausse' : 'baisse'}.`, body: V.hbars(z.map(a => ({label: a[0], v: a[1].contracts, color: a[2] > 0 ? C.up : C.dn, txt: pc(a[1].contracts / T * 100)})))})); }
     const w = Q.drivers && Q.drivers.windows && Q.drivers.windows['4h'], ven = ((w && w.venues) || []).filter(a => ok(a.netUsd)).slice(0, 8);
     if (ven.length) out.push(V.card({title: 'Bourse par bourse, 4 heures', help: 'Achats moins ventes au prix du marché sur chaque bourse. Coinbase : surtout des clients américains.', body: V.hbars(ven.map(a => ({label: a.name, sub: a.market === 'spot' ? 'comptant' : 'perpétuel', v: a.netUsd, txt: usd(a.netUsd, true), help: a.partial ? 'Lue seulement depuis ' + (a.since ? day(a.since, 'hm') : 'peu') : ''})), {div: true}), foot: ven.some(a => a.partial) ? 'Certaines bourses ne sont lues que depuis l\'ouverture du terminal' : ''}));
     return out.length ? V.more('Plus de détails', `<div class="gr">${out.map(h => `<div class="c4">${h}</div>`).join('')}</div>`, sig.open) : '';
@@ -276,8 +283,8 @@ var QUANTV = (() => {                                                    // rech
     later('q', pullQuant, q && q.ok === false ? 20 : 5);
   }
   async function pullBig() {
-    const [a, b, c] = await Promise.all(['etf', 'gex', 'cexflow'].map(u => LT.api('/api/' + u).catch(e => ({ok: false, why: e.message}))));
-    if (!on) return; etf = a; gex = b; cex = c; render({...BIG, kpi: kpis, liqs: liqCard}); later('big', pullBig, a.loading || (b.ok === false && /pas encore/.test(b.why || b.error || '')) ? 6 : 60);
+    const [a, b, c, o] = await Promise.all(['etf', 'gex', 'cexflow', 'options?part=resume'].map(u => LT.api('/api/' + u).catch(e => ({ok: false, why: e.message}))));
+    if (!on) return; etf = a; gex = b; cex = c; opts = o; render({...BIG, kpi: kpis, liqs: liqCard}); later('big', pullBig, a.loading || (b.ok === false && /pas encore/.test(b.why || b.error || '')) ? 6 : 60);
   }
   function pull() { pullInd(); pullQuant(); pullBig(); }
   function init(lt, el) {
@@ -292,6 +299,6 @@ var QUANTV = (() => {                                                    // rech
       if (f) { sig[f] = d.open; if (d.open) V.paint(d); }
     }, true);
   }
-  return {init, show: () => { on = true; render(); pull(); }, hide: () => { on = false; Object.values(tm).forEach(clearTimeout); }, refresh: () => { q = null; render(null, true); pull(); }, prices, _: {force, roll, pack, cum, word, sayFlow, set: o => { if (o.LT) LT = o.LT; if (o.ind) Object.assign(ind, o.ind); if ('q' in o) q = o.q; if ('etf' in o) etf = o.etf; if ('cex' in o) cex = o.cex; if (o.win) win = o.win; }, press, etfOf, bigs, whaleCard, exLiq, flowCard, oiCard, moversCard}};
+  return {init, show: () => { on = true; render(); pull(); }, hide: () => { on = false; Object.values(tm).forEach(clearTimeout); }, refresh: () => { q = null; render(null, true); pull(); }, prices, _: {force, roll, pack, cum, word, sayFlow, set: o => { if (o.LT) LT = o.LT; if (o.ind) Object.assign(ind, o.ind); if ('q' in o) q = o.q; if ('etf' in o) etf = o.etf; if ('cex' in o) cex = o.cex; if ('gex' in o) gex = o.gex; if ('opts' in o) opts = o.opts; if (o.win) win = o.win; }, press, etfOf, bigs, whaleCard, optCard, exLiq, flowCard, oiCard, moversCard}};
 })();
 if (typeof module !== 'undefined') module.exports = QUANTV;

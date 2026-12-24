@@ -17,6 +17,7 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 
+from . import net
 from .base import DataError
 
 DERIBIT = "https://www.deribit.com"
@@ -29,10 +30,10 @@ DAY = 86_400_000
 
 
 def post_json(url: str, payload: dict, timeout: float = 15.0):
-    req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers={"Content-Type": "application/json", "User-Agent": "liq-terminal/9.0"})
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers={"Content-Type": "application/json", "User-Agent": "liq-terminal/9.0", **net.ACCEPT})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read().decode("utf-8"))
+            return json.loads(net.body(r).decode("utf-8"))
     except urllib.error.HTTPError as e:
         e.close()
         raise DataError(f"HTTP {e.code} ({url.split('?')[0]})") from e
@@ -433,7 +434,11 @@ def with_gex(view: dict, rows: list, now_ms: int, others: list | None = None, ot
 class DerivMixin:
     """Methodes ajoutees aux fournisseurs (RealProviders) ; _get(url) = http_json ; adresses de base : self.deribit, self.bybit, self.okx, self.hyper."""
 
+    book = None                                                          # V71 : lecture du carnet partagée avec le flux d'options (ingest.venues.Deribit.book)
+
     def deribit_summary(self, currency: str, kind: str) -> list:
+        if self.book is not None and kind == "option":
+            return self.book(currency, kind, 240.0)[0]
         d = self._get(f"{self.deribit}/api/v2/public/get_book_summary_by_currency?currency={currency}&kind={kind}")
         res = d.get("result") if isinstance(d, dict) else None
         if not isinstance(res, list) or not res:

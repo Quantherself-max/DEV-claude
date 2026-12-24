@@ -18,6 +18,7 @@ from .base import DataError
 from . import fed as fed_mod
 from . import fred as fred_mod
 from . import imf as imf_mod
+from . import net
 from .derivs import BYBIT, DERIBIT, HYPER, OKX, DerivMixin, SimDerivMixin, compare_view
 from .files import write_text
 from .opendata import OpenData
@@ -37,13 +38,13 @@ IMPACT = {"high": 3, "medium": 2, "low": 1}
 
 def http_json(url: str, timeout: float = 15.0, retries: int = 2, headers: dict | None = None):
     last = None
-    h = {"User-Agent": "Mozilla/5.0 (liq-terminal/3.0)", "Accept": "application/json", **(headers or {})}
+    h = {"User-Agent": "Mozilla/5.0 (liq-terminal/3.0)", "Accept": "application/json", **net.ACCEPT, **(headers or {})}
     for attempt in range(retries):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=timeout) as r:
-                return json.loads(r.read().decode("utf-8"))
+                return json.loads(net.body(r).decode("utf-8"))
         except urllib.error.HTTPError as e:
-            body = e.read().decode("utf-8", "replace")[:120]
+            body = net.error_text(e, 120)
             e.close()
             if e.code in (429, 500, 502, 503, 504) and attempt < retries - 1:
                 time.sleep(1.5 * (attempt + 1))
@@ -60,11 +61,11 @@ def http_json(url: str, timeout: float = 15.0, retries: int = 2, headers: dict |
 def http_text(url: str, timeout: float = 20.0, retries: int = 2) -> str:
     """Page ou flux texte (site de la Fed) ; memes reprises que http_json."""
     last = None
-    h = {"User-Agent": "Mozilla/5.0 (Liq Terminal)", "Accept": "text/html,application/xml,application/rss+xml,*/*"}
+    h = {"User-Agent": "Mozilla/5.0 (Liq Terminal)", "Accept": "text/html,application/xml,application/rss+xml,*/*", **net.ACCEPT}
     for attempt in range(retries):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=timeout) as r:
-                return r.read(3_000_000).decode("utf-8", "replace")
+                return net.body(r, 3_000_000).decode("utf-8", "replace")
         except urllib.error.HTTPError as e:
             e.close()
             if e.code in (429, 500, 502, 503, 504) and attempt < retries - 1:

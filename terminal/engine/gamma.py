@@ -12,7 +12,11 @@ Limites, dites partout ou c'est affiche :
     de rendement qui vendent des calls peuvent l'inverser en partie ;
   - Deribit porte l'essentiel des options BTC ; depuis la V38, Bybit et OKX sont ajoutes quand ils repondent (CME et Binance n'y sont pas) ;
   - aucun historique gratuit des options par strike : l'effet n'est PAS mesure sur le passe. Le terminal enregistre ces niveaux toutes les
-    15 minutes (data_local/history/derivs/BTCUSDT.csv) pour pouvoir le mesurer plus tard. Rien de tout cela n'entre dans le score des idees."""
+    15 minutes (data_local/history/derivs/BTCUSDT.csv) pour pouvoir le mesurer plus tard. Rien de tout cela n'entre dans le score des idees.
+
+V71 : le premier point n'est plus une hypothese quand tous les echanges de Deribit ont ete lus (engine/optview.py, gex) : la position des vendeurs
+d'options est MESUREE, option par option. C'est le choix par defaut (src « all ») des que 80 % du gamma est connu ; la convention reste disponible
+(« conv » : toutes les bourses, « deribit »), et sert tant que la mesure n'est pas prete."""
 from __future__ import annotations
 
 VWAP_NAMES = {"dVWAP": "VWAP du jour", "wVWAP": "VWAP de la semaine", "mVWAP": "VWAP du mois", "yVWAP": "VWAP de l'année"}
@@ -27,7 +31,7 @@ def level_name(lv: dict) -> str:
 
 
 SCOPE_NAMES = {"all": "toutes les échéances", "week": "échéances des 7 prochains jours", "front": "prochaine échéance"}
-SRC_NAMES = {"all": "toutes les bourses lues", "deribit": "Deribit seul"}
+SRC_NAMES = {"all": "toutes les bourses lues", "deribit": "Deribit seul", "mes": "positions mesurées sur Deribit"}
 
 
 def pick(opt: dict, scope: str = "all", src: str = "all") -> tuple[dict | None, str, str]:
@@ -58,23 +62,25 @@ def max_pain_level(opt: dict, g: dict, scope: str) -> dict | None:
 
 def key_levels(g: dict, mp: dict | None = None, em: dict | None = None) -> list[dict]:
     """Niveaux de gamma a surveiller, du plus haut au plus bas (un strike n'apparait qu'une fois)."""
-    out, seen = [], set()
+    out, seen, real = [], set(), bool(g.get("measured"))
 
     def add(price, kind, label, gex=None, **kw):
         if price is None:
             return
         k = round(float(price), 2)
-        if kind in ("callwall", "putwall", "absgamma", "strike") and k in seen:
+        if kind in ("callwall", "putwall", "absgamma", "strike", "accel") and k in seen:
             if kind == "absgamma":                                       # le strike au plus fort gamma est deja un mur : on le dit sur le mur
                 for o in out:
                     if round(o["price"], 2) == k:
                         o["alsoAbs"] = True
             return
-        if kind in ("callwall", "putwall", "absgamma", "strike"):
+        if kind in ("callwall", "putwall", "absgamma", "strike", "accel"):
             seen.add(k)
         out.append({"price": float(price), "kind": kind, "label": label, "gex": gex, **kw})
-    add(g.get("callWall"), "callwall", "Mur de calls", g.get("callWallGex"))
-    add(g.get("putWall"), "putwall", "Mur de puts", g.get("putWallGex"))
+    add(g.get("callWall"), "callwall", "Plafond (frein mesuré)" if real else "Mur de calls", g.get("callWallGex"))
+    add(g.get("putWall"), "putwall", "Plancher (frein mesuré)" if real else "Mur de puts", g.get("putWallGex"))
+    for a in g.get("accels") or []:                                      # V71 : la ou les vendeurs d'options courent apres le prix
+        add(a["strike"], "accel", "Accélérateur (mesuré)", a["net"])
     add(g.get("absGamma"), "absgamma", "Plus fort gamma", g.get("absGammaGex"))
     add(g.get("flip"), "flip", "Bascule du gamma")
     if mp:
@@ -112,30 +118,45 @@ def zones(curve: list, flips: list[float]) -> list[dict]:
     return out
 
 
-def brief(opt: dict | None, levels: list[dict], price: float, atr: float | None, now_ms: int, scope: str = "all", src: str = "all") -> dict | None:
-    """Resume pour le graphique et la Lecture (BTC seulement) ; scope : all, week ou front ; src : all ou deribit."""
+def at(curve: list, p: float) -> float | None:
+    """V71 : gamma total si le Bitcoin vaut p, lu sur la courbe ; None : en dehors."""
+    for (a, u), (b, v) in zip(curve, curve[1:]):
+        if a <= p <= b and b > a:
+            return u + (v - u) * (p - a) / (b - a)
+    return None
+
+
+def brief(opt: dict | None, levels: list[dict], price: float, atr: float | None, now_ms: int, scope: str = "all", src: str = "all", measured: dict | None = None) -> dict | None:
+    """Resume pour le graphique et la Lecture (BTC seulement) ; scope : all, week ou front ; src : all (V71 : la mesure si elle est prete, sinon la
+    convention), conv (convention, toutes les bourses) ou deribit (convention) ; measured : engine.optview.OptView.gex()."""
     if not opt:
         return None
     if not opt.get("gex"):
         return {"error": opt.get("gexError") or "gamma indisponible"}
-    g, scope, src = pick(opt, scope, src)
+    want = scope if scope in SCOPE_NAMES else "all"
+    real = (measured or {}).get(want) if src not in ("conv", "deribit") else None
+    g, scope, src = (real, want, "mes") if real else pick(opt, scope, src)
     if not g:
         return {"error": f"aucune option pour : {SCOPE_NAMES[scope]}"}
     em = (opt.get("gexSets") or {}).get("em")
     mp = max_pain_level(opt, g, scope)
     px_ = price or g["spot"]
     keys = confluences(key_levels(g, mp, em), levels, px_, atr)
-    t = opt.get("t")
-    sign = 1 if g["total"] > 0 else -1 if g["total"] < 0 else 0
+    t = measured.get("t") if real else opt.get("t")
+    curve = g.get("curve") or []
+    here = at(curve, price) if price and abs(price / g["spot"] - 1) > 1e-4 else None      # V71 : le prix a bougé depuis la lecture du carnet, et a pu passer la bascule
+    total = g["total"] if here is None else here
+    sign = 1 if total > 0 else -1 if total < 0 else 0
     above_flip = None if g.get("flip") is None or not price else price > g["flip"]
     flips = g.get("flips") or ([g["flip"]] if g.get("flip") is not None else [])
-    return {"t": t, "stale": bool(t and now_ms - t > STALE_MS), "spot": g["spot"], "price": px_, "total": g["total"], "sign": sign, "flip": g.get("flip"),
+    return {"t": t, "stale": bool(t and now_ms - t > STALE_MS), "spot": g["spot"], "price": px_, "total": total, "sign": sign, "flip": g.get("flip"),
             "flips": flips, "aboveFlip": above_flip, "flipDistPct": (px_ / g["flip"] - 1.0) * 100.0 if g.get("flip") else None,
             "callWall": g.get("callWall"), "putWall": g.get("putWall"), "absGamma": g.get("absGamma"), "maxPain": mp, "em": em,
-            "flows": g.get("flows") or [], "levels": keys, "zones": zones(g.get("curve") or [], flips),
-            "strikes": g.get("strikes") or [], "curve": g.get("curve") or [], "nearShare": g.get("nearShare"), "n": g.get("n"), "expiries": g.get("expiries"),
+            "flows": g.get("flows") or [], "levels": keys, "zones": zones(curve, flips),
+            "strikes": g.get("strikes") or [], "curve": curve, "nearShare": g.get("nearShare"), "n": g.get("n"), "expiries": g.get("expiries"),
             "frontExpiry": g.get("frontExpiry"), "sources": g.get("sources") or [{"ex": "Deribit", "share": 1.0}], "scope": scope, "src": src,
-            "scopeName": SCOPE_NAMES[scope], "srcName": SRC_NAMES[src], "othersError": opt.get("gexOthersError")}
+            "scopeName": SCOPE_NAMES[scope], "srcName": SRC_NAMES[src], "othersError": None if real else opt.get("gexOthersError"),
+            "measured": bool(real), "known": ((measured or {}).get("known") or {}).get(want), "accels": g.get("accels") or []}
 
 
 def musd(v: float | None) -> str:
@@ -160,11 +181,12 @@ def flow_text(v: float) -> str:
 
 
 def regime_text(b: dict) -> str:
+    how = "mesuré sur les positions réelles" if b.get("measured") else "estimé"
     if b["sign"] > 0:
-        txt = ("Gamma positif au prix (estimé) : les teneurs de marché vendraient les hausses et achèteraient les baisses : mouvements plutôt "
+        txt = (f"Gamma positif au prix ({how}) : les teneurs de marché vendraient les hausses et achèteraient les baisses : mouvements plutôt "
                "amortis, le prix a tendance à être retenu par les gros strikes.")
     elif b["sign"] < 0:
-        txt = ("Gamma négatif au prix (estimé) : les teneurs de marché suivraient le mouvement (achat dans les hausses, vente dans les baisses) : "
+        txt = (f"Gamma négatif au prix ({how}) : les teneurs de marché suivraient le mouvement (achat dans les hausses, vente dans les baisses) : "
                "mouvements plutôt amplifiés.")
     else:
         txt = "Gamma proche de zéro au prix."
@@ -176,10 +198,11 @@ def regime_text(b: dict) -> str:
 
 def chip_value(b: dict) -> tuple[str, str]:
     """(valeur courte, note) pour la Lecture."""
+    a, c = ("plafond", "plancher") if b.get("measured") else ("calls", "puts")
     val = (f"{'positif' if b['sign'] > 0 else 'négatif' if b['sign'] < 0 else 'neutre'} {musd(b['total'])} par 1 % · bascule {px(b.get('flip'))}"
-           f" · calls {px(b.get('callWall'))} · puts {px(b.get('putWall'))}")
+           f" · {a} {px(b.get('callWall'))} · {c} {px(b.get('putWall'))}")
     conf = [f"{k['label'].lower()} {px(k['price'])} ≈ {', '.join(v['name'] for v in k['vwap'])}" for k in b["levels"]
-            if k.get("vwap") and k["kind"] in ("callwall", "putwall", "flip", "absgamma", "maxpain", "strike")]
+            if k.get("vwap") and k["kind"] in ("callwall", "putwall", "flip", "absgamma", "maxpain", "strike", "accel")]
     note = regime_text(b)
     if b.get("aboveFlip") is not None:
         note += f" Le prix est {'au-dessus' if b['aboveFlip'] else 'en dessous'} de la bascule ({px(b['flip'])}, écart {pct(b.get('flipDistPct'))})."
@@ -194,7 +217,11 @@ def chip_value(b: dict) -> tuple[str, str]:
         note += " Confluences avec les VWAP : " + " ; ".join(conf).rstrip(".") + "."
     srcs = ", ".join(f"{s['ex']} {pct((s.get('share') or 0) * 100, sign=False, dec=0)}" for s in b.get("sources") or [])
     note += f" Calcul : {b.get('scopeName', 'toutes les échéances')}, {srcs or 'Deribit'}."
-    note += " Hypothèse sur le sens des teneurs de marché, effet non mesuré sur le passé : contexte, hors score."
+    if b.get("measured"):
+        note += (f" Positions des vendeurs d'options mesurées sur tous les échanges de Deribit ({pct((b.get('known') or 0) * 100, sign=False, dec=0)} du gamma connu) ;"
+                 " leur effet sur le prix n'est pas encore mesuré sur le passé : contexte, hors score.")
+    else:
+        note += " Hypothèse sur le sens des teneurs de marché, effet non mesuré sur le passé : contexte, hors score."
     if b.get("stale"):
         note += " Données de plus de 30 minutes."
     return val, note

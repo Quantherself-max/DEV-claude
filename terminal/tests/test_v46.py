@@ -192,7 +192,12 @@ class StatePageTest(unittest.TestCase):
         self.assertLess(len(json.dumps(s)), 0.75 * len(json.dumps(raw)))         # 8 chiffres significatifs : bien plus léger
         a, b = [x for x in s["vwap"]["D"] if x is not None][-1], [x for x in raw["vwap"]["D"] if x is not None][-1]
         self.assertAlmostEqual(a / b, 1.0, places=6)
-        self.assertEqual(app.series_page("BTCUSDT", "1h", have=s["v"]), {"same": True, "ready": True, "v": s["v"]})
+        for _ in range(3):                                                       # V71 : la version contient la minute en cours ; si elle change entre les deux demandes, on recommence
+            s = app.series_page("BTCUSDT", "1h")
+            again = app.series_page("BTCUSDT", "1h", have=s["v"])
+            if "same" in again:
+                break
+        self.assertEqual(again, {"same": True, "ready": True, "v": s["v"]})
         self.assertEqual(server._slim({"a": [1.23456789012, None, "x", 3]}), {"a": [1.2345679, None, "x", 3]})
 
     def test_page_code(self):

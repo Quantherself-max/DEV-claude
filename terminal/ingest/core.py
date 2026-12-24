@@ -28,6 +28,7 @@ import urllib.request
 from collections import deque
 from decimal import Decimal
 
+from data import net
 from data.base import DataError
 
 
@@ -40,13 +41,13 @@ class IngestError(DataError):
 
 
 def urllib_transport(url: str, headers: dict, timeout: float):
-    req = urllib.request.Request(url, headers=headers)
+    req = urllib.request.Request(url, headers={**net.ACCEPT, **headers})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.status, dict(r.headers.items()), r.read()
+            return r.status, dict(r.headers.items()), net.body(r)
     except urllib.error.HTTPError as e:
         try:
-            body = e.read()
+            body = net.error_text(e, 4000).encode("utf-8")
         finally:
             e.close()
         return e.code, dict(e.headers.items()) if e.headers else {}, body
@@ -172,8 +173,9 @@ class HttpClient:
                     self.limiter.penalize(60.0 - self.now() % 60.0 + 0.5)        # jusqu'à la minute suivante (le compteur y repart de zéro)
 
     def get(self, path: str, params: dict | None = None, ttl: float = 0.0, weight: float = 1.0, stale_ok: bool = False,
-            timeout: float | None = None, retries: int | None = None, text: bool = False):
-        """`text` (V65) : la réponse est rendue telle quelle (page HTML), sans lecture JSON."""
+            timeout: float | None = None, retries: int | None = None, text: bool = False, floats: bool = False):
+        """`text` (V65) : la réponse est rendue telle quelle (page HTML), sans lecture JSON. `floats` (V71) : nombres à virgule ordinaires, bien
+        plus rapides à lire que les décimaux exacts (grandes listes d'échanges)."""
         url = self.url(path, params)
         if ttl > 0:
             val, age = self.cache.get(url)
@@ -195,7 +197,7 @@ class HttpClient:
                 self._note_headers(headers)
                 if status == 200:
                     try:
-                        data = body.decode("utf-8") if text else json.loads(body.decode("utf-8"), parse_float=Decimal)
+                        data = body.decode("utf-8") if text else json.loads(body.decode("utf-8"), parse_float=None if floats else Decimal)
                     except (ValueError, UnicodeDecodeError) as e:
                         err = IngestError(f"{self.name} : réponse illisible ({str(e)[:60]})", "format", 200)
                     else:

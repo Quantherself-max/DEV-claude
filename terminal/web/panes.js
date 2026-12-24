@@ -8,7 +8,7 @@
 //   - le temps, le zoom et la croix suivent le graphique des prix (et le graphique des prix suit une fenêtre qu'on déplace).
 // Les séries et les lectures restent calculées par panels.js (syncSubcharts, headPanes) ; ce module ne gère que les fenêtres.
 class PaneStack {
-  static get NAMES() { return {delta: 'Delta perp', dspot: 'Delta comptant', cvd: 'CVD', oi: 'Intérêt ouvert', liq: 'Liquidations', fund: 'Funding', szs: 'Flux par taille · spot', szp: 'Flux par taille · perpétuel'}; }
+  static get NAMES() { return {delta: 'Delta perp', dspot: 'Delta comptant', cvd: 'CVD', oi: 'Intérêt ouvert', liq: 'Liquidations', fund: 'Funding', optf: 'Flux d\'options', szs: 'Flux par taille · spot', szp: 'Flux par taille · perpétuel'}; }
   static get HEAD() { return 22; }               // hauteur d'une fenêtre réduite (sa barre seule)
   static get SEP() { return 5; }                 // poignée au-dessus de chaque fenêtre
   static get MIN() { return 46; }                // hauteur minimale d'une fenêtre ouverte
@@ -171,7 +171,7 @@ class PaneStack {
   total() { const hd = this.p.host.querySelector('.phead'); return this.p.host.clientHeight - (hd ? hd.offsetHeight : 0); }
   minMain(tot) { return Math.max(140, Math.round(tot * (this.p.host.clientWidth < 620 ? 0.42 : 0.25))); }   // place gardée aux bougies (plus sur téléphone)
   layout() {
-    if (!this.keys.length) { this.box.style.height = '0px'; return; }
+    if (!this.keys.length) { this.box.style.height = '0px'; this.p.host.style.setProperty('--subh', '0px'); return; }
     const tot = this.total();
     if (tot <= 0) return;
     const c = this.cfg(), n = this.keys.length, def = PaneStack.defH(n), tmp = this.tmp || {};
@@ -185,6 +185,7 @@ class PaneStack {
     }
     this.keys.forEach((k, i) => { const w = this.win[k]; w.h = hs[i]; w.el.style.height = hs[i] + 'px'; w.el.classList.toggle('min', !!c.min[k]); });
     this.box.style.height = (sum + n * PaneStack.SEP) + 'px';
+    this.p.host.style.setProperty('--subh', (sum + n * PaneStack.SEP) + 'px');          // V71 : sur téléphone, le bouton des dessins reste au-dessus des fenêtres
     this.margins();
     this.axis();
   }

@@ -232,7 +232,7 @@ class AppTest(unittest.TestCase):
 class PageTest(unittest.TestCase):
     def test_wired(self):
         q = read("qtab.js")
-        for s in ("function etfCard()", "['etf', 'gex', 'cexflow'].map(u => LT.api('/api/' + u)", "Flux des ETF", "Fonds par fonds, 7 jours", "Dernière séance"):
+        for s in ("function etfCard()", "['etf', 'gex', 'cexflow', 'options?part=resume'].map(u => LT.api('/api/' + u)", "Flux des ETF", "Fonds par fonds, 7 jours", "Dernière séance"):
             self.assertIn(s, q, s)
         h, a = read("index.html"), read("app.js")
         self.assertIn('id="etfKey" type="password"', h)

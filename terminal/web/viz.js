@@ -13,10 +13,11 @@ const VIZ = (() => {
 
   // ---------- nombres et dates en français ----------
   const ok = v => v != null && isFinite(v);
-  const num = (v, d = 0) => ok(v) ? (Math.round(v * 10 ** d) === 0 ? 0 : v).toLocaleString('fr-FR', {minimumFractionDigits: d, maximumFractionDigits: d}).replace('-', '−') : '–';
+  const NF = {}, nf = d => NF[d] || (NF[d] = new Intl.NumberFormat('fr-FR', {minimumFractionDigits: d, maximumFractionDigits: d}));         // V71 : gardé, en refaire un à chaque nombre prenait 35 fois plus de temps
+  const num = (v, d = 0) => ok(v) ? nf(d).format(Math.round(v * 10 ** d) === 0 ? 0 : v).replace('-', '−') : '–';
   const sgn = (v, d = 0) => !ok(v) ? '–' : (Math.round(v * 10 ** d) === 0 ? '' : v > 0 ? '+' : '−') + num(Math.abs(v), d);
-  const pct = (v, d = 1) => ok(v) ? sgn(v, d) + ' %' : '–';
-  const pc = (v, d = 0) => ok(v) ? num(v, d) + ' %' : '–';
+  const pct = (v, d = 1) => ok(v) ? sgn(v, d) + '\u00a0%' : '–';               // V71 : espace insécable, le signe ne passe jamais seul à la ligne
+  const pc = (v, d = 0) => ok(v) ? num(v, d) + '\u00a0%' : '–';
   function usd(v, sign) {
     if (!ok(v)) return '–';
     const a = Math.abs(v), t = a >= 1e9 ? num(a / 1e9, a >= 1e11 ? 0 : a >= 1e10 ? 1 : 2) + ' Md$' : a >= 1e6 ? num(a / 1e6, a >= 1e8 ? 0 : 1) + ' M$' : a >= 1e3 ? num(a / 1e3, 0) + ' k$' : num(a, 0) + ' $';
@@ -55,6 +56,7 @@ const VIZ = (() => {
     chart: '<path d="M4 19V9M4 6V4M9 20v-5M9 12V5M14 17v-6M14 8V4M19 20v-8M19 9V5"/><path d="M2.6 9h2.8v7H2.6zM7.6 12h2.8v5H7.6zM12.6 8h2.8v6h-2.8zM17.6 9h2.8v5h-2.8z" fill="currentColor" stroke="none" opacity=".9"/>',
     quant: '<path d="M3 20h18"/><path d="M5 16l4-5 4 3 6-8"/><circle cx="19" cy="6" r="1.8" fill="currentColor" stroke="none"/>',
     macro: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.6 2.4 3.8 5.2 3.8 8.5s-1.2 6.1-3.8 8.5c-2.6-2.4-3.8-5.2-3.8-8.5S9.4 5.9 12 3.5z"/>',
+    options: '<path d="M3 20h18" opacity=".55"/><path d="M3 15.5h7.5L20 5"/><circle cx="10.5" cy="15.5" r="1.7" fill="currentColor" stroke="none"/>',
     ideas: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.6"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/>',
     test: '<path d="M4 4v16h16"/><path d="M7 14.5l3-3.4 3 2.2 5-6.3"/><path d="M14.6 7H18v3.4"/>',
     gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.8 1.8M16.7 16.7l1.8 1.8M18.5 5.5l-1.8 1.8M7.3 16.7l-1.8 1.8"/>',
@@ -128,7 +130,7 @@ const VIZ = (() => {
   if (typeof document !== 'undefined') {
     document.addEventListener('mouseover', e => {
       const q = e.target.closest && e.target.closest('[data-help]');
-      if (q) { const r = q.getBoundingClientRect(); tip(`<div class="hp">${esc(q.dataset.help)}</div>`, r.right, r.top + r.height / 2, r); helpEl = q; }
+      if (q) { const r = q.getBoundingClientRect(); tip(`<div class="hp">${esc(fine(q.dataset.help))}</div>`, r.right, r.top + r.height / 2, r); helpEl = q; }
       else if (helpEl && Date.now() - touchAt > 800) { helpEl = null; tip(null); }          // l'élément expliqué a été redessiné sous la souris
     });
     document.addEventListener('mouseout', e => { if (Date.now() - touchAt < 800 || !helpEl || helpEl.contains(e.relatedTarget)) return; helpEl = null; tip(null); });
@@ -163,7 +165,7 @@ const VIZ = (() => {
     const w = Math.round(el.clientWidth);
     seen.set(el, {s, w});
     if (w < 40) return;
-    try { ({bars, quad, ladder, candles}[s.type] || lines)(el, s, w, s.h || 180); }
+    try { (s.draw || {bars, quad, ladder, candles}[s.type] || lines)(el, s, w, s.h || 180); }                       // V71 : une page peut fournir son propre dessin
     catch (e) { el.innerHTML = `<div class="vzerr">Graphique indisponible (${esc(e.message)})</div>`; if (window.LT && LT.showErr) LT.showErr(e, 'graphique'); }
   }
 
@@ -433,7 +435,7 @@ const VIZ = (() => {
   function versus(v, lo, hi, mean, o = {}) {
     const f = o.fmt || (q => sgn(q, 2)), a = Math.min(lo, v, 0), b = Math.max(hi, v, 0), pd = (b - a) * 0.12, x = q => r1((q - a + pd) / (b - a + 2 * pd) * 100), out = v > hi || v < lo;
     return `<div class="vs"><div class="vt"><i style="left:${x(lo)}%;width:${r1(x(hi) - x(lo))}%"></i><u style="left:${x(mean)}%"></u><s style="left:${x(0)}%"></s><b style="left:${x(v)}%;background:${v >= hi ? C.up : v <= lo ? C.dn : C.warn}"></b></div>` +
-      `<div class="vl2"><span style="left:${x((lo + hi) / 2)}%">hasard</span><span class="me" style="left:${x(v)}%">${esc(o.name || 'nous')} ${esc(f(v))}</span></div></div>`;
+      `<div class="vl2">${Math.abs(x((lo + hi) / 2) - x(v)) < 26 ? '' : `<span style="left:${x((lo + hi) / 2)}%">hasard</span>`}<span class="me" style="left:${Math.max(9, Math.min(91, x(v)))}%">${esc(o.name || 'nous')} ${esc(f(v))}</span></div></div>`;     // les deux noms ne se marchent pas dessus
   }
   // tableau mois × années en couleurs (rouge → gris → vert)
   function months(cells, o = {}) {
@@ -467,10 +469,21 @@ const VIZ = (() => {
       `<div class="f">${left != null && !wait ? `<span>${left > 0 ? `sortie au plus tard ${until(t.until)}` : 'durée écoulée'}</span>` : ''}${o.buttons || ''}</div></article>`;
   }
   const point = () => typeof matchMedia !== 'undefined' && matchMedia('(hover: none)').matches ? 'Touche' : 'Survole';
+  // V71 : aucune ligne ne commence par « ; », « : », « ? », « ! », « % » ou un guillemet fermant (espace insécable) ; les balises ne sont pas touchées
+  const fine = s => String(s).replace(/(<[^>]*>)|« | (?=[;:?!%»])/g, (m, tag) => tag || (m[0] === '«' ? '«\u00a0' : '\u00a0'));
   const help = t => t ? `<button class="q" type="button" data-help="${esc(t)}" aria-label="Explication : ${esc(t)}">?</button>` : '';
   // carte : titre, explication courte (« ? »), contenu, phrase de lecture
-  const card = o => `<section class="cd${o.cls ? ' ' + o.cls : ''}"${o.id ? ` id="${o.id}"` : ''}>${o.title ? `<header><h3>${o.title}</h3>${help(o.help)}${o.right ? `<div class="rt">${o.right}</div>` : ''}</header>` : ''}${o.read ? `<p class="rd">${o.read}</p>` : ''}${o.body || ''}${o.foot ? `<footer>${o.foot}</footer>` : ''}</section>`;
-  const stat = o => `<div class="st${o.tone ? ' ' + o.tone : ''}"${o.help ? ` data-help="${esc(o.help)}"` : ''}><span>${esc(o.label)}</span><b>${o.value}</b>${o.sub ? `<small>${o.sub}</small>` : ''}${o.spark || ''}</div>`;
+  const card = o => fine(`<section class="cd${o.cls ? ' ' + o.cls : ''}"${o.id ? ` id="${o.id}"` : ''}>${o.title ? `<header><h3>${o.title}</h3>${help(o.help)}${o.right ? `<div class="rt">${o.right}</div>` : ''}</header>` : ''}${o.read ? `<p class="rd">${o.read}</p>` : ''}${o.body || ''}${o.foot ? `<footer>${o.foot}</footer>` : ''}</section>`);
+  const stat = o => fine(`<${o.href ? `a href="${esc(o.href)}"` : 'div'} class="st${o.tone ? ' ' + o.tone : ''}"${o.help ? ` data-help="${esc(o.help)}"` : ''}><span>${esc(o.label)}</span><b>${o.value}</b>${o.sub ? `<small>${o.sub}</small>` : ''}${o.spark || ''}</${o.href ? 'a' : 'div'}>`);      // V71 : href, la tuile mène à la page qui l'explique
+  // V71 : penchant des paris d'options (engine/optview.py, flux) : place sur la jauge, de −100 (baisse) à +100 (hausse), et mots. La case suit toujours le
+  // mot écrit dessous (équilibré, légèrement ou nettement, très nettement) ; dans la case, l'aiguille suit le rang dans le passé, ou la taille de l'écart
+  const TILT = [[0, 18, 0, 0.5, 0, 0.05], [22, 39, 0.5, 0.8, 0.05, 0.12], [41, 58, 0.8, 0.95, 0.12, 0.25], [62, 98, 0.95, 1, 0.25, 0.5]];
+  const lean = (tilt, rank, level) => {
+    const [p, q, r0, r1, a0, a1] = TILT[level] || TILT[0], a = Math.abs(tilt), f = ok(rank) && (level || a >= 0.05) ? (rank - r0) / (r1 - r0) : (a - a0) / (a1 - a0);
+    return Math.sign(tilt) * (p + (q - p) * Math.max(0, Math.min(1, f)));
+  };
+  const tiltPos = d => (!d || !d.gross ? null : lean(d.tilt, d.rank, d.level));
+  const tiltWord = d => (!d.dir ? 'Équilibré' : ['', 'Légèrement ', 'Nettement ', 'Très nettement '][d.level] + (d.dir > 0 ? 'à la hausse' : 'à la baisse'));
   const tag = (t, tone) => `<span class="tg ${tone || ''}">${tone === 'up' ? '▲ ' : tone === 'dn' ? '▼ ' : ''}${esc(t)}</span>`;
   const state = (k, t) => `<span class="ss ${k}">${icon(k === 'ok' ? 'ok' : k === 'no' ? 'cross' : 'warn', 16)}${esc(t)}</span>`;
   const more = (t, html, open) => `<details class="mo"${open ? ' open' : ''}><summary>${icon('right', 14)}${esc(t)}</summary><div>${html}</div></details>`;
@@ -478,6 +491,6 @@ const VIZ = (() => {
   const empty = (t, sub) => `<div class="em">${esc(t)}${sub ? `<small>${esc(sub)}</small>` : ''}</div>`;
   const load = t => `<div class="ld"><i></i>${esc(t || 'Chargement…')}</div>`;
 
-  return {scale, fly, spread, pills, point, C, esc, ok, num, sgn, pct, pc, usd, val, evName, evBrief, evRow, imp, impOf, day, ago, until, DF, icon, ticks, timeTicks, tip, tipRow, slot, paint, spark, gauge, ring, hbars, seg, legend, versus, months, card, stat, tag, state, more, pick, empty, load, help, trade, resultOf, riskOf, DECIDED};
+  return {fine, scale, fly, spread, pills, point, C, esc, ok, num, sgn, pct, pc, usd, val, evName, evBrief, evRow, imp, impOf, day, ago, until, DF, icon, ticks, timeTicks, tip, tipRow, slot, paint, spark, gauge, ring, hbars, seg, legend, versus, months, card, stat, lean, tiltPos, tiltWord, tag, state, more, pick, empty, load, help, trade, resultOf, riskOf, DECIDED};
 })();
 if (typeof module !== 'undefined') module.exports = VIZ;

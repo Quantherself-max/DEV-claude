@@ -226,7 +226,7 @@ class ElementsTests(unittest.TestCase):
         out = run_desk("return {keys: Object.keys(Desk.EL), btc: Object.keys(Desk.EL).filter(k => Desk.EL[k][3])};")
         for k in self.OLD + self.NEW:
             self.assertIn(k, out["keys"])
-        self.assertEqual(sorted(out["btc"]), ["gex", "heat"])                     # réservés au BTC
+        self.assertEqual(sorted(out["btc"]), ["gex", "heat", "optb", "optc", "optf"])      # réservés au BTC (V71 : les options)
 
     def test_presets_are_quiet(self):
         out = run_desk("return {p: Desk.PRESET, heat: Desk.freshSet('heat'), main: Desk.freshSet('main'), views: Desk.VIEWS};")

@@ -47,10 +47,14 @@ class GexPageTests(unittest.TestCase):
 
     def test_page_says_why_when_nothing_is_there(self):
         with tempfile.TemporaryDirectory(**TMP_KW) as tmp:
-            app = self.make_app(tmp, {"derivs": {"options": {}}, "errors": {"options": "Deribit injoignable"}})
+            snap = {"derivs": {"options": {}}, "errors": {"options": "Deribit injoignable"}}
+            app = self.make_app(tmp, snap)
             r = app.service.gex_page()
             self.assertFalse(r["ok"])
             self.assertIn("Deribit injoignable", r["why"])
+            self.assertFalse(r["wait"])                                         # V71 : en panne n'est pas « en cours de lecture »
+            snap["errors"] = {}
+            self.assertTrue(app.service.gex_page()["wait"])
             app.service.ext = None
             self.assertIn("désactivés", app.service.gex_page()["why"])
 

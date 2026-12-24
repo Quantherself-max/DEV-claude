@@ -29,7 +29,7 @@ class PagesTests(unittest.TestCase):
 
     def test_one_macro_entry_and_an_ideas_page(self):
         nav = HTML[HTML.index('<nav id="nav"'):HTML.index('</nav>')]
-        self.assertEqual(re.findall(r'data-nav="(\w+)"', nav), ["desk", "quant", "macro", "ideas", "backtest"])      # V69 : cinq sections, une seule entrée Macro
+        self.assertEqual(re.findall(r'data-nav="(\w+)"', nav), ["desk", "quant", "options", "macro", "ideas", "backtest"])      # V71 : six sections, une seule entrée Macro
         self.assertIn('<script src="macro.js"></script>', HTML)
         self.assertIn('data-page="ideas"', HTML)                                             # la page des idées de trade existe
         self.assertEqual(HTML.count('id="ideasBox"'), 1)

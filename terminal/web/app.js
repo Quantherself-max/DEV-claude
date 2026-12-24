@@ -87,7 +87,7 @@ const st = {logs: {}, hold: false, symbol: null, tf: '1h', data: null, mode: 'es
   vpOpts: {vD: true, vW: true, vM: false, vY: false, bands: false, avwap: true, profiles: true, range: false},
   layout: 'main', prevLayout: null, sideOpen: true, ws: {}, instTab: null, minGrade: 9, heatEx: ['binance', 'okx', 'bybit', 'coinbase'], bookHeat: null, liqMap: null, ind: null,
   page: 'desk', sub: '', planOn: true, planKey: null, plans: [], planHide: [], planShow: [], planSig: '', sig: null,
-  theme: 'nuit', mainOpts: {sess: true, sessW: false, sessM: false, sessQ: false, sessPM: false, sessY: false, sessPY: false, sessA: false, vpDelta: 'side', nodes: true, dpoc: true, npoc: true, tpoM: true, tpoW: true, tpoD: true, tpo4: false, tpo1: false, vwap: true, dom: false, big: true, bigMin: 2, bigLabels: 'top', absorb: true, absorbMode: 'fortes', gex: true, gexScope: 'all', gexSrc: 'all', gexLevels: 'ess', gexZones: false, gexBars: 'net', sizes: false, sizeMkt: 'both', sizeGroups: '3', sizeReset: 'all', sizeScale: 'own',
+  theme: 'nuit', mainOpts: {sess: true, sessW: false, sessM: false, sessQ: false, sessPM: false, sessY: false, sessPY: false, sessA: false, vpDelta: 'side', nodes: true, dpoc: true, npoc: true, tpoM: true, tpoW: true, tpoD: true, tpo4: false, tpo1: false, vwap: true, dom: false, big: true, bigMin: 2, bigLabels: 'top', absorb: true, absorbMode: 'fortes', gex: true, gexScope: 'all', gexSrc: 'all', gexLevels: 'ess', gexZones: false, gexBars: 'net', optf: false, optc: false, optb: false, optMode: 'bars', optbMin: 250000, sizes: false, sizeMkt: 'both', sizeGroups: '3', sizeReset: 'all', sizeScale: 'own',
     vwapW: false, vwapM: false, vwapY: false, avwap: false, vol: true, heat: false, liqmap: false, oi: false, fund: false, fundMode: '8h', delta: false, dspot: false, cvd: false, liq: false, deltaThr: false, deltaCvd: true, cvdMode: 'both', cvdReset: 'all', deltaUnit: 'coin', oiMode: 'candles', oiColor: 'dir', zones: true}, flow: null,
   mtf: {n: 4, tfs: ['5m', '15m', '1h', '4h', '1d']}, tpoKinds: {M: true, W: true, D: true, '4h': false, '1h': false},
   tpoOpts: {mode: 'auto', fine: false, vol: true, comp: true, naked: true, ib: true, expand: false,
@@ -482,7 +482,7 @@ function banner(kind, html) {
   b.className = kind; b.hidden = false;
   if (b.innerHTML !== html) b.innerHTML = html;
 }
-const NEED_API = 70;                                                   // niveau d'interface attendu du programme (server.py, API_LEVEL) : le détail par version est dans README.md
+const NEED_API = 71;                                                   // niveau d'interface attendu du programme (server.py, API_LEVEL) : le détail par version est dans README.md
 const LAUNCHER = /Mac/.test(navigator.platform || navigator.userAgent) ? 'Lancer-Terminal-Mac.command' : 'Lancer-Terminal-Windows.bat';
 const serverOld = () => !!st.cfg && !(st.cfg.api >= NEED_API);
 function updateBanner(d) {
@@ -645,10 +645,10 @@ function buildControls(cfg) {
   if (cfg.cbWs && (!cb.ws || cb.sym !== st.symbol)) cbConnect();
 }
 
-// ---------- V69 : cinq pages (barre du haut), panneau de droite, barre du graphique ----------
-const PAGES = {desk: 'Graphique', quant: 'Quant', macro: 'Macro', ideas: 'Idées', backtest: 'Backtest'};
+// ---------- V69 : les pages (barre du haut ; V71 : « Options »), panneau de droite, barre du graphique ----------
+const PAGES = {desk: 'Graphique', quant: 'Quant', options: 'Options', macro: 'Macro', ideas: 'Idées', backtest: 'Backtest'};
 const OLD_PAGES = {overview: 'ideas', signals: 'ideas', history: 'ideas', analysis: 'macro'};           // adresses et pages retenues d'avant la V69
-const PAGE_MOD = {quant: ['QUANTV', 'quantBox', 'qtab.js'], macro: ['Macro', 'macroBox', 'macro.js'], ideas: ['Ideas', 'ideasBox', 'ideas.js'], backtest: ['Backtest', 'btBox', 'backtest.js']};
+const PAGE_MOD = {quant: ['QUANTV', 'quantBox', 'qtab.js'], options: ['Opt', 'optBox', 'options.js'], macro: ['Macro', 'macroBox', 'macro.js'], ideas: ['Ideas', 'ideasBox', 'ideas.js'], backtest: ['Backtest', 'btBox', 'backtest.js']};
 const modOf = n => { try { return new Function('return typeof ' + n + ' !== "undefined" ? ' + n + ' : null')(); } catch (e) { return null; } };
 function navigate(page, sub) {
   if (OLD_PAGES[page]) { page = OLD_PAGES[page]; sub = ''; }
@@ -1115,7 +1115,7 @@ async function openSettings(section) {
     $('#aCool').value = s.alertCooldownHours;
     $('#aSweep').checked = !!s.alertSweep;
     $('#aZones').checked = s.alertZones !== false;
-    $('#mwTg').checked = !!s.macroWeekTelegram;
+    $('#mwTg').checked = !!s.macroWeekTelegram; $('#optTg').checked = !!s.optionTelegram;
     $('#mmTg').checked = !!s.macroMonthTelegram;
     $('#aMode').value = s.alertMode === 'all' ? 'all' : 'ideas'; $('#aExtra').hidden = $('#aMode').value !== 'all';
     $('#aMacro').checked = s.alertMacro !== false;
@@ -1239,7 +1239,7 @@ $('#saveSettings').onclick = () => busy($('#saveSettings'), $('#saveRes'), async
   const src = (document.querySelector('input[name=source]:checked') || {}).value;
   const before = st.cfg ? st.cfg.source + '|' + st.cfg.symbols.join(',') + '|' + (st.cfg.historyYears || 0) : '';
   const body = {source: src, symbols: $('#symbols').value.split(/[\s,;]+/).filter(Boolean), telegramChatId: $('#tgChat').value.trim(),
-    alertMinScore: +$('#aScore').value, alertTf: $('#aTf').value, alertCooldownHours: +$('#aCool').value, alertSweep: $('#aSweep').checked, alertMode: $('#aMode').value, alertZones: $('#aZones').checked, alertMacro: $('#aMacro').checked, macroWeekTelegram: $('#mwTg').checked, macroMonthTelegram: $('#mmTg').checked, historyYears: +$('#histYears').value, footprintDays: +$('#fpDays').value, sizeHistDays: $('#sizeHistDays') ? +$('#sizeHistDays').value : undefined,
+    alertMinScore: +$('#aScore').value, alertTf: $('#aTf').value, alertCooldownHours: +$('#aCool').value, alertSweep: $('#aSweep').checked, alertMode: $('#aMode').value, alertZones: $('#aZones').checked, alertMacro: $('#aMacro').checked, macroWeekTelegram: $('#mwTg').checked, optionTelegram: $('#optTg').checked, macroMonthTelegram: $('#mmTg').checked, historyYears: +$('#histYears').value, footprintDays: +$('#fpDays').value, sizeHistDays: $('#sizeHistDays') ? +$('#sizeHistDays').value : undefined,
     xOn: $('#xOn').checked, xAccounts: $('#xAccounts').value, xPosts: +$('#xPosts').value,
     signalOn: $('#sOn').checked, signalMinScore: +$('#sMin').value, signalMaxWeek: +$('#sMax').value, signalMaxPerSymbol: +$('#sMaxSym').value, signalLeverage: +$('#sLev').value, signalTrendGate: $('#sTrend').checked, signalDirection: $('#sDir').value, signalOpposite: $('#sOpp').value};
   if ($('#tgToken').value.trim()) body.telegramToken = $('#tgToken').value.trim();
@@ -1288,7 +1288,7 @@ function loop() {
 function hasMod(name) { try { return typeof window[name] !== 'undefined' || new Function('return typeof ' + name + ' !== "undefined"')(); } catch (e) { return false; } }
 // V54.3 : quand un fichier n'arrive pas, la page demande au serveur qui l'a arrêté : le serveur (il répond une erreur), le navigateur
 // (le serveur envoie le fichier mais une extension l'empêche d'arriver ou de s'exécuter) ou le serveur arrêté.
-const MOD_WHY = {}, MODS = [['QUANTV', 'qtab.js'], ['GEXV', 'gex.js'], ['Dessins', 'dessins.js'], ['Rail', 'rail.js'], ['Macro', 'macro.js'], ['Ideas', 'ideas.js'], ['Backtest', 'backtest.js'], ['Controle', 'controle.js']];
+const MOD_WHY = {}, MODS = [['QUANTV', 'qtab.js'], ['GEXV', 'gex.js'], ['Dessins', 'dessins.js'], ['Rail', 'rail.js'], ['Opt', 'options.js'], ['Macro', 'macro.js'], ['Ideas', 'ideas.js'], ['Backtest', 'backtest.js'], ['Controle', 'controle.js']];
 const MOD_OF = Object.fromEntries(MODS.map(([g, f]) => [f, g]));
 // V69 : fichiers dont toute la page a besoin (dessin des graphiques, icônes, formes). S'il en manque un, les fichiers suivants n'ont pas pu
 // démarrer non plus : les redemander ne suffit pas. La page se recharge une fois toute seule, puis elle dit clairement ce qui manque.

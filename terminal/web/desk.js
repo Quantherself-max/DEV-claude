@@ -53,7 +53,10 @@ const Desk = (() => {
     dom: ['Carnet d\'ordres', 'la taille en attente à chaque prix, à droite du graphique', 'Carnet et gros ordres'],
     big: ['Gros ordres', 'bulles : vert, un gros acheteur ; rouge, un gros vendeur', 'Carnet et gros ordres'],
     absorb: ['Absorptions', 'gros volume qui n\'a pas fait bouger le prix', 'Carnet et gros ordres'],
-    gex: ['Options (gamma)', 'plafond, plancher, bascule et mouvement attendu', 'Options', true],
+    gex: ['Niveaux des options (gamma)', 'plafond, plancher, accélérateur, bascule : où les vendeurs d\'options pèsent sur le prix', 'Options', true],
+    optc: ['Éventail des prix attendus', 'à droite du prix : jusqu\'où le Bitcoin peut aller, d\'après les options', 'Options', true],
+    optb: ['Gros paris d\'options', 'losanges : vert, un gros pari à la hausse ; rouge, à la baisse', 'Options', true],
+    optf: ['Flux d\'options', 'de quel côté penchent les paris de chaque bougie', 'Options', true],
     plan: ['Idées envoyées', 'entrée, stop et objectif des idées parties sur Telegram', 'Idées'],
   };
   // V69 : fenêtre « Indicateurs » : recherche, familles à gauche, modèles prêts à l'emploi ; les réglages apparaissent sous un indicateur allumé
@@ -64,16 +67,17 @@ const Desk = (() => {
   const VB_DEF = ['W', 'pW', 'M', 'Q', 'pQ', 'Y', 'pY', 'ppY', 'pppY'];
   // V63 : une liste choisie avant la V63 reçoit l'année d'il y a trois ans en plus (une fois : dès qu'on coche ou décoche, la liste est la sienne)
   const vbKeys = s => Array.isArray(s.vbK) ? VB.map(v => v[0]).filter(k => s.vbK.includes(k) || (k === 'pppY' && !s.vbV)) : VB_DEF.slice();
+  const OPTB = [100000, 250000, 500000, 1000000];                 // V71 : gros paris d'options : seuils proposés (dollars échangés)
   const VIEWS = {main: 'Graphique', blank: 'Vierge', heat: 'Heatmap'};
   const PRESET = {main: {zones: true, vwap: true, vol: true, plan: true}, blank: {}, heat: {heat: true, liqmap: false, big: true, vol: true, plan: true},
     flow: {vwap: true, vol: true, big: true, plan: true, delta: true, cvd: true, oi: true}, volume: {vwap: true, vol: true, sess: true, sessW: true, npoc: true, plan: true},
-    liqs: {vol: true, pools: true, ppools: true, liqmap: true, oi: true, liq: true, plan: true}};
+    liqs: {vol: true, pools: true, ppools: true, liqmap: true, oi: true, liq: true, plan: true}, opts: {vol: true, gex: true, optc: true, optb: true, optf: true, plan: true}};
   const MODELS = [['main', 'Conseillé', 'zones, VWAP, volume et idées'], ['flow', 'Order flow', 'delta, CVD, intérêt ouvert, gros ordres'], ['volume', 'Volume', 'profils du jour et de la semaine, POC vierges'],
-    ['liqs', 'Liquidations', 'poches, carte, intérêt ouvert'], ['blank', 'Graphique nu', 'tout retirer']];
+    ['liqs', 'Liquidations', 'poches, carte, intérêt ouvert'], ['opts', 'Options', 'niveaux, éventail, gros paris, flux'], ['blank', 'Graphique nu', 'tout retirer']];
   const OLD_MAIN = ['zones', 'sess', 'vwap', 'vol', 'plan'];           // réglage d'origine avant la V69 : remplacé par le nouveau (plus léger) s'il n'a jamais été changé
   const VIEW_TF = {heat: '5m'};                                   // unité de temps de départ d'une vue (ensuite : la dernière choisie dans cette vue)
   const MO_KEYS = ['sess', 'sessW', 'sessM', 'sessQ', 'sessPM', 'sessY', 'sessPY', 'sessA', 'nodes', 'dpoc', 'spk', 'npoc', 'tpoM', 'tpoW', 'tpoD', 'tpo4', 'tpo1', 'vwap', 'vwapW', 'vwapM', 'vwapY', 'avwap', 'vwapb',
-    'vol', 'heat', 'liqmap', 'oi', 'fund', 'delta', 'dspot', 'cvd', 'liq', 'sizes', 'dom', 'big', 'absorb', 'gex', 'zones'];
+    'vol', 'heat', 'liqmap', 'oi', 'fund', 'delta', 'dspot', 'cvd', 'liq', 'sizes', 'dom', 'big', 'absorb', 'gex', 'optc', 'optb', 'optf', 'zones'];
   const freshSet = view => ({els: {...PRESET[view]}, minGrade: 9, bigMin: 2, absorbMode: 'fortes', bigLabels: 'top', heatEx: EX.map(e => e[0]), tf: VIEW_TF[view] || null});
 
   // ---------- espaces par instrument ----------
@@ -137,8 +141,8 @@ const Desk = (() => {
     Object.assign(S.mainOpts, {bigMin: s.bigMin, absorbMode: s.absorbMode, bigLabels: s.bigLabels, deltaCvd: cvd !== 'off', cvdMode: cvd === 'off' ? 'both' : cvd,   // V55 : le CVD a sa fenêtre
       cvdReset: ['D', 'W', 'M'].includes(s.cvdReset) ? s.cvdReset : 'all', deltaUnit: s.deltaUnit === 'usd' ? 'usd' : 'coin',
       oiMode: s.oiMode === 'chg' ? 'chg' : 'candles', oiColor: s.oiColor === 'pos' ? 'pos' : 'dir', fundMode: ['an', 'cum'].includes(s.fundMode) ? s.fundMode : '8h',   // V55 : vert / rouge par défaut
-      gexScope: ['week', 'front'].includes(s.gexScope) ? s.gexScope : 'all', gexSrc: s.gexSrc === 'deribit' ? 'deribit' : 'all', gexLevels: s.gexLevels === 'all' ? 'all' : 'ess',
-      gexZones: s.gexZones === 'on', gexBars: s.gexBars === 'split' ? 'split' : 'net',
+      gexScope: ['week', 'front'].includes(s.gexScope) ? s.gexScope : 'all', gexSrc: ['deribit', 'conv'].includes(s.gexSrc) ? s.gexSrc : 'all', gexLevels: s.gexLevels === 'all' ? 'all' : 'ess',
+      gexZones: s.gexZones === 'on', gexBars: s.gexBars === 'split' ? 'split' : 'net', optMode: ['cum', 'cumD'].includes(s.optMode) ? s.optMode : 'bars', optbMin: OPTB.includes(s.optbMin) ? s.optbMin : 250000,      // V71
       sizeMkt: ['spot', 'perp'].includes(s.sizeMkt) ? s.sizeMkt : 'both', sizeGroups: s.sizeGroups === '5' ? '5' : '3',
       sizeReset: ['D', 'W', 'M'].includes(s.sizeReset) ? s.sizeReset : 'all', sizeScale: s.sizeScale === 'shared' ? 'shared' : 'own',
       vpDelta: vpDeltaOf(s), vpMkt: vpMktOf(s), vpCount: vpCountOf(s), deltaBars: true, deltaThr: s.deltaThr === true,
@@ -160,12 +164,12 @@ const Desk = (() => {
     changed([...PROF_KEYS, 'dom'].includes(k));
   }
   // ---------- V53 : fenêtres sous le graphique ----------
-  const PANE_KEYS = ['delta', 'dspot', 'cvd', 'oi', 'liq', 'fund', 'szs', 'szp'];          // V55 : l'ordre d'origine, comme TradingView
-  const PANE_EL = ['delta', 'dspot', 'cvd', 'oi', 'liq', 'fund', 'sizes'];                // éléments qui sont des fenêtres sous le graphique
-  const PANE_NAMES = {delta: 'Delta perpétuel', dspot: 'Delta comptant', cvd: 'CVD', oi: 'Intérêt ouvert', liq: 'Liquidations', fund: 'Funding',
+  const PANE_KEYS = ['delta', 'dspot', 'cvd', 'oi', 'liq', 'fund', 'optf', 'szs', 'szp'];          // V55 : l'ordre d'origine, comme TradingView
+  const PANE_EL = ['delta', 'dspot', 'cvd', 'oi', 'liq', 'fund', 'optf', 'sizes'];                // éléments qui sont des fenêtres sous le graphique
+  const PANE_NAMES = {delta: 'Delta perpétuel', dspot: 'Delta comptant', cvd: 'CVD', oi: 'Intérêt ouvert', liq: 'Liquidations', fund: 'Funding', optf: 'Flux d\'options',
     szs: 'Flux par taille d\'ordre · spot', szp: 'Flux par taille d\'ordre · perpétuel'};
   const PANE_SUB = {delta: 'barres du perpétuel Binance, couleur selon la force', dspot: 'barres du comptant Binance', cvd: 'cumul du delta : perpétuel, comptant ou les deux',
-    oi: 'en bougies ou en variation', liq: 'shorts liquidés en haut, longs liquidés en bas', fund: '% par 8 h, par an ou cumulé',
+    oi: 'en bougies ou en variation', liq: 'shorts liquidés en haut, longs liquidés en bas', fund: '% par 8 h, par an ou cumulé', optf: 'paris à la hausse moins paris à la baisse, en dollars',
     szs: 'petits, moyens et gros ordres du spot Binance', szp: 'petits, moyens et gros ordres du perpétuel Binance'};
   function paneCfg() {
     const s = curSet(), obj = (x, ok) => Object.fromEntries(Object.entries(x && typeof x === 'object' ? x : {}).filter(([k, v]) => PANE_KEYS.includes(k) && ok(v)));
@@ -174,7 +178,7 @@ const Desk = (() => {
   }
   function paneShown() {
     const s = curSet(), on = k => s.els[k] === true, m = ['spot', 'perp'].includes(s.sizeMkt) ? s.sizeMkt : 'both';
-    return {delta: on('delta'), dspot: on('dspot'), cvd: on('cvd'), oi: on('oi'), liq: on('liq'), fund: on('fund'), szs: on('sizes') && m !== 'perp', szp: on('sizes') && m !== 'spot'};
+    return {delta: on('delta'), dspot: on('dspot'), cvd: on('cvd'), oi: on('oi'), liq: on('liq'), fund: on('fund'), optf: on('optf') && allowed('optf'), szs: on('sizes') && m !== 'perp', szp: on('sizes') && m !== 'spot'};
   }
   function setPane(k, on) {                           // le flux par taille est UN élément : ses deux fenêtres passent par « sizeMkt »
     const s = curSet();
@@ -250,7 +254,9 @@ const Desk = (() => {
     else if (k === 'heat') extra = ok ? `${EX.map(([e, n]) => `<button class="lg-ex${s.heatEx.includes(e) ? ' on' : ''}" data-lex="${e}" title="Afficher ou retirer ${n}">${n}</button>`).join('')}${vis ? `<span class="lg-st">${heatStatus()}</span>` : ''}` : '<span class="lg-st">BTC seulement</span>';
     else if (k === 'liqmap') extra = vis ? `<span class="lg-st">${liqStatus()}</span>` : '';
     else if (!ok) extra = '<span class="lg-st">BTC seulement</span>';
-    else if (k === 'gex' && vis) { const g = (st().data || {}).gex, r = g && !g.error && g.levels ? Panel.gexLines(g) : null; extra = `<span class="lg-st"${r ? ` title="${esc(r[1])}"` : ''}>${r ? `<i class="dot" style="background:${g.sign > 0 ? '#4386f7' : g.sign < 0 ? '#e76624' : '#7c879d'}"></i>${r[0]}` : g && g.error ? 'indisponible' : 'lecture…'}</span>`; }   // V69
+    else if (k === 'gex' && vis) { const g = (st().data || {}).gex, r = g && !g.error && g.levels ? Panel.gexLines(g) : null; extra = `<span class="lg-st"${r ? ` title="${esc(r[1])}"` : ''}>${r ? `<i class="dot" style="background:${g.sign > 0 ? '#4386f7' : g.sign < 0 ? '#e76624' : '#7c879d'}"></i>${r[0]} · ${r[2]}` : g && g.error ? 'indisponible' : 'lecture…'}</span>`; }   // V69
+    else if (k === 'optc' && vis) { const O = st().optc, q = O && O.cone && O.cone.find(c => c[0] - (O.t || 0) >= 0.9 * 864e5); extra = `<span class="lg-st" title="Zone claire : 8 chances sur 10. Zone marquée : 1 chance sur 2.">${q ? `en 24 h : ${LT.fmtP(Math.round(q[1]))} à ${LT.fmtP(Math.round(q[5]))}` : 'lecture…'}</span>`; }   // V71
+    else if (k === 'optb' && vis) extra = `<span class="lg-st">≥ ${LT.fmtUsdShort(OPTB.includes(s.optbMin) ? s.optbMin : 250000)} $</span>`;
     return `<div class="lg-item${vis ? '' : ' off'}${ok ? '' : ' na'}" data-lk="${k}"><span class="lg-name">${esc(name)}</span>${extra}` +
       `<span class="lg-act"><button class="lg-eye" data-leye="${k}" title="${vis ? 'Masquer' : 'Afficher'}">${vis ? EYE : EYE_OFF}</button><button class="lg-x" data-lx="${k}" title="Retirer du graphique">✕</button></span></div>`;
   }
@@ -312,11 +318,13 @@ const Desk = (() => {
     if (k === 'gex') return '<span class="ddopts">' +
       sel('gexScope', 'Options prises en compte : toutes les échéances (niveaux de fond), les 7 prochains jours, ou seulement la prochaine échéance (niveaux du jour)',
         [['all', 'toutes les échéances'], ['week', '7 prochains jours'], ['front', 'prochaine échéance']], ['week', 'front'].includes(s.gexScope) ? s.gexScope : 'all') +
-      sel('gexSrc', 'Bourses d\'options : Deribit, Bybit et OKX ensemble, ou Deribit seul', [['all', 'toutes les bourses'], ['deribit', 'Deribit seul']], s.gexSrc === 'deribit' ? 'deribit' : 'all') +
+      sel('gexSrc', 'Positions mesurées : le terminal a lu tous les échanges de chaque option sur Deribit et compté de quel côté était le pressé. Convention : le calcul le plus répandu, qui suppose le sens des positions.', [['all', 'positions mesurées (conseillé)'], ['conv', 'convention, trois bourses'], ['deribit', 'convention, Deribit seul']], ['deribit', 'conv'].includes(s.gexSrc) ? s.gexSrc : 'all') +
       sel('gexLevels', 'Niveaux essentiels (plafond, plancher, bascule, aimant, mouvement attendu), ou aussi le max pain et les paliers', [['ess', 'niveaux essentiels'], ['all', 'tous les niveaux']], s.gexLevels === 'all' ? 'all' : 'ess') +
       sel('gexZones', 'Une fine bande au bord droit du graphique : bleue là où les options freinent le prix, orange là où elles l\'accélèrent', [['off', 'sans bande'], ['on', 'bande à droite']], s.gexZones === 'on' ? 'on' : 'off') +
       sel('gexBars', 'Barres au bord gauche : l\'effet net à chaque prix, ou les options d\'achat et de vente séparées', [['net', 'effet net'], ['split', 'achat et vente séparés']], s.gexBars === 'split' ? 'split' : 'net') +
-      '<a class="ddlink" href="/docs/guide_gamma.pdf" target="_blank" rel="noopener">Comprendre chaque niveau (PDF) →</a></span>';
+      '<a class="ddlink" href="/docs/guide_gamma.pdf" target="_blank" rel="noopener">Les options en images (guide PDF) →</a></span>';
+    if (k === 'optf') return sel('optMode', 'Paris de chaque bougie, ou leur somme : depuis le début du graphique, ou depuis minuit (UTC)', [['bars', 'par bougie'], ['cum', 'cumulé'], ['cumD', 'cumulé du jour']], ['cum', 'cumD'].includes(s.optMode) ? s.optMode : 'bars');      // V71
+    if (k === 'optb') return sel('optbMin', 'Montant minimal échangé pour ces options (la prime)', OPTB.map(v => [String(v), `≥ ${LT.fmtUsdShort(v)} $`]), String(OPTB.includes(s.optbMin) ? s.optbMin : 250000));
     if (PROF_KEYS.includes(k)) return '<span class="ddopts">' + sel('vpMkt', 'Marché des profils (V67) : perpétuel Binance, comptant Binance (mêmes outils : POC, VAH, VAL, nœuds, POC évolutifs et vierges, delta par prix), ou les deux (le profil du comptant en contour ambre sur celui du perpétuel). Le réglage vaut pour tous les profils de ce graphique ; « tout l\'historique » reste au perpétuel.',
       [['perp', 'perpétuel'], ['spot', 'comptant'], ['both', 'perpétuel + comptant']], vpMktOf(s)) + sel('vpDelta', 'Delta à chaque prix (acheteurs agressifs moins vendeurs agressifs) : dans une colonne en face du profil (à droite : les acheteurs dominent, à gauche : les vendeurs), en bout de barre du profil (comme avant), ou sans delta. Le réglage vaut pour tous les profils de ce graphique.',
       [['side', 'delta en face du profil'], ['in', 'delta en bout de barre'], ['off', 'sans delta']], vpDeltaOf(s)) +
@@ -372,7 +380,7 @@ const Desk = (() => {
     const nav = (k, t, c) => `<button type="button" data-cat="${esc(k)}" class="${!chQ && chCat === k ? 'on' : ''}">${esc(t)}${c ? `<i>${c}</i>` : ''}</button>`;
     chooser.innerHTML = `<div class="ch-h"><b>Indicateurs</b><input type="search" data-chq placeholder="Rechercher : VWAP, liquidations, delta…" value="${esc(chQ)}" autocomplete="off" spellcheck="false"><button type="button" class="ch-x" data-chx title="Fermer (Échap)">✕</button></div>` +
       '<div class="ch-b"><nav class="ch-n">' + nav('on', 'Sur le graphique', n) + nav('all', 'Tous') + '<span>Familles</span>' + CATS.map(c => nav(c, c, Object.keys(EL).filter(k => EL[k][2] === c && k in s.els).length)).join('') +
-      '<span>Modèles</span>' + MODELS.map(([k, t, d]) => `<button type="button" data-preset="${view === 'heat' && k === 'main' ? 'heat' : k}" title="Remplacer les indicateurs de cette vue : ${esc(d)}">${esc(t)}<small>${esc(d)}</small></button>`).join('') + '</nav>' +
+      '<span>Modèles</span>' + MODELS.filter(m => m[0] !== 'opts' || isBtc(st().symbol)).map(([k, t, d]) => `<button type="button" data-preset="${view === 'heat' && k === 'main' ? 'heat' : k}" title="Remplacer les indicateurs de cette vue : ${esc(d)}">${esc(t)}<small>${esc(d)}</small></button>`).join('') + '</nav>' +
       `<div class="ch-l">${listHtml()}</div></div>`;
     chooser.querySelector('.ch-l').scrollTop = top;
     if (typing) { const i = chooser.querySelector('[data-chq]'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
@@ -398,7 +406,7 @@ const Desk = (() => {
       const t = e.target, s = curSet();
       if (t.dataset.vbk) { const cur = vbKeys(s); s.vbK = t.checked ? [...cur, t.dataset.vbk] : cur.filter(x => x !== t.dataset.vbk); s.vbV = 2; changed(); return; }   // V61 ; V63 : vbV
       if (t.dataset.chel) { if (t.checked) s.els[t.dataset.chel] = true; else delete s.els[t.dataset.chel]; changed([...PROF_KEYS, 'dom'].includes(t.dataset.chel)); }
-      else if (t.dataset.copt) { s[t.dataset.copt] = ['vpMkt', 'absorbMode', 'fundMode', 'oiMode', 'oiColor', 'deltaUnit', 'cvdMode', 'cvdReset', 'gexScope', 'gexSrc', 'gexLevels', 'gexZones', 'gexBars', 'sizeMkt', 'sizeGroups', 'sizeReset', 'sizeScale', 'vpDelta', 'heatContrast', 'heatScale', 'vpCount', 'vbMult', 'vbFill'].includes(t.dataset.copt) ? t.value : ['deltaCvd', 'deltaBars', 'deltaThr'].includes(t.dataset.copt) ? t.value === '1' : +t.value; changed(t.dataset.copt === 'vpDelta' || t.dataset.copt === 'vpMkt'); }
+      else if (t.dataset.copt) { s[t.dataset.copt] = ['vpMkt', 'absorbMode', 'fundMode', 'oiMode', 'oiColor', 'deltaUnit', 'cvdMode', 'cvdReset', 'gexScope', 'gexSrc', 'gexLevels', 'gexZones', 'gexBars', 'optMode', 'sizeMkt', 'sizeGroups', 'sizeReset', 'sizeScale', 'vpDelta', 'heatContrast', 'heatScale', 'vpCount', 'vbMult', 'vbFill'].includes(t.dataset.copt) ? t.value : ['deltaCvd', 'deltaBars', 'deltaThr'].includes(t.dataset.copt) ? t.value === '1' : +t.value; changed(t.dataset.copt === 'vpDelta' || t.dataset.copt === 'vpMkt'); }
       else if (t.dataset.ptog != null) { LT.togglePlan(t.dataset.ptog); fillChooser(); }
       else if (t.dataset.anadd != null) { const V = st().vpd; if (V && t.value) LT.saveVP(V.specs, [...V.anchors, t.value]).then(fillChooser); }
     });
@@ -439,9 +447,9 @@ const Desk = (() => {
     });
   }
   function tabText(b, px, ch) {
-    const t = px ? LT.fmtP(px) : '', c = ch == null ? '' : (ch >= 0 ? '+' : '−') + LT.num(Math.abs(ch), 2) + ' %', pp = b.children[1], pc = b.children[2];
+    const t = px ? LT.fmtP(px) : '', s = ch >= 0.005 ? 'up' : ch <= -0.005 ? 'dn' : '', c = ch == null ? '' : (s === 'up' ? '+' : s ? '−' : '') + LT.num(Math.abs(ch), 2) + ' %', pp = b.children[1], pc = b.children[2];
     if (pp.textContent !== t) pp.textContent = t;
-    if (pc.textContent !== c) { pc.textContent = c; pc.className = 'pc ' + (ch == null ? '' : ch >= 0 ? 'up' : 'dn'); }
+    if (pc.textContent !== c) { pc.textContent = c; pc.className = 'pc ' + s; }
   }
   // V70 : à chaque transaction, la pastille de la paire affichée : son prix et sa variation bougent ensemble
   function tickTab(px) { const b = document.querySelector('#instTabs button.on'); if (b && b.dataset.inst === st().symbol) tabText(b, px, LT.change24(st().symbol)); }
@@ -811,16 +819,16 @@ const Desk = (() => {
   async function pollInd(force) {
     const S = st(), d = S.data;
     const O = S.mainOpts;
-    if (!mainVisible() || !(O.oi || O.delta || O.fund || O.dspot || O.cvd || O.liq) || !d || !d.candles || !d.candles.length || indState.busy) return;
+    if (!mainVisible() || !(O.oi || O.delta || O.fund || O.dspot || O.cvd || O.liq || O.optf) || !d || !d.candles || !d.candles.length || indState.busy) return;
     // V55 : comptant pour la fenêtre « Delta comptant » ou le CVD du comptant ; liquidations pour leur fenêtre (relues toutes les 15 secondes)
     const wSpot = () => !!O.dspot || (!!O.cvd && ['spot', 'both'].includes(O.cvdMode));
-    const fund = !!O.fund, spot = wSpot(), liq = !!O.liq;
-    const key = [S.symbol, S.tf, d.candles[d.candles.length - 1][0], fund, spot, liq].join('|');
-    if (!force && key === indState.key && S.ind && Date.now() - (S.ind.at || 0) < (liq ? 15000 : 30000)) return;
+    const fund = !!O.fund, spot = wSpot(), liq = !!O.liq, opt = !!O.optf;
+    const key = [S.symbol, S.tf, d.candles[d.candles.length - 1][0], fund, spot, liq, opt].join('|');
+    if (!force && key === indState.key && S.ind && Date.now() - (S.ind.at || 0) < (liq || opt ? 15000 : 30000)) return;
     indState.busy = true;
     try {
-      const r = await LT.api(`/api/indicators?symbol=${S.symbol}&tf=${S.tf}${fund ? '&fund=1' : ''}${spot ? '&spot=1' : ''}${liq ? '&liq=1' : ''}`);   // V35 : funding ; V37 : spot ; V55 : liquidations
-      if (r.symbol !== S.symbol || r.tf !== S.tf || fund !== !!O.fund || spot !== wSpot() || liq !== !!O.liq) return;
+      const r = await LT.api(`/api/indicators?symbol=${S.symbol}&tf=${S.tf}${fund ? '&fund=1' : ''}${spot ? '&spot=1' : ''}${liq ? '&liq=1' : ''}${opt ? '&opt=1' : ''}`);   // V71 : flux d'options ; V35 : funding ; V37 : spot ; V55 : liquidations
+      if (r.symbol !== S.symbol || r.tf !== S.tf || fund !== !!O.fund || spot !== wSpot() || liq !== !!O.liq || opt !== !!O.optf) return;
       r.at = Date.now(); indState.key = key; S.ind = r; S.version++;
     } catch (e) { /* le prochain passage reessaiera */ } finally { indState.busy = false; }
   }
@@ -838,10 +846,21 @@ const Desk = (() => {
       r.at = Date.now(); sizeState.key = key; S.size = r; S.version++;
     } catch (e) { /* le prochain passage reessaiera */ } finally { sizeState.busy = false; }
   }
+  // V71 : éventail des prix attendus et gros paris (options du Bitcoin), une fois par minute quand l'un des deux est affiché
+  const optState = {busy: false, at: 0};
+  async function pollOpt() {
+    const S = st(), O = S.mainOpts;
+    if (!mainVisible() || !(O.optc || O.optb) || !isBtc(S.symbol) || optState.busy || Date.now() - optState.at < (S.optc && S.optc.cone && S.optc.cone.length ? 60000 : 5000)) return;
+    optState.busy = true; optState.at = Date.now();
+    try {
+      const r = await LT.api('/api/options?part=graphe');
+      if (r.ok) { S.optc = r.d; S.version++; renderLegend(); }
+    } catch (e) { /* le prochain passage reessaiera */ } finally { optState.busy = false; }
+  }
   async function pollHeat(force) {
     clearTimeout(heatTimer);
     heatTimer = setTimeout(() => pollHeat(false), 8000);
-    pollInd(force); pollSize(force);
+    pollInd(force); pollSize(force); pollOpt();
     if (!heatWanted()) return;
     const q = heatQuery();
     if (!q) return;
@@ -851,7 +870,7 @@ const Desk = (() => {
   let viewSig = '', viewT = 0;
   function tick() {
     try {                                             // jamais d'erreur ici : la boucle d'affichage du terminal s'arrêterait
-      pollInd(false); pollSize(false);
+      pollInd(false); pollSize(false); pollOpt();
       if (!heatWanted()) return;
       const q = heatQuery(); if (!q) return;
       const s = [Math.round(q.t0 / 60000), Math.round(q.t1 / 60000), q.lo.toPrecision(4), q.hi.toPrecision(4), q.cols, q.rows].join();

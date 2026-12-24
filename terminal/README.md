@@ -1,7 +1,8 @@
-# Liq Terminal (V70)
+# Liq Terminal (V71)
 
 Un terminal **local**, qui tourne uniquement sur ton PC. Il rassemble :
 
+- **Le flux d'options, lu échange par échange** (V71) : une page **Options** pour voir de quel côté penchent les paris, qui mise gros et sur quoi, où les options freinent ou accélèrent vraiment le prix, jusqu'où le Bitcoin peut aller et avec quelles chances, corrigées par ce qui est arrivé depuis 2021 (voir « V71 » plus bas).
 - **Tout l'historique du Bitcoin, et chaque chiffre vérifié** (V70) : le Bitcoin depuis juillet 2010 sur le graphique et dans les profils de volume, livré avec le terminal (rien à télécharger) ; trois fois moins de mémoire ; un seul calcul de profil partout, celui de TradingView ; un contrôle permanent des données, qui répare ce qui manque (voir « V70 » plus bas).
 - **Un terminal redessiné** (V69) : cinq pages au lieu de huit écrans et de huit onglets de texte, un graphique rangé comme TradingView, 56 outils de dessin, une échelle de prix qui se recale toute seule quand tu changes de paire, des pages Quant, Macro, Idées et Backtest lues en images, et les bilans macro sur Telegram en une seule image (voir « V69 » plus bas).
 - **Six défauts corrigés** (V68) : le journal des idées suit la règle mesurée, une idée en retard part au prix du moment (ou pas du tout), aucun message Telegram ne se perd, les poches de liquidation se créent en continu, une panne de l'intérêt ouvert ne fige plus les bougies, la mise à jour n'installe jamais une version plus ancienne (voir « V68 » plus bas).
@@ -26,7 +27,7 @@ Un terminal **local**, qui tourne uniquement sur ton PC. Il rassemble :
 - **Le flux par taille d'ordre sur plusieurs mois** (V41) : historique à l'heure (180 jours par défaut, réglable) pour les grandes unités de temps (voir « V41 » plus bas).
 - **Un onglet GEX** (V40) : le gamma des options BTC sur une page à part, à côté de tes graphiques : profil par strike, murs, bascule, régime, flux de couverture, mouvement attendu, échéances et bourses (voir « V40 » plus bas).
 - **Flux par taille d'ordre, spot et perpétuel** (V39) : comme « Volume By Side (delta) » d'Aggr, le delta cumulé en dollars des petits ordres (particuliers), des moyens et des gros (institutions), ou des 5 tailles d'Aggr, sur le spot et le perpétuel Binance, avec une lecture « qui achète, qui vend » (voir « V39 » plus bas).
-- **Gamma des options BTC plus complet, et un guide PDF pour le comprendre** (V38) : Deribit, Bybit et OKX additionnés, choix des échéances (toutes, 7 jours, prochaine), strike au plus fort gamma, max pain, mouvement attendu 24 heures, flux de couverture estimés et zones de gamma positif / négatif ; le guide `web/docs/guide_gamma.pdf` explique chaque niveau (voir « V38 » plus bas).
+- **Gamma des options BTC plus complet, et un guide PDF pour le comprendre** (V38) : Deribit, Bybit et OKX additionnés, choix des échéances (toutes, 7 jours, prochaine), strike au plus fort gamma, max pain, mouvement attendu 24 heures, flux de couverture estimés et zones de gamma positif / négatif  (voir « V38 » plus bas ; le guide PDF a été refait en V71).
 - **Intérêt ouvert, delta, CVD et funding plus précis, et lus ensemble** (V37) : qui ouvre et qui ferme ses positions à chaque bougie, delta en dollars exacts, CVD du spot à côté de celui du perpétuel, funding pondéré par la durée, cumulé et toutes bourses (voir « V37 » plus bas).
 - **Le même terminal sur ton PC et ton Mac, et les unités 1 minute, semaine et mois** (V36) : tes réglages sont gardés sur le disque et, avec un dossier iCloud, Google Drive, OneDrive ou Dropbox, recopiés sur tes autres ordinateurs (voir « V36 » plus bas).
 - **Le funding sous le graphique et tes propres onglets de graphiques** (V35) : élément « Funding » (barres, % par 8 heures ou par an, estimation de la période en cours) et bouton « ＋ » pour ajouter des graphiques vierges que tu construis à ta façon (voir « V35 » plus bas).
@@ -99,12 +100,13 @@ Si Binance est injoignable depuis ton PC, un bandeau rouge l'affiche avec un bou
 
 ## Lire le terminal
 
-Cinq pages, toujours dans la barre du haut (en bas de l'écran sur un téléphone) :
+Six pages, toujours dans la barre du haut (en bas de l'écran sur un téléphone) :
 
 | Page | La question à laquelle elle répond |
 |---|---|
 | **Graphique** | Où est le prix, et où sont les niveaux qui comptent ? |
 | **Quant** | Qui achète, où est le levier, que font les gros acteurs ? |
+| **Options** | De quel côté penchent les paris, et jusqu'où le Bitcoin peut-il aller ? |
 | **Macro** | L'économie aide-t-elle le Bitcoin, et qu'est-ce que ça donne ensuite ? |
 | **Idées** | Quelles idées sont en cours, et qu'ont donné les anciennes ? |
 | **Backtest** | Qu'est-ce que ces idées auraient rapporté, et est-ce solide ? |
@@ -126,6 +128,60 @@ Cinq pages, toujours dans la barre du haut (en bas de l'écran sur un téléphon
 - **Contenu du message.** Chaque message contient les probabilités : chance d'atteinte en 24 h et rebond comparé au hasard.
 - **Démarrage.** Au démarrage, le terminal envoie un seul résumé, sans rafale. Il envoie au maximum 6 alertes par heure.
 - **Condition.** Le terminal doit tourner, donc le PC doit être allumé.
+
+## Ce qui est nouveau en V71 : le flux d'options, lu échange par échange
+
+Une nouvelle page, **Options**, entre Quant et Macro. Les règles des idées de trade, leur mesure et le journal n'ont pas changé : les options sont du contexte, elles n'entrent dans aucune note.
+
+### Pourquoi
+On voit partout combien d'options sont ouvertes, plus rarement qui les a achetées ou vendues. C'est pourtant ce qui décide si les vendeurs d'options freinent le prix ou l'accélèrent. Le calcul le plus répandu le suppose : calls vendus par le public, puts achetés. Le terminal, lui, lit chaque échange de Deribit depuis la naissance de chaque option, regarde de quel côté était le pressé (celui qui accepte le prix de l'autre), et compte.
+
+### La page Options : cinq onglets, une question chacun
+| Onglet | La question à laquelle il répond |
+|---|---|
+| **Flux** | De quel côté penchent les paris, sur 4 heures à 30 jours ? Est-ce rare ? Est-ce que ça annonce la suite ? |
+| **Gros paris** | Qui mise gros, sur quel prix, pour quelle date, et que lui faut-il pour gagner ? Les précédents ont-ils gagné ? |
+| **Niveaux** | Où les options freinent-elles le prix, où l'accélèrent-elles, et que feraient leurs vendeurs s'il bougeait de 1, 2 ou 5 % ? |
+| **Amplitude** | Jusqu'où le Bitcoin peut-il aller, et avec quelles chances touche-t-il le prix que tu tapes ? |
+| **Échéances** | Quand les options expirent-elles, et quel frein disparaît ce jour-là ? |
+
+- **Un pari pèse ce qu'il vaut en Bitcoin**, pas son nombre de contrats. Les jambes d'une même stratégie et les blocs négociés sont réunis en un seul ordre, et un bloc d'options négocié avec un contrat à terme en face ne compte pas comme un pari sur la direction : il est déjà couvert.
+- **Un mot fort se mérite.** Pour être annoncé, un écart entre hausse et baisse doit se voir (au moins 5 % du total) et être rare, comparé aux périodes passées de même longueur. Quand le passé lu est trop court pour le dire, la page l'écrit : il faut dix jours d'échanges pour juger une période de 24 heures, 285 pour une période de 30 jours.
+- **« Mesuré » ou « supposé »** est toujours écrit. Le terminal passe à la mesure quand il connaît au moins 80 % du poids des options ; avant (la première demi-heure environ), il garde le calcul habituel et le dit.
+- **Les options de l'ETF Bitcoin de BlackRock** (Cboe, cours différés de 15 minutes) sont montrées à côté de celles de Deribit, converties en prix du Bitcoin. Leur sens n'est pas publié : elles ne sont jamais comptées dans la mesure.
+- **Guide** : le lien en haut de la page ouvre dix pages d'images qui expliquent tout, au format téléphone. Il remplace l'ancien guide du gamma.
+
+### Sur le graphique, et dans le reste du terminal
+- **Indicateurs, modèle « Options »** : les niveaux (plafond, plancher, bascule, accélérateur), l'éventail des prix attendus à droite du prix, les gros paris en losanges à l'heure où ils sont tombés, et le flux bougie par bougie sous le graphique.
+- **Vue Gamma** : elle utilise la mesure dès qu'elle est prête ; le menu « Source » permet de revenir au calcul habituel.
+- **Page Quant et panneau Marché** : le penchant des paris et la fourchette attendue d'ici demain.
+- **Claude** (discussion et Telegram) lit tout ça avec un outil à lui : « qui a misé gros aujourd'hui ? », « quelles chances de toucher 60 000 avant vendredi ? ».
+- **Telegram** : deux messages rares, **coupés au départ**. Réglages, « Telegram, ce que je reçois », case « Options du Bitcoin » : un pari d'un million de dollars ou plus (deux par jour au maximum), et la veille d'une échéance de plus de 3 milliards.
+- **Contrôle des données** : la lecture des échanges, celle des archives et l'ETF ont chacune leur ligne, et le volume lu est recoupé avec celui que Deribit annonce.
+- **Une panne reste chez elle** : si la lecture des options ne démarre pas ou s'arrête, la page Options dit pourquoi et tout le reste marche comme avant.
+
+### Ce que disent les mesures
+Sur l'indice de volatilité de Deribit et les prix de Binance, tous les jours du 25 mars 2021 au 22 décembre 2026 :
+
+- **Les options voient trop large.** Quand elles annoncent 30 % de chances de toucher un prix, il est touché 20 % du temps en 1 jour, 21 % en 7 jours, 24 % en 30 jours. Les chances affichées sont donc corrigées.
+- **Leur fourchette tient plus souvent que promis** : 80 % du temps à 1 jour et 78 % à 7 jours, au lieu de 68 %.
+- **Le « max pain » n'attire pas le prix** : sur 38 vraies échéances de novembre et décembre 2026, le Bitcoin s'en est rapproché 19 à 21 fois. Pile ou face.
+- **Le flux n'annonce rien de prouvé à ce jour.** Les études publiées trouvent la même chose. Le terminal refait la mesure toutes les heures sur ses propres échanges et l'écrit en bas de l'onglet Flux. Le bouton **« Lire deux ans d'échanges »** la rend bien plus solide : 100 à 200 Mo chez Deribit, environ une heure en arrière-plan ; « Arrêter » l'interrompt quand tu veux.
+
+### Combien ça pèse
+- **Mémoire** : 12 à 17 Mo de plus que la V70, au repos comme à l'usage, mesurés côte à côte avec les trois paires.
+- **Téléchargement** : 4 à 5 Mo au premier lancement pour 30 jours d'échanges, en tâche de fond, puis moins de 1 Mo par jour. Le carnet des options est lu une seule fois pour tout le terminal (avant, trois lectures séparées).
+- **Disque** : une douzaine de Mo pour 40 jours d'échanges. Les jours plus anciens gardent leurs sommes heure par heure.
+
+### Réglages
+`TERMINAL_OPTIONS_DAYS` : jours d'échanges lus au départ (30 ; 0 pour le direct seul ; 760 au plus). `TERMINAL_OPTIONS_IBIT=0` : sans l'ETF. `TERMINAL_OPTION_WHALES=0` : coupe toute la lecture des échanges d'options. `TERMINAL_OPTION_TELEGRAM=1` : les deux messages Telegram.
+
+### Limites
+- **Deribit et le Cboe n'ont pas pu être joints d'ici** : la lecture a été vérifiée avec une vraie journée d'échanges (11 septembre 2026), de vraies photos du carnet (novembre et décembre 2026) et une bourse d'essai. Au premier lancement, regarde la pastille d'état, « Contrôle des données » : « Échanges d'options un par un », « Archives des options » et « Options sur l'ETF de BlackRock » doivent passer au vert.
+- **Le pressé est le plus souvent le client, pas toujours.** « Mesuré » veut dire compté sur les échanges, pas certain.
+- **Les archives de Deribit commencent fin novembre 2024** : « deux ans d'échanges » veut dire à partir de là.
+- **Bybit et OKX** ne sont pas lus échange par échange : ils comptent dans le calcul habituel, pas dans la mesure.
+- Rien ne prouve encore que ces niveaux suffisent à faire bouger le prix : un repère, pas un signal.
 
 ## Ce qui est nouveau en V70 : tout l'historique du Bitcoin, et chaque chiffre vérifié
 
@@ -883,7 +939,7 @@ En tête de la carte : le nombre d'ordres, le notionnel, le delta net cumulé, l
 - toutes les heures, une photo de l'intérêt ouvert de chaque option ;
 - au premier lancement, la lecture des 24 dernières heures de transactions (environ 13 pages, quelques secondes).
 
-Tout est gardé 3 jours sur le disque. La première comparaison complète sur 24 heures arrive 24 heures après le premier lancement ; avant, la carte dit l'écart réel entre les deux photos comparées. Réglages : `TERMINAL_OPTION_WHALES=0` coupe ce lecteur, et `TERMINAL_WHALE_USD` fixe le seuil d'enregistrement (1 000 000 par défaut).
+Tout est gardé 3 jours sur le disque. La première comparaison complète sur 24 heures arrive 24 heures après le premier lancement ; avant, la carte dit l'écart réel entre les deux photos comparées. Réglages : `TERMINAL_OPTION_WHALES=0` coupe ce lecteur (et, depuis la V71, toute la lecture des échanges d'options), et `TERMINAL_WHALE_USD` fixe le seuil d'enregistrement (1 000 000 par défaut).
 
 **Les gamma, max pain, volatilité et skew** sont séparés en deux cartes côte à côte.
 
@@ -1142,8 +1198,8 @@ Nouvel élément **« Flux par taille d'ordre »** (« ＋ Éléments », famill
 - **Deux lignes de lecture en bas à gauche** : le régime et l'écart à la bascule, puis les flux à ±2 %, le mouvement attendu et ce qui a été pris en compte. Sur téléphone, elles passent à la ligne.
 - Lien « Comprendre chaque niveau (PDF) » vers le guide.
 
-### Le guide PDF (`web/docs/guide_gamma.pdf`, 24 pages au format téléphone)
-L'idée du gamma, l'hypothèse sur le sens des positions, puis chaque niveau (ce que c'est, comment le terminal le calcule, à quoi il sert, comment s'en servir, les pièges), les réglages, un tableau récapitulatif, cinq scénarios, le lien avec SOL, une routine en 6 étapes, les limites et un lexique. Les schémas viennent du moteur du terminal appliqué à un marché d'options fictif.
+### Le guide PDF (`web/docs/guide_gamma.pdf`)
+Remplacé en V71 par un guide en dix pages d'images, au format téléphone : ce qu'est une option, la page Options onglet par onglet, les niveaux sur le graphique, ce que les mesures disent vraiment, et une routine courte.
 
 ### Limites
 - Formats de Bybit et OKX écrits d'après leur documentation publique, **non vérifiés** contre leurs vrais serveurs (aucun accès depuis l'endroit où le terminal a été construit) : une réponse inattendue donne une erreur lisible, jamais un faux chiffre.

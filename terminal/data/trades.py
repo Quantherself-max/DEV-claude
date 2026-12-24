@@ -25,7 +25,7 @@ from pathlib import Path
 
 from engine import footprint as fpm
 from engine import sizeflow as sfm
-from . import listing
+from . import listing, net
 from .files import write_text
 
 VISION = "https://data.binance.vision/data/futures/um/daily/aggTrades"
@@ -56,7 +56,7 @@ def http_bytes(url: str, timeout: float = 120.0) -> bytes | None:
     req = urllib.request.Request(url, headers={"User-Agent": "liq-terminal/1.0"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.read()
+            return net.body(r)                                    # archive déjà compressée : lue telle quelle, et comptée
     except urllib.error.HTTPError as e:
         if e.code == 404:
             return None

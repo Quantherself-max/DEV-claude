@@ -127,6 +127,8 @@ class Config:
     whales_on: bool = True               # V51 : baleines des options BTC et photos horaires de l'intérêt ouvert (Deribit, en continu, léger)
     etf_on: bool = True                  # V65 : flux des ETF au comptant (BTC, ETH, SOL) dans l'onglet Quant : Farside, puis SoSoValue avec une clé
     etf_key: str = ""                    # V65 : clé de l'API SoSoValue (facultative ; reste dans .env, jamais synchronisée)
+    options_days: int = 30               # V71 : jours d'échanges d'options lus dans les archives de Deribit (0 : seulement le direct)
+    options_ibit: bool = True            # V71 : options sur l'ETF Bitcoin de BlackRock (Cboe, différé de 15 minutes)
     whale_usd: float = 1_000_000.0       # V51 : notionnel minimal d'un ordre d'options pour être une baleine (dollars)
     sizeflow_days: int = 14               # V39 : jours de transactions du marche SPOT (flux par taille d'ordre) ; et jours recents du perpetuel dont l'archive est relue une fois pour ce flux ; 0 = spot desactive
     sizeflow_history_days: int = 90       # V40.1 : historique a l'heure du flux par taille (archives relues une fois, quelques Ko gardes par jour) ; 0 = coupe
@@ -177,6 +179,7 @@ class Config:
     signal_direction: str = "both"        # both = achats et ventes | long = achat seulement : les ventes deviennent des « alertes pour tes longs » | short
     signal_opposite: str = "hedge"        # V25.2 : idee dans l'autre sens pendant une idee en cours : hedge = envoyee en couverture, sans annuler la premiere | never = attendre la fin
     macro_week_telegram: bool = False     # bilan macro de la semaine envoye sur Telegram le samedi matin (V18) : desactive par defaut (Telegram = idees de trade)
+    option_telegram: bool = False         # V71 : très gros pari d'options (1 M$ ou plus, 2 messages par jour au plus) et veille d'une très grosse échéance : coupé au départ
     macro_month_telegram: bool = False    # analyse macro du mois envoyee sur Telegram le 1er du mois suivant (V25) : desactive par defaut
     signal_trend_gate: bool = True        # n'envoyer que les idees dans le sens de la tendance de fond (moyennes 50 j / 200 j) : seul filtre valide par le backtest
     # avis d'influenceurs sur X (facultatif, indicatif, hors score) : jeton X (API officielle) + comptes a suivre
@@ -243,6 +246,8 @@ def load_config(env_path: Path | None = None) -> Config:
     c.cexflow_on = g("TERMINAL_CEXFLOW", "1").lower() not in ("0", "false", "non", "no")
     c.quant_on = g("TERMINAL_QUANT", "1").lower() not in ("0", "false", "non", "no")
     c.whales_on = g("TERMINAL_OPTION_WHALES", "1").lower() not in ("0", "false", "non", "no")
+    c.options_days = int(max(0, min(760, num("TERMINAL_OPTIONS_DAYS", c.options_days))))
+    c.options_ibit = g("TERMINAL_OPTIONS_IBIT", "1").lower() not in ("0", "false", "non", "no")
     c.etf_on = g("TERMINAL_ETF", "1").lower() not in ("0", "false", "non", "no")
     c.etf_key = g("TERMINAL_SOSOVALUE_API_KEY", "").strip()
     try:
@@ -297,6 +302,7 @@ def load_config(env_path: Path | None = None) -> Config:
     c.chat_model = g("TERMINAL_CHAT_MODEL", c.chat_model).strip() or "claude-opus-5-5"
     c.chat_web = g("TERMINAL_CHAT_WEB", "1").lower() not in ("0", "false", "non", "no")
     c.macro_week_telegram = g("TERMINAL_MACRO_WEEK_TELEGRAM", "0").lower() in ("1", "true", "oui", "yes")
+    c.option_telegram = g("TERMINAL_OPTION_TELEGRAM", "0").lower() in ("1", "true", "oui", "yes")
     c.macro_month_telegram = g("TERMINAL_MACRO_MONTH_TELEGRAM", "0").lower() in ("1", "true", "oui", "yes")
     c.chat_telegram = g("TERMINAL_CHAT_TELEGRAM", "1").lower() not in ("0", "false", "non", "no")
     c.chat_budget = max(0.0, min(1000.0, num("TERMINAL_CHAT_BUDGET", c.chat_budget)))

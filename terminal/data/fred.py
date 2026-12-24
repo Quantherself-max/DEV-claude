@@ -10,6 +10,7 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 
+from . import net
 from .base import DataError
 
 FRED = "https://fred.stlouisfed.org"
@@ -106,10 +107,10 @@ def merge(old: list, new: list) -> list:
 
 def fetch(sid: str, start: str, base: str = FRED, timeout: float = 25.0) -> list:
     url = f"{base.rstrip('/')}/graph/fredgraph.csv?id={sid}&cosd={start}"
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Liq Terminal)", "Accept": "text/csv"})
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Liq Terminal)", "Accept": "text/csv", **net.ACCEPT})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            text = r.read().decode("utf-8", "replace")
+            text = net.body(r).decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
         raise DataError(f"FRED {sid} : HTTP {e.code}") from e
     except (urllib.error.URLError, OSError) as e:

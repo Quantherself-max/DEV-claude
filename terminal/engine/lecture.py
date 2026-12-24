@@ -285,7 +285,7 @@ def gamma_chips(d: dict):
     if b.get("error"):
         return [chip("gamma", "Dérivés", "Gamma des options BTC", "indisponible", b["error"], "", "contexte")]
     val, note = gamma.chip_value(b)
-    return [chip("gamma", "Dérivés", "Gamma des options BTC (estimation)", val, note, "up" if b["sign"] > 0 else "dn" if b["sign"] < 0 else "", "contexte",
+    return [chip("gamma", "Dérivés", f"Gamma des options BTC ({'mesuré' if b.get('measured') else 'estimation'})", val, note, "up" if b["sign"] > 0 else "dn" if b["sign"] < 0 else "", "contexte",
                  detail={"levels": b["levels"], "curve": b["curve"], "strikes": b["strikes"], "spot": b["spot"], "flip": b.get("flip"), "total": b["total"],
                          "nearShare": b.get("nearShare")})]
 

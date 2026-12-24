@@ -29,6 +29,12 @@ var Rail = (() => {                                                      // rech
       help: 'Ce que les acheteurs à levier paient aux vendeurs, ramené à 8 heures (l\'inverse s\'il est négatif). Très haut : trop d\'acheteurs, une purge devient possible.'}));
     if (ok(g.long)) out.push(VIZ.stat({label: 'Comptes à l\'achat', value: pc(g.long * 100), sub: g.long > 0.65 ? 'la foule est acheteuse' : g.long < 0.45 ? 'la foule est vendeuse' : 'partagés', tone: g.long > 0.65 || g.long < 0.45 ? 'amb' : '',
       help: 'Part des comptes Binance positionnés à la hausse. Quand presque tout le monde est du même côté, le mouvement inverse fait mal.'}));
+    const o = st().symbol === 'BTCUSDT' && (st().data || {}).opt;            // V71 : les options du Bitcoin, et leur page au clic
+    if (o) {
+      out.push(VIZ.stat({label: 'Paris d\'options', value: o.dir > 0 ? 'Hausse' : o.dir < 0 ? 'Baisse' : 'Partagés', sub: (o.dir ? ['', 'un peu', 'nettement', 'très nettement'][o.level] : 'à l\'équilibre') + ', 24 h', tone: o.dir > 0 ? 'up' : o.dir < 0 ? 'dn' : '', href: '#/options/flux',
+        help: 'De quel côté penchent les options achetées et vendues depuis 24 heures sur Deribit, d\'après celui qui était pressé à chaque échange. Ce n\'est pas un signal : clique pour le détail et ce que ça a valu.'}));
+      if (ok(o.lo) && ok(o.hi)) out.push(VIZ.stat({label: 'D\'ici demain', value: `${num(o.lo / 1000, 1)} à ${num(o.hi / 1000, 1)} k`, sub: '8 chances sur 10', href: '#/options/amplitude', help: `Entre ${num(o.lo, 0)} et ${num(o.hi, 0)} $ : la fourchette que paient les options. En vrai, depuis 2021, le prix y a fini 88 fois sur 100.`}));
+    }
     return out.length ? `<div class="sts s2">${out.join('')}</div>` : '';
   }
   function near(d, p) {                                // deux zones au-dessus, deux en dessous

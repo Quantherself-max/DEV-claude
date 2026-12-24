@@ -156,10 +156,10 @@ class ServerTest(unittest.TestCase):
 class PageTest(unittest.TestCase):
     def test_new_panes_and_order(self):
         desk, panels, panes = read("desk.js"), read("panels.js"), read("panes.js")
-        self.assertIn("const PANE_KEYS = ['delta', 'dspot', 'cvd', 'oi', 'liq', 'fund', 'szs', 'szp'];", desk)
+        self.assertIn("const PANE_KEYS = ['delta', 'dspot', 'cvd', 'oi', 'liq', 'fund', 'optf', 'szs', 'szp'];", desk)      # V71 : le flux d'options
         for k in ("dspot: ['Delta comptant'", "cvd: ['CVD'", "liq: ['Liquidations'", "'dspot', 'cvd', 'liq', 'sizes'"):
             self.assertIn(k, desk, k)
-        self.assertIn("const ks = ['delta', 'dspot', 'cvd', 'oi', 'liq', 'fund']", panels)
+        self.assertIn("const ks = ['delta', 'dspot', 'cvd', 'oi', 'liq', 'fund', 'optf']", panels)
         self.assertIn("static defH(n) { return Math.min(0.2, 0.66 / Math.max(1, n)); }", panes)
         self.assertNotIn('data-pa="bars"', panes)                               # plus de boutons Barres / CVD : le CVD a sa fenêtre
         self.assertIn("${liq ? '&liq=1' : ''}", desk)

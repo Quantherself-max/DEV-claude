@@ -266,6 +266,20 @@ def gather(app, sym: str, wall: float | None = None) -> dict:
                 got.append(source(parts[0][0], name, wall - u if u else None, limit, error=ext.errors.get(key) or (ext.errors.get("opendata_work") if key == "opendata" else None)))
         if got:
             rows.append({**worst(got), "group": group})
+    v = getattr(app, "options", None)
+    if v is None and sym == "BTCUSDT" and getattr(app, "options_error", None):
+        add("opt", "optflow", "Échanges d'options un par un", None, 1200, error=app.options_error)
+    if v is not None and sym == "BTCUSDT":                        # V71 : flux d'options
+        f, d, left = v.f, v.desk, v.f.left()
+        known = d.known() if d.rows else 0.0
+        add("opt", "optflow", "Échanges d'options un par un", since(d.last_t()), 1200, error=f.error or d.error)
+        done = not left and known >= 0.98
+        if f.depth and (done or f.past["error"] or left or d.rows):
+            add("opt", "optpast", "Archives des options", 0 if done or not f.past["error"] else None, 60, error=f.past["error"], text="tout est lu" if done else "lecture en cours",
+                note=f"positions connues à {100 * known:.0f} %" + (f", encore {left} jour{'s' if left > 1 else ''} à lire" if left else ""))
+        if f.ibit is not None:                                     # New York ferme la nuit, le week-end et les jours fériés : quatre jours sans lecture au plus
+            t = f.ibit.read_t
+            add("opt", "ibit", "Options sur l'ETF de BlackRock", since(t), 4 * 86400, error=f.ibit.error)
     if app.cex is not None and sym == "BTCUSDT":
         st = app.cex.status()["sources"]
         dead = [k for k, v in st.items() if not v["alive"]]
@@ -334,6 +348,11 @@ def _checks(app, m, sym: str, now: int, wall: float, real: bool) -> tuple:
     out.append(check("holes", "Aucune bougie manquante", (miss == 0 or known) if want else None, f"{num(want)} bougies attendues sur 30 jours, toutes là" if not miss else
                      f"{miss} bougie{'s' if miss > 1 else ''} absente{'s' if miss > 1 else ''} chez Binance aussi (à partir du {hour_of(min(first))})" if known else
                      f"{miss} bougie{'s' if miss > 1 else ''} manquante{'s' if miss > 1 else ''} à partir du {hour_of(min(first))} : relues automatiquement"))
+    v = getattr(app, "options", None)
+    if v is not None and sym == "BTCUSDT":                        # V71 : ce qui compte est qu'aucun échange ne manque : lire autant que Deribit annonce, ou plus
+        x = v.volumes()
+        out.append(check("optvol", "Échanges d'options : aucun ne manque", (x[0] >= 0.97 * x[1] or x[1] < 50) if x else None,
+                         f"{num(round(x[0]))} BTC lus sur 24 h, {num(round(x[1]))} annoncés par Deribit" if x else "pas encore de quoi comparer"))
     fp = m.fp
     if fp is not None:
         n, gap = flow_agree(fp, s.m5[-320:], now)

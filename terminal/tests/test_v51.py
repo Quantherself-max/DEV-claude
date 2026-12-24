@@ -164,8 +164,11 @@ class PageTest(unittest.TestCase):
     def test_layout_and_new_cards(self):
         with open(os.path.join(ROOT, "web", "qtab.js"), encoding="utf-8") as fh:
             js = fh.read()
-        for k in ("function whaleCard", "function oiCard", "function quadCard", "function optCard", "Gros ordres d\\'options, 24 h"):       # V69 : page refaite en trois questions
+        for k in ("function whaleCard", "function oiCard", "function quadCard", "function optCard"):       # V69 : page refaite en trois questions
             self.assertIn(k, js, k)
+        self.assertNotIn("Gros ordres d\\'options, 24 h", js)                 # V71 : ils ont leur page (Options, « Gros paris »)
+        with open(os.path.join(ROOT, "web", "options.js"), encoding="utf-8") as fh:
+            self.assertIn("Gros paris", fh.read())
         self.assertNotIn("function optionsCard", js)
         self.assertNotIn("sourcesCard", js)
 

@@ -18,6 +18,8 @@ from array import array
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import net
+
 RAW = "https://raw.githubusercontent.com"
 DAY = 86_400_000
 
@@ -141,9 +143,9 @@ class OpenData:
                 res[name] = "à jour"
                 continue
             try:
-                req = urllib.request.Request(f"{self.base}/{self.files[name]}", headers={"User-Agent": "liq-terminal/9.0"})
+                req = urllib.request.Request(f"{self.base}/{self.files[name]}", headers={"User-Agent": "liq-terminal/9.0", **net.ACCEPT})
                 with urllib.request.urlopen(req, timeout=timeout) as r:
-                    data = r.read()
+                    data = net.body(r)
                 if len(data) < 50 or b"\n" not in data:
                     raise ValueError("fichier vide")
                 tmp = p.with_suffix(".tmp")

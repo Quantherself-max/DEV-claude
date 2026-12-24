@@ -11,6 +11,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import tokenize
@@ -405,7 +406,7 @@ M.set({LT: LTF(), per: 'w', an: {macro: {upcoming: [ev('a', -2, 'Déjà passée'
   w: {current: true, view: {upcoming: [ev('b', 5, 'CPI', {estimateText: '0,31 %'})]}}});
 out.ev = M.events().map(e => [e.id, e.also.map(z => z.id), !!e.typical, e.estimateText || '']);
 out.fng = [0, 25, 26, 45, 46, 55, 56, 75, 76, 100].map(M.FNG);
-const fedText = (cuts, cutsChange) => { M.set({w: {current: true, view: {fed: {cuts, cutsChange, lo: 3.5, hi: 3.75, path: [{m: 0, r: 3.6}, {m: 12, r: 3.1}], dots: []}}}}); return M.part('fed').replace(/<[^>]*>/g, '').match(/(Le marché|L'attente) .*?(moins|plus|an|connue)\.(?! Sur)/)[0]; };
+const fedText = (cuts, cutsChange) => { M.set({w: {current: true, view: {fed: {cuts, cutsChange, lo: 3.5, hi: 3.75, path: [{m: 0, r: 3.6}, {m: 12, r: 3.1}], dots: []}}}}); return M.part('fed').replace(/<[^>]*>/g, '').replace(/\u00a0/g, ' ').match(/(Le marché|L'attente) .*?(moins|plus|an|connue)\.(?! Sur)/)[0]; };
 out.cuts = [[1.97, -2.04], [1.94, 1], [-1, 0], [0.1, 0.4], [null, null]].map(q => fedText(...q));
 const pub = (key, title, d, got, exp, prev, dir, surprise) => ({id: title + d, key, title, label: title, t: NOW - d * D1, country: 'USD', impact: 3, past: true, forecast: exp, previous: prev, actual: got ? {text: got} : null, dir, surprise});
 M.set({w: {current: true, events: [pub('FOMC', 'Fed 1', 1, '3.75%', '3.75%', '4.00%', -1), pub('FOMC', 'Fed 2', 2, '4.00%', '3.75%', '4.00%', 0), pub('FOMC', 'Fed 3', 3, '4.25%', '4.00%', '4.00%', 1),
@@ -618,11 +619,11 @@ class WiringTest(unittest.TestCase):
     def test_every_menu_entry_opens_something(self):
         html, app = read("index.html"), read("app.js")
         pages = re.findall(r'data-page="(\w+)"', html)
-        self.assertEqual(sorted(pages), sorted(["desk", "quant", "macro", "ideas", "backtest"]))
+        self.assertEqual(sorted(pages), sorted(["desk", "quant", "options", "macro", "ideas", "backtest"]))      # V71 : page Options
         for nav in ("nav", "botnav"):
             part = html[html.index(f'<nav id="{nav}"'):]
             part = part[:part.index("</nav>")]
-            self.assertEqual(re.findall(r'data-nav="(\w+)"', part), ["desk", "quant", "macro", "ideas", "backtest"], nav)
+            self.assertEqual(re.findall(r'data-nav="(\w+)"', part), ["desk", "quant", "options", "macro", "ideas", "backtest"], nav)
         for old in re.search(r"const OLD_PAGES = \{([^}]*)\}", app).group(1).split(","):       # anciennes adresses : toujours une page
             self.assertIn(old.split(":")[1].strip(" '"), pages)
         for box in re.findall(r"\['\w+', '(\w+Box)', '[\w.]+'\]", app):
@@ -697,10 +698,26 @@ out.real = out.lost.slice(); out.lost = []; out.check('essai', "const V = VIZ; V
             if not {"data_local", ".update", "__pycache__"} & set(rel.parts):
                 src = p.read_text(encoding="utf-8")
                 ast.parse(src, str(p), feature_version=(3, 9))
-                bad += [f"{rel.as_posix()}:{n}" for n in recent_fstrings(src)]
+                bad += [f"{rel.as_posix()}:{n}" for n in recent_fstrings(src) + recent_walrus(src)]
         self.assertEqual(bad, [])
+        if sys.version_info >= (3, 11):                                          # un Python plus ancien ne lit pas l'exemple lui-même
+            self.assertEqual(recent_walrus("a[(i := 1)]\nb[j := 2]\n{k := 3}\n{(m := 4), 5}\nc[1:2]\nd[*e]\nf[(n := 6), 7]\n"), [2, 3, 6])     # V71
         if hasattr(tokenize, "FSTRING_START"):                                   # le contrôle voit bien ce qu'il doit voir
             self.assertEqual(recent_fstrings("a = f\"{'x' if b else \"y\"}\"\nc = f'{d:%H:%M} {e[\"f\"]}'\ng = f'{h.split(\"\\n\")}'\n"), [1, 3])
+
+
+def recent_walrus(src: str) -> list:
+    """V71 : lignes où « := » est écrit sans parenthèses dans un indice ou un ensemble (Python 3.10), ou une étoile dans un indice (3.11) : la lecture
+    « à la façon de 3.9 » d'un Python récent les laisse passer. Trouvé en repassant tous les tests avec Python 3.9."""
+    out, lines = set(), src.encode("utf-8").split(b"\n")
+    for n in ast.walk(ast.parse(src)):
+        inside = [n.slice] if isinstance(n, ast.Subscript) else n.elts if isinstance(n, ast.Set) else [n.elt] if isinstance(n, ast.SetComp) else []
+        for x in inside:
+            for y in x.elts if isinstance(x, ast.Tuple) else [x]:
+                bare = isinstance(y, ast.NamedExpr) and not lines[y.lineno - 1][:y.col_offset].rstrip().endswith(b"(")
+                if bare or (isinstance(y, ast.Starred) and isinstance(n, ast.Subscript)):
+                    out.add(y.lineno)
+    return sorted(out)
 
 
 def recent_fstrings(src: str) -> list:

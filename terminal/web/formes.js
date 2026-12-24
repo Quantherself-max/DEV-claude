@@ -5,7 +5,7 @@
 const Formes = (() => {
   'use strict';
   const NBSP = '\u00a0';
-  const N = (v, d = 2) => Number(v).toLocaleString('fr-FR', {minimumFractionDigits: d, maximumFractionDigits: d});
+  const NF = {}, N = (v, d = 2) => (NF[d] || (NF[d] = new Intl.NumberFormat('fr-FR', {minimumFractionDigits: d, maximumFractionDigits: d}))).format(Number(v));      // V71 : gardé d'un nombre à l'autre
   const F = v => LT.fmtP(v);
   const pctS = v => (v > 0 ? '+' : v < 0 ? '−' : '') + N(Math.abs(v), Math.abs(v) >= 100 ? 0 : 2) + NBSP + '%';
   const sg = v => (v > 0 ? '+' : v < 0 ? '−' : '') + F(Math.abs(v));

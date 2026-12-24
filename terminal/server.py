@@ -37,8 +37,8 @@ from updater import Updater, UpdateError
 
 mimetypes.add_type("font/woff2", ".woff2")                       # V69 : police de la page (inconnue des vieux Python)
 WEB = Path(__file__).resolve().parent / "web"
-VERSION = "70"                                                   # V68 : lu tel quel par updater.py (ce numero decide de la mise a jour) : garder cette forme, et l'augmenter a chaque version
-API_LEVEL = 70                                                   # adresses /api que les pages web de cette version attendent (la page compare)
+VERSION = "71"                                                   # V68 : lu tel quel par updater.py (ce numero decide de la mise a jour) : garder cette forme, et l'augmenter a chaque version
+API_LEVEL = 71                                                   # adresses /api que les pages web de cette version attendent (la page compare)
 CODE_SKIP = {"data_local", "__pycache__", "tests", "serveur", ".update", ".git", "node_modules"}
 
 
@@ -262,7 +262,26 @@ def _slim(x):
     return x
 
 
-def default_quant(cfg, source, service, feed, flow, cex):
+def default_options(cfg, service):
+    """V71 : flux d'options du Bitcoin (page Options) : lecteur (ingest/optflow.py), carnet de bord (engine/optdesk.py) et vues (engine/optview.py).
+    Le gamma de la page Gamma et la page Quant partagent sa lecture du carnet : un seul téléchargement au lieu de trois."""
+    if cfg.source != "binance" or not getattr(cfg, "whales_on", True):
+        return None
+    from data.cboe import Ibit
+    from engine.optview import OptView
+    from ingest.optflow import OptionsFlow
+    flow = OptionsFlow(cfg.data_dir, min_usd=getattr(cfg, "whale_usd", 1_000_000.0), depth=getattr(cfg, "options_days", 30))
+    view = OptView(flow, lambda: service.markets.get("BTCUSDT"))
+    if getattr(cfg, "options_ibit", True):
+        flow.ibit = Ibit(cfg.data_dir, view.price_at)
+    service.options = view                                                # le gamma mesuré, pour le graphique, la vue Gamma et la Lecture
+    p = getattr(service.ext, "p", None)
+    if p is not None and hasattr(p, "book"):
+        p.book = flow.deribit.book
+    return view
+
+
+def default_quant(cfg, source, service, feed, flow, cex, options=None):
     """V45 : moteur exact (ingest/hub.py). Il se branche sur les flux deja lus par le terminal (transactions Binance de chaque paire,
     transactions BTC de Bybit, OKX, Coinbase et Bitstamp, carnet Binance synchronise) et lit les autres sources par leurs adresses
     publiques. Uniquement sur des donnees reelles."""
@@ -292,11 +311,9 @@ def default_quant(cfg, source, service, feed, flow, cex):
         m = service.markets.get(sym)
         return period_hours(m.store.ctx.get("funding")) if m is not None else 8.0
 
-    optflow = None
-    if getattr(cfg, "whales_on", True):                              # V51 : baleines des options BTC (ingest/optflow.py)
-        from ingest.optflow import OptionsFlow
-        optflow = OptionsFlow(cfg.data_dir, min_usd=getattr(cfg, "whale_usd", 1_000_000.0))
-    hub = QuantHub(cfg.symbols, books=books, footprint=footprint, liqs=liqs, ws_clients=ws_clients, optflow=optflow, fund_hours=fund_hours)
+    optflow = options.f if options is not None else None             # V51, V71 : flux d'options du Bitcoin
+    hub = QuantHub(cfg.symbols, books=books, footprint=footprint, liqs=liqs, ws_clients=ws_clients, optflow=optflow, fund_hours=fund_hours,
+                   deribit=optflow.deribit if optflow is not None else None)
     if feed is not None:
         feed.quant = hub
     if cex is not None and hasattr(cex, "tap"):
@@ -357,11 +374,26 @@ class App:
         old_cex = getattr(self, "cex", None)
         old_quant = getattr(self, "quant", None)
         old_keep = getattr(self, "keeper", None)
+        old_options = getattr(self, "options", None)
+        if old_options:
+            old_options.f.stop()                                 # V71 : enregistre avant que le nouveau relise les fichiers
         source, service, alerts, notifier, feed, flow = build_parts(cfg, self.make_source, self.make_feed, self.make_hub)
         self.flow = flow
         self.cex = default_cex(cfg, source, service, feed)
         self.liqbars = self._liqbars(cfg, source, feed)           # V55 : liquidations par minute (fenêtre « Liquidations »)
-        self.quant = default_quant(cfg, source, service, feed, flow, self.cex)
+        self.options, self.options_error = None, None
+        try:                                                      # V71 : flux d'options du Bitcoin. S'il ne démarre pas (disque, fichier abîmé), le terminal s'ouvre sans lui
+            view = default_options(cfg, service)
+            if view is not None:
+                from alerts.optalert import OptAlerts
+                self.optalerts = a = OptAlerts(view, lambda: self.cfg, lambda: self.notifier, service.errors)
+                view.f.on_big = a.big
+                view.f.on_book = lambda v=view, a=a: (v.record(), a.tick())
+            self.options = view
+        except Exception as e:
+            service.options, self.options_error = None, f"{type(e).__name__}: {str(e)[:160]}"
+            service.errors["options"] = self.options_error
+        self.quant = default_quant(cfg, source, service, feed, flow, self.cex, self.options)
         self.longs = default_longs(cfg, source, service)          # V70 : toute la vie de chaque paire, livrée avec le terminal
         from data.longhist import LongKeeper
         self.keeper = LongKeeper(self.longs, service.markets.get, lambda s, a, b: source.candles(s, "1m", a, b), source.now_ms)
@@ -416,6 +448,8 @@ class App:
                 ts.start()
             if self.cex:
                 self.cex.start()
+            if self.options:
+                self.options.f.start()
             if self.quant:
                 self.quant.start()
             self.keeper.start()
@@ -660,6 +694,8 @@ class App:
             ts.start()
         if self.cex:
             self.cex.start()
+        if self.options:
+            self.options.f.start()
         if self.quant:
             self.quant.start()
         self.keeper.start()
@@ -686,6 +722,8 @@ class App:
             self.cex.stop()
         if getattr(self, "quant", None):
             self.quant.stop()
+        if getattr(self, "options", None):
+            self.options.f.stop()
         self.keeper.stop()
         if self.tgchat:
             self.tgchat.close()
@@ -921,6 +959,40 @@ class App:
             return {**st, "candles": st["candles"][-self.STATE_TAIL:], "tail": True}
         return st
 
+    OPTIONS = ("flux", "paris", "niveaux", "amplitude", "echeances")
+
+    def options_page(self, part: str, h: int = 24, price: float | None = None, t: int | None = None, watched: bool = True) -> dict:
+        """V71 : page Options : un onglet (`part`), ou « touche » : les chances de toucher `price` avant l'heure `t` (ms)."""
+        v = getattr(self, "options", None)
+        if v is None:
+            bad = getattr(self, "options_error", None)
+            return {"ok": False, "why": f"le flux d'options n'a pas démarré ({bad}) ; le reste du terminal marche normalement" if bad else
+                    "coupé dans les réglages (TERMINAL_OPTION_WHALES=0)" if self.cfg.source == "binance" else "le flux d'options ne se lit que sur les données réelles"}
+        if watched and part not in ("graphe", "resume"):
+            v.f.touch()                                              # page ouverte : lecture toutes les 20 secondes au lieu de 5 minutes
+        try:
+            if part == "touche":
+                return {"ok": True, "d": v.touch(float(price or 0), int(t or 0))}
+            if part == "graphe":                                     # l'éventail et les gros paris dessinés sur le graphique
+                return {"ok": True, "d": v.graphe()}
+            if part == "resume":                                     # l'essentiel : page Quant
+                d = v.brief()
+                return {"ok": True, "d": d} if d else {"ok": False, "why": "première lecture des options en cours"}
+            if part not in self.OPTIONS:
+                return {"ok": False, "why": "onglet inconnu"}
+            d = getattr(v, part)(h) if part in ("flux", "paris") else getattr(v, part)()
+            return {"ok": True, "part": part, "state": v.state(), "d": d}
+        except Exception as e:                                       # la page ne doit jamais casser le terminal
+            return {"ok": False, "why": f"{type(e).__name__}: {e}"}
+
+    def options_depth(self, days: int) -> dict:
+        """V71 : profondeur du flux d'options lu dans les archives de Deribit, choisie dans la page (gardée sur ce PC seulement)."""
+        v = getattr(self, "options", None)
+        if v is None or not v.f.depth:
+            return {"ok": False, "why": "les archives d'options sont coupées sur ce terminal"}
+        v.f.deepen(days)
+        return {"ok": True, "state": v.state()}
+
     def quant_page(self, sym: str, whale_min: float | None = None) -> dict:
         """V45 : mesures exactes d'une paire (CVD tick par tick, regime de marche, carnet, profil exact, options, reseau Bitcoin) et
         etat de sante de chaque source."""
@@ -1101,7 +1173,22 @@ class App:
 
     POS_WINDOW = {"1m": 60, "3m": 40, "5m": 48, "15m": 32, "1h": 24, "4h": 18, "1d": 14, "1w": 8, "1M": 6}
 
-    def indicators(self, sym: str, tf: str, fund: bool = False, spot: bool = False, liq: bool = False) -> dict:
+    def indicators(self, sym: str, tf: str, fund: bool = False, spot: bool = False, liq: bool = False, opt: bool = False) -> dict:
+        """V30 : sous le graphique, l'interet ouvert, le delta, le CVD... (voir _indicators). V71 : `opt` ajoute le flux d'options de chaque bougie ; il change toutes
+        les 20 secondes et ne fait rien recalculer du reste."""
+        out = self._indicators(sym, tf, fund, spot, liq)
+        if not opt or not out.get("ready"):
+            return out
+        ov = getattr(self, "options", None) if sym == "BTCUSDT" else None
+        try:
+            if ov is not None:
+                ov.f.touch()                                         # fenêtre affichée : lecture toutes les 20 secondes
+                return {**out, **ov.candles([t * 1000 for t in out["times"]], self.source.now_ms() + 1)}
+        except Exception as e:                                       # l'intérêt ouvert, le delta... ne dépendent jamais des options
+            self.service.errors["options"] = f"{type(e).__name__}: {str(e)[:160]}"
+        return {**out, "optOk": False, "optNet": [], "optUp": [], "optDn": [], "optSince": None, "optPast": None, "optT": None}
+
+    def _indicators(self, sym: str, tf: str, fund: bool, spot: bool, liq: bool) -> dict:
         """V30 : sous le graphique, l'interet ouvert en bougies (releves de l'adresse Binance, 29 jours, des archives de la carte des
         liquidations, plusieurs mois, et V33 : des archives depuis decembre 2021, une valeur par heure) et le delta de chaque bougie avec son cumul (CVD), pour les memes bougies que le graphique."""
         from engine import subcharts
@@ -1596,7 +1683,7 @@ class App:
                 "footprintDays": c.footprint_days, "sizeHistDays": getattr(c, "sizeflow_history_days", 90), "trades": {s: t.status() for s, t in getattr(self, "trades", {}).items()},
                 "signalOn": c.signal_on, "signalMinScore": c.signal_min_score, "signalMaxWeek": c.signal_max_week, "signalMaxPerSymbol": c.signal_max_per_symbol,
                 "signalLeverage": c.signal_leverage, "signalTrendGate": c.signal_trend_gate, "signalDirection": c.signal_direction, "signalOpposite": c.signal_opposite,
-                "macroWeekTelegram": c.macro_week_telegram, "macroMonthTelegram": c.macro_month_telegram,
+                "macroWeekTelegram": c.macro_week_telegram, "macroMonthTelegram": c.macro_month_telegram, "optionTelegram": c.option_telegram,
                 "x": {"on": c.x_on, "configured": bool(c.x_token and c.x_accounts), "tokenHint": ("..." + c.x_token[-4:]) if c.x_token else "",
                       "accounts": list(c.x_accounts), "posts": c.x_posts},
                 "etf": {"on": getattr(c, "etf_on", True), "configured": bool(getattr(c, "etf_key", "")),
@@ -1678,6 +1765,8 @@ class App:
             upd["TERMINAL_X_ON"] = "1" if body["xOn"] else "0"
         if body.get("macroWeekTelegram") is not None:
             upd["TERMINAL_MACRO_WEEK_TELEGRAM"] = "1" if body["macroWeekTelegram"] else "0"
+        if body.get("optionTelegram") is not None:
+            upd["TERMINAL_OPTION_TELEGRAM"] = "1" if body["optionTelegram"] else "0"
         if body.get("macroMonthTelegram") is not None:
             upd["TERMINAL_MACRO_MONTH_TELEGRAM"] = "1" if body["macroMonthTelegram"] else "0"
         if body.get("chatKey"):
@@ -1950,7 +2039,7 @@ def make_handler(app: App):
                 if u.path == "/api/indicators":                      # V30 : interet ouvert en bougies, delta et CVD sous le graphique
                     sym = (q.get("symbol") or [app.cfg.symbols[0]])[0].upper()
                     return self._json(app.indicators(sym, (q.get("tf") or ["1h"])[0], (q.get("fund") or ["0"])[0] == "1",
-                                                     (q.get("spot") or ["0"])[0] == "1", (q.get("liq") or ["0"])[0] == "1"))
+                                                     (q.get("spot") or ["0"])[0] == "1", (q.get("liq") or ["0"])[0] == "1", (q.get("opt") or ["0"])[0] == "1"))
                 if u.path == "/api/cexflow":                         # V44 : liquidations BTC et gros ordres des bourses (onglet GEX)
                     return self._json(app.cex_page())
                 if u.path == "/api/quant":                           # V45 : moteur exact (onglet Quant)
@@ -1961,6 +2050,9 @@ def make_handler(app: App):
                     return self._json(app.quant_page((q.get("symbol") or [app.cfg.symbols[0]])[0].upper(), wmin))
                 if u.path == "/api/etf":                             # V65 : flux des ETF (onglet Quant)
                     return self._json(app.etf_page())
+                if u.path == "/api/options":                         # V71 : page Options (flux d'options du Bitcoin)
+                    g = lambda k, d=None: (q.get(k) or [d])[0]
+                    return self._json(_slim(app.options_page(g("part", "flux"), int(g("h", "24")), float(g("price", "0")), int(float(g("t", "0"))))))
                 if u.path == "/api/gex":                             # V40 : onglet GEX (options BTC)
                     return self._json(app.service.gex_page((q.get("scope") or ["all"])[0], (q.get("src") or ["all"])[0]))
                 if u.path == "/api/sizeflow":                        # V39 : delta par taille d'ordre, perpétuel et spot
@@ -2074,6 +2166,8 @@ def make_handler(app: App):
                     return self._json(app.macro_week_comment(str(body.get("week") or "") or None))
                 if path == "/api/macromonth/research":
                     return self._json(app.macro_month_research(str(body.get("month") or "") or None))
+                if path == "/api/options/depth":                     # V71 : mesurer le flux d'options sur deux ans au lieu de 30 jours
+                    return self._json(app.options_depth(int(body.get("days") or 30)))
                 if path == "/api/chat/reset":
                     app.assistant.reset()
                     return self._json({"ok": True})

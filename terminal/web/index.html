@@ -9,12 +9,13 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body class="theme-nuit">
-<!-- V69 : une seule barre en haut (5 sections, paires avec leur prix, prochaine annonce, état), plus de menu à gauche -->
+<!-- V69 : une seule barre en haut (6 sections depuis la V71, paires avec leur prix, prochaine annonce, état), plus de menu à gauche -->
 <header id="top">
   <a class="brand" href="#/desk" title="Liq Terminal"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M5 18V9.5M9.7 18v-5M14.3 18V6M19 18v-7.5" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" fill="none"/></svg><b>LIQ</b></a>
   <nav id="nav" aria-label="Sections">
     <a href="#/desk" data-nav="desk" data-ic="chart"><span>Graphique</span></a>
     <a href="#/quant" data-nav="quant" data-ic="quant"><span>Quant</span></a>
+    <a href="#/options" data-nav="options" data-ic="options"><span>Options</span></a>
     <a href="#/macro" data-nav="macro" data-ic="macro"><span>Macro</span></a>
     <a href="#/ideas" data-nav="ideas" data-ic="ideas"><span>Idées</span></a>
     <a href="#/backtest" data-nav="backtest" data-ic="test"><span>Backtest</span></a>
@@ -78,6 +79,7 @@
   </div>
 </section>
 <section class="page" data-page="quant" hidden><div id="quantBox" class="pg"></div></section>
+<section class="page" data-page="options" hidden><div id="optBox" class="pg"></div></section>
 <section class="page" data-page="macro" hidden><div id="macroBox" class="pg"></div></section>
 <section class="page" data-page="ideas" hidden><div id="ideasBox" class="pg"></div></section>
 <section class="page" data-page="backtest" hidden><div id="btBox" class="pg"></div></section>
@@ -86,6 +88,7 @@
 <nav id="botnav" aria-label="Sections (mobile)">
   <a href="#/desk" data-nav="desk" data-ic="chart"><span>Graphique</span></a>
   <a href="#/quant" data-nav="quant" data-ic="quant"><span>Quant</span></a>
+  <a href="#/options" data-nav="options" data-ic="options"><span>Options</span></a>
   <a href="#/macro" data-nav="macro" data-ic="macro"><span>Macro</span></a>
   <a href="#/ideas" data-nav="ideas" data-ic="ideas"><span>Idées</span></a>
   <a href="#/backtest" data-nav="backtest" data-ic="test"><span>Backtest</span></a>
@@ -149,6 +152,8 @@
           <label class="field chk"><input id="aSweep" type="checkbox"> Grosse poche de liquidation balayée</label>
           <label class="field chk"><input id="aMacro" type="checkbox"> Annonce majeure (inflation, Fed…) et bilan de la réaction</label>
         </div>
+        <h4>Options du Bitcoin</h4>
+        <label class="field chk"><input id="optTg" type="checkbox"> Un pari d'un million de dollars ou plus (deux messages par jour au maximum), et la veille d'une échéance de plus de 3 milliards</label>
         <h4>Bilans macro en image</h4>
         <label class="field chk"><input id="mwTg" type="checkbox"> Chaque semaine, le samedi matin : une image avec le vent de la semaine, la Fed, l'impact à moyen terme et les dates à venir</label>
         <label class="field chk"><input id="mmTg" type="checkbox"> Chaque mois, le 1er : la même synthèse sur le mois écoulé, avec le régime économique et les scénarios</label>
@@ -250,6 +255,7 @@ window.addEventListener('error', function (e) {
 <!-- V54.3 : la page Quant s'appelle qtab.js : le nom « quant.js » est bloqué par la liste anti-pistage EasyPrivacy (règle « /quant.js »,
      faite pour le script de Quantcast), active par défaut dans uBlock Origin, Brave, AdGuard, Ghostery… -->
 <script src="qtab.js"></script>
+<script src="options.js"></script>
 <script src="macro.js"></script>
 <script src="ideas.js"></script>
 <script src="backtest.js"></script>

@@ -1497,6 +1497,7 @@ class Service:
         self._stats_running: set[str] = set()
         self.feed = None
         self.trades: dict = {}
+        self.options = None            # V71 : flux d'options du Bitcoin (engine/optview.py), pose par le serveur ; None : coupe ou donnees simulees
         self.ext = None                # donnees externes : calendrier, actifs de reference, dominance (V3)
         self._ext_running = False
         self.vp_state = {"specs": [{"kind": "auto"}], "anchors": []}
@@ -2450,9 +2451,30 @@ class Service:
             return None
         try:
             opt = ((self.ext.snapshot().get("derivs") or {}).get("options") or {}).get("BTC")
-            return gamma_engine.brief(opt, levels or [], price, atr, self.source.now_ms(), scope, src)
+            return gamma_engine.brief(opt, levels or [], price, atr, self.source.now_ms(), scope, src, self.gex_measured(src))
         except Exception as e:                                           # le gamma ne doit jamais empecher l'affichage du graphique
             return {"error": f"{type(e).__name__}: {e}"}
+
+    def gex_measured(self, src: str = "all") -> dict | None:
+        """V71 : gamma calcule sur les positions MESUREES des vendeurs d'options ; None : pas pret, coupe, ou la convention est demandee."""
+        if self.options is None or src in ("conv", "deribit"):
+            return None
+        try:
+            return self.options.gex()
+        except Exception:                                                # la convention habituelle prend le relais
+            return None
+
+    def options_line(self) -> dict | None:
+        """V71 : le flux d'options en une ligne pour le panneau « Marche » du graphique : penchant des paris de 24 heures, et prix de demain (8 chances
+        sur 10). None : rien de lu, ou flux coupe."""
+        try:
+            b = self.options.brief() if self.options is not None else None
+        except Exception:                                                # le graphique ne depend jamais des options
+            return None
+        if not b or not b["flux"]["n"]:
+            return None
+        r = (b.get("ranges") or {}).get("1")
+        return {**{k: b["flux"][k] for k in ("h", "tilt", "rank", "level", "dir", "gross")}, "lo": r and r[0], "hi": r and r[3]}
 
     def gex_page(self, scope: str = "all", src: str = "all") -> dict:
         """V40 : onglet GEX : le gamma des options BTC en entier pour une page a part (profil par strike, niveaux, regime, flux de
@@ -2466,21 +2488,23 @@ class Service:
             opt = (dv.get("options") or {}).get("BTC")
             if not opt:
                 errs = snap.get("errors") or {}
-                return {"ok": False, "why": "options BTC pas encore chargées" + (f" ({errs.get('options')})" if errs.get("options") else "")}
+                return {"ok": False, "wait": not errs.get("options"), "why": "options BTC pas encore chargées" + (f" ({errs.get('options')})" if errs.get("options") else "")}
             m = self.markets.get("BTCUSDT")
             price = m.price() if m is not None and m.ready else None
             ast = self._an_state.get("BTCUSDT")
-            b = gamma_engine.brief(opt, ast[1]["levels"] if ast else [], price, ast[1]["atr"] if ast else None, self.source.now_ms(), scope, src)
+            real = self.gex_measured(src)
+            b = gamma_engine.brief(opt, ast[1]["levels"] if ast else [], price, ast[1]["atr"] if ast else None, self.source.now_ms(), scope, src, real)
             if not b or b.get("error"):
                 return {"ok": False, "why": (b or {}).get("error") or "gamma indisponible"}
-            sets = (opt.get("gexSets") or {}).get(b["src"]) or {}
-            keep = ("total", "flip", "callWall", "putWall", "absGamma", "n", "expiries", "frontExpiry", "nearShare")
+            sets = {k: real.get(k) for k in gamma_engine.SCOPE_NAMES} if b["src"] == "mes" else (opt.get("gexSets") or {}).get(b["src"]) or {}
+            keep = ("spot", "total", "flip", "callWall", "putWall", "absGamma", "n", "expiries", "frontExpiry", "nearShare")
             compare = {sc: ({k: g.get(k) for k in keep} | {"flow2": next((f for f in g.get("flows") or [] if f["pct"] == 2.0), None)} if g else None)
                        for sc, g in sets.items()}
             exps = [{k: e.get(k) for k in ("expiry", "daysLeft", "maxPain", "putCall", "oiUsd", "calls", "puts")} for e in opt.get("expiries") or []]
             dvol = (dv.get("dvol") or {}).get("BTC")
             return {"ok": True, "brief": b, "compare": compare, "expiries": exps, "putCall": opt.get("putCall"), "oiUsd": opt.get("oiUsd"),
                     "dvol": {k: dvol.get(k) for k in ("value", "chg24h", "chg7d", "rank")} if dvol else None, "price": price or b["spot"],
+                    "known": (real or {}).get("known"), "options": self.options is not None,
                     "regime": gamma_engine.regime_text(b), "note": gamma_engine.chip_value(b)[1]}
         except Exception as e:                                       # la page ne doit jamais casser le terminal
             return {"ok": False, "why": f"{type(e).__name__}: {e}"}
@@ -2594,5 +2618,7 @@ class Service:
         st["ready"] = True
         st["error"] = self.errors.get(symbol)
         st["gex"] = self.gex_brief(symbol, st.get("levels"), st.get("price"), st.get("atr"), gex_scope, gex_src)
+        if symbol == "BTCUSDT":
+            st["opt"] = self.options_line()
         st["lastUpdate"] = self.last_update
         return st
