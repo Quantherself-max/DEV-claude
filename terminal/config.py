@@ -111,10 +111,13 @@ def chat_is_bot(cid: str, tok: str) -> bool:
     return bool(cid and tok and ":" in tok and cid.lstrip("-") == tok.split(":", 1)[0])
 
 
+FULL_PAIRS, LIGHT_YEARS = 3, 3        # V74 : voir Config.light
+
+
 @dataclass
 class Config:
     source: str = "binance"              # binance = vraies donnees ; V45 : « simulated » n'existe plus que pour les tests automatiques
-    symbols: tuple = ("BTCUSDT", "SOLUSDT", "PUMPUSDT")       # V42 : PUMP (jeton de pump.fun, perpetuel Binance depuis le 10 juillet 2025)
+    symbols: tuple = ("BTCUSDT", "SOLUSDT", "PUMPUSDT", "ETHUSDT", "ZECUSDT", "HYPEUSDT")      # V42 : PUMP ; V74 : ETH, ZEC et HYPE (six au plus)
     host: str = "127.0.0.1"              # local uniquement : le terminal n'est pas expose sur le reseau
     port: int = 8765
     refresh_seconds: int = 5             # recalcul des niveaux / alertes ; le prix, lui, arrive en temps reel
@@ -129,12 +132,16 @@ class Config:
     etf_key: str = ""                    # V65 : clé de l'API SoSoValue (facultative ; reste dans .env, jamais synchronisée)
     options_days: int = 30               # V71 : jours d'échanges d'options lus dans les archives de Deribit (0 : seulement le direct)
     options_ibit: bool = True            # V71 : options sur l'ETF Bitcoin de BlackRock (Cboe, différé de 15 minutes)
+    news_on: bool = True                 # V74 : actualité (ingest/actu.py) : flux publics des journaux et de Google Actualités, sans clé
+    news_telegram: bool = True           # V74 : message Telegram quand une nouvelle majeure touche une idée en cours ou fait bouger une de tes cryptos de façon anormale
+    news_base: str = ""                  # V74 : adresse de remplacement des flux (essais)
     hyper_on: bool = True                # V73 : vraies positions ouvertes sur Hyperliquid (page Quant, « Qui est piégé ? ») : lecture publique, sans clé
     whale_usd: float = 1_000_000.0       # V51 : notionnel minimal d'un ordre d'options pour être une baleine (dollars)
     sizeflow_days: int = 14               # V39 : jours de transactions du marche SPOT (flux par taille d'ordre) ; et jours recents du perpetuel dont l'archive est relue une fois pour ce flux ; 0 = spot desactive
     sizeflow_history_days: int = 90       # V40.1 : historique a l'heure du flux par taille (archives relues une fois, quelques Ko gardes par jour) ; 0 = coupe
     binance_spot_ws: str = "wss://stream.binance.com:9443"   # V39 : flux temps reel Binance spot (transactions)
     footprint_days: int = 15              # V23 : jours de transactions exactes (archives Binance Vision + API + direct) ; V70 : 15 au lieu de 62 (jour, semaine en cours et precedente) : les jours plus anciens gardent leur resume exact (data/longhist.py) ; 0 = desactive
+    light_days: int = 3                   # V74 : même chose pour les paires au-delà de la troisième de la liste : à six, tout garder ferait 1 Go de plus à télécharger ; leurs jours plus anciens viennent des résumés exacts livrés (data/packs)
     heatmap_symbols: tuple = ("BTCUSDT",)   # V28 : heatmap du carnet (photos des carnets Binance, OKX, Bybit, Coinbase) ; () = desactivee
     heatmap_days: int = 180                 # V29 : memoire longue de la heatmap du carnet et archives Binance (jours) ; V47 : la carte des liquidations a son propre reglage (liqmap_days) ; 0 = rien de plus que les 24 h
     liqmap_days: int = 1900               # V47 : carte des liquidations (jours) : jusqu'au debut des archives d'interet ouvert de Binance (decembre 2021) ; 0 = coupee
@@ -199,6 +206,17 @@ class Config:
     def telegram_on(self) -> bool:
         return bool(self.telegram_token and self.telegram_chat_id)
 
+    @property
+    def light(self) -> tuple:
+        """V74 : paires légères : celles d'après la troisième de la liste. Elles gardent moins de jours de transactions (light_days) et 3 ans de bougies
+        d'une heure (les années d'avant viennent des résumés livrés), pour que six paires tiennent dans un PC qui a peu de mémoire."""
+        return tuple(self.symbols[FULL_PAIRS:])
+
+    def years(self, symbol: str) -> int:
+        """Années de bougies d'une heure à garder (0 : toutes)."""
+        n = self.history_years
+        return LIGHT_YEARS if symbol in self.light and (n <= 0 or n > LIGHT_YEARS) else n
+
 
 def test_doubles() -> bool:
     """V45 : vrai seulement pendant les tests automatiques (variable LIQ_TEST_DOUBLES=1, posee par le dossier tests). Les generateurs de
@@ -231,6 +249,9 @@ def load_config(env_path: Path | None = None) -> Config:
     c.whales_on = g("TERMINAL_OPTION_WHALES", "1").lower() not in ("0", "false", "non", "no")
     c.options_days = int(max(0, min(760, num("TERMINAL_OPTIONS_DAYS", c.options_days))))
     c.options_ibit = g("TERMINAL_OPTIONS_IBIT", "1").lower() not in ("0", "false", "non", "no")
+    c.news_on = g("TERMINAL_NEWS", "1").lower() not in ("0", "false", "non", "no")
+    c.news_telegram = g("TERMINAL_NEWS_TELEGRAM", "1").lower() not in ("0", "false", "non", "no")
+    c.news_base = g("TERMINAL_NEWS_BASE", c.news_base).rstrip("/")
     c.hyper_on = g("TERMINAL_HYPER", "1").lower() not in ("0", "false", "non", "no")
     c.etf_on = g("TERMINAL_ETF", "1").lower() not in ("0", "false", "non", "no")
     c.etf_key = g("TERMINAL_SOSOVALUE_API_KEY", "").strip()
@@ -239,6 +260,7 @@ def load_config(env_path: Path | None = None) -> Config:
     except ValueError:
         pass
     c.footprint_days = max(0, min(400, int(num("TERMINAL_FOOTPRINT_DAYS", c.footprint_days))))
+    c.light_days = max(1, min(400, int(num("TERMINAL_LIGHT_DAYS", c.light_days))))
     c.sizeflow_days = max(0, min(62, int(num("TERMINAL_SIZEFLOW_DAYS", c.sizeflow_days))))
     c.sizeflow_history_days = max(0, min(1500, int(num("TERMINAL_SIZEFLOW_HISTORY_DAYS", c.sizeflow_history_days))))
     c.binance_spot_ws = g("TERMINAL_BINANCE_SPOT_WS", c.binance_spot_ws).rstrip("/")
@@ -307,13 +329,14 @@ def write_env(path: Path, updates: dict) -> None:
 
 def migrate_env(path: Path, data_dir) -> bool:
     """Migrations uniques de .env (V13.1 : sens des idees ; V42 : PUMPUSDT ajoute aux paires ; V46 : historique long a 90 jours ;
-    V70 : transactions exactes a 15 jours). True si .env a change."""
+    V70 : transactions exactes a 15 jours ; V74 : ETH, ZEC et HYPE ajoutes aux paires). True si .env a change."""
     a = _migrate_direction(path, data_dir)
     b = _migrate_pump(path, data_dir)
     c = _migrate_history(path, data_dir)
     d = _migrate_heatmap_back(path, data_dir)
     e = _migrate_trades(path, data_dir)
-    return a or b or c or d or e
+    f = _migrate_six(path, data_dir)
+    return a or b or c or d or e or f
 
 
 def _migrate_trades(path: Path, data_dir) -> bool:
@@ -407,6 +430,27 @@ def _migrate_pump(path: Path, data_dir) -> bool:
             changed = True
         mark.parent.mkdir(parents=True, exist_ok=True)
         mark.write_text("V42 : PUMPUSDT ajoute une seule fois a TERMINAL_SYMBOLS\n", encoding="utf-8")
+    except OSError:
+        pass
+    return changed
+
+
+def _migrate_six(path: Path, data_dir) -> bool:
+    """Migration unique (V74) : ETH, ZEC et HYPE ajoutes a la liste des paires deja ecrite dans .env, dans la limite de six. Une seule fois : une paire
+    enlevee ensuite dans les Reglages ne revient pas. Sans liste dans .env, c'est la liste par defaut qui vaut. True si .env a change."""
+    mark = Path(data_dir) / ".migrated-six"
+    if mark.exists():
+        return False
+    changed = False
+    try:
+        cur = _load_env_file(path).get("TERMINAL_SYMBOLS", "") if path.exists() else ""
+        syms = [x.strip().upper() for x in cur.split(",") if x.strip()]
+        new = (syms + [s for s in ("ETHUSDT", "ZECUSDT", "HYPEUSDT") if s not in syms])[:max(6, len(syms))]
+        if syms and new != syms:
+            write_env(path, {"TERMINAL_SYMBOLS": ",".join(new)})
+            changed = True
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        mark.write_text("V74 : ETHUSDT, ZECUSDT et HYPEUSDT ajoutes une seule fois a TERMINAL_SYMBOLS\n", encoding="utf-8")
     except OSError:
         pass
     return changed

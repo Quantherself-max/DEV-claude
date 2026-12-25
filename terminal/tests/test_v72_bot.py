@@ -125,7 +125,8 @@ class RemovedTest(unittest.TestCase):
         text = "\n".join(p.read_text(encoding="utf-8") for d in ("alerts", "data", "engine", "ingest", "quant", "web") for p in (ROOT / d).rglob("*")
                          if p.suffix in (".py", ".js", ".html") and "vendor" not in p.parts and "__pycache__" not in p.parts)
         text += "\n".join((ROOT / f).read_text(encoding="utf-8") for f in ("server.py", "service.py", "config.py", "run.py", "config.example.env"))
-        for w in ("anthropic", "ANTHROPIC", "influenc", "TERMINAL_X_", "/api/chat", "Demander à Claude", "Avis sur X", "Discussion Claude"):
+        for w in ("api.anthropic", "anthropic-version", "ANTHROPIC",                              # V74 : le nom seul reste permis, le tri de l'actualité le connaît
+                  "influenc", "TERMINAL_X_", "/api/chat", "Demander à Claude", "Avis sur X", "Discussion Claude"):
             self.assertNotIn(w, text, w)
 
     def test_an_old_settings_file_is_still_read(self):

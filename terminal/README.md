@@ -1,7 +1,8 @@
-# Liq Terminal (V73)
+# Liq Terminal (V74)
 
 Un terminal **local**, qui tourne uniquement sur ton PC. Il rassemble :
 
+- **L'actualité minute par minute, et trois cryptos de plus** (V74) : un onglet Actualité dans la page Macro, trié par importance et par crypto, relié aux idées Telegram ; ETH, ZEC et HYPE partout ; et un bouton qui vérifie, sur la durée, si les zones de squeeze marchent vraiment (voir « V74 » plus bas).
 - **Les vraies positions ouvertes sur Hyperliquid, et les prix où elles sautent** (V73) : dans la page Quant, à quel prix acheteurs et vendeurs à levier sont entrés, combien de millions sont coincés en perte, où leurs stops et leurs liquidations se déclenchent, et de quel côté un squeeze serait le plus facile (voir « V73 » plus bas).
 - **Des idées de trade de 3 jours à 2 semaines, reçues même si le terminal était fermé** (V72) : 3 à 5 par mois, avec deux objectifs atteignables, une image qui explique pourquoi et comment, et une mesure sans tricher. Aussi : murs d'achat et de vente lisibles sur le graphique, « Qui est piégé ? » dans la page Quant, VWAP du trimestre avec des étoiles d'importance, volume profiles plus précis (voir « V72 » plus bas).
 - **Le flux d'options, lu échange par échange** (V71) : une page **Options** pour voir de quel côté penchent les paris, qui mise gros et sur quoi, où les options freinent ou accélèrent vraiment le prix, jusqu'où le Bitcoin peut aller et avec quelles chances, corrigées par ce qui est arrivé depuis 2021 (voir « V71 » plus bas).
@@ -96,7 +97,7 @@ Si Binance est injoignable depuis ton PC, un bandeau rouge l'affiche avec un bou
 
 **Tout est réel en mode Binance.** Les bougies, le volume acheteur, l'Open Interest, le funding et les ratios viennent de Binance. L'historique utilisé pour les probabilités, ce sont les vraies bougies passées de la paire. Le **prix et la bougie en cours arrivent en temps réel** : le navigateur se branche directement sur le flux des transactions Binance (point vert en haut à droite ; un clic dessus donne l'état des données, du prix en direct et de Telegram). Les niveaux, les poches, les probabilités et les alertes sont recalculés toutes les 10 secondes (réglable avec `TERMINAL_REFRESH_SECONDS` dans `.env`). Si le flux ne passe pas, le prix est redemandé chaque seconde et le flux se reconnecte tout seul.
 
-**Comparer avec TradingView.** Le terminal affiche le **perpétuel Binance** (BTCUSDT, SOLUSDT). Un graphique « Bitcoin / Dollar · Coinbase » est un autre marché, le spot américain : l'écart de quelques dizaines de dollars est normal, même sans aucun retard. Pour comparer les mêmes prix, ouvre `BINANCE:BTCUSDT.P` ou `BINANCE:SOLUSDT.P` sur TradingView.
+**Comparer avec TradingView.** Le terminal affiche le **perpétuel Binance** (BTCUSDT, SOLUSDT, ETHUSDT…). Un graphique « Bitcoin / Dollar · Coinbase » est un autre marché, le spot américain : l'écart de quelques dizaines de dollars est normal, même sans aucun retard. Pour comparer les mêmes prix, ouvre `BINANCE:BTCUSDT.P` ou `BINANCE:SOLUSDT.P` sur TradingView.
 
 ## Lire le terminal
 
@@ -127,6 +128,50 @@ Six pages, toujours dans la barre du haut (en bas de l'écran sur un téléphone
 - **Terminal fermé, rien ne part.** Pour recevoir les idées à l'heure où elles naissent, il doit tourner en continu : voir `serveur/GUIDE.md`.
 - **Au choix** (Réglages, « Ce que tu reçois ») : les bilans macro de la semaine et du mois en image, les gros paris d'options, et les alertes de zones, de poches balayées et d'annonces. Tout cela est coupé au départ.
 - **Tu peux écrire au bot** : `/etat`, `/idees`, `/aide`.
+
+## V74 : l'actualité, ETH, ZEC et HYPE, et la preuve des zones de squeeze
+
+### L'actualité (page Macro, onglet « Actualité »)
+- **D'où elle vient** : les flux publics des journaux (CoinDesk, Cointelegraph, The Block, Decrypt, DL News, Bloomberg, CNBC, la Fed, la SEC, Cryptoast, Journal du Coin, BeInCrypto) et la recherche Google Actualités pour chaque crypto suivie, en français et en anglais. **Aucune clé, aucun abonnement.** Seuls le titre, l'heure et le lien sont lus : l'article s'ouvre chez le journal. Essayé en vrai le 25 décembre 2026 : 24 flux sur 26 répondent. CoinDesk et CNBC ont refusé la lecture automatique : le terminal les redemande de moins en moins souvent, et leurs articles arrivent quand même par Google.
+- **À quelle vitesse** : les journaux suivis sont relus chaque minute. Google est relu toutes les trois minutes, sur la dernière heure, mais il range lui-même les articles en retard : un quart d'heure à une heure le plus souvent, relevé un soir de Noël sur peu d'articles. Une nouvelle reprise par un journal suivi arrive donc en une minute ou deux ; une nouvelle qui ne vient que de Google, plus tard.
+- **Ce qui est gardé** : sept jours. Une nouvelle ordinaire venue de Google est oubliée au bout de deux jours, pour ne pas alourdir le PC.
+- **Un clic sur BTC, ETH, SOL, ZEC, HYPE, PUMP ou Économie** ne garde que ce qui les concerne. L'onglet s'ouvre sur la crypto du graphique. Un tiret à la place de l'heure : Google n'a donné que le jour, l'effet sur le prix n'est alors pas mesuré. Les annonces de la Fed et de l'économie sont aussi rangées avec le Bitcoin.
+- **Un même fait raconté par dix journaux ne prend qu'une ligne**, avec le nombre de journaux qui en parlent.
+- **L'importance vient de trois choses** : combien de journaux en parlent, le sujet (piratage, régulateur, ETF, Fed…), et surtout **si le prix a bougé anormalement autour de la parution**, c'est-à-dire au moins 4 fois plus que d'habitude (à 3 fois, le hasard suffit une fois sur dix). Pour une autre crypto que le Bitcoin, on retire d'abord ce que le Bitcoin a fait au même moment. Orange : majeure. Bleu : importante.
+- **Ce qui ne compte pas** : les sites qui recopient les autres (TradingView, Yahoo, KuCoin…) ne sont pas des journaux de plus. Un article seul ne devient majeur que si le mouvement part avec lui, après trois heures calmes. Les avis, les prévisions de prix, les résumés et la publicité sont mis à part.
+- **Le mouvement est montré, jamais expliqué** : « ZEC a fait +17 % entre 10 minutes avant la parution et une heure après ». Le terminal ne dit pas que la nouvelle en est la cause, ni que le prix ira quelque part.
+- **Ailleurs** : « À la une » dans la Synthèse de la page Macro, et la dernière grosse nouvelle de la paire dans le panneau « Marché » du graphique.
+
+### L'actualité dans les messages Telegram
+- **Chaque idée de trade dit la nouvelle la plus importante des 3 derniers jours** sur sa crypto, et si elle va dans son sens. Une nouvelle majeure qui va contre l'idée est annoncée tout en haut du message.
+- **Un message à part** quand une nouvelle majeure touche une idée en cours, ou quand une de tes cryptos bouge anormalement au même moment. Trois par jour au plus, jamais une nouvelle déjà dite dans le message d'une idée, ni la même histoire racontée avec d'autres mots dans la journée. Le message cite aussi les autres titres de la même heure : à toi de juger lequel compte. Réglages, « Ce que tu reçois », pour le couper.
+- **Exemple rejoué avec les vrais articles et les vrais prix** : le 22 décembre 2026 au soir, Anthropic publie des notes de recherche qui saluent la cryptographie de Zcash. ZEC part de 602 $ vers 20 h 50 (heure de Paris). Premier article qui en parle : 21 h 05, ZEC est déjà vers 670 $. Le terminal aurait envoyé un seul message, sur cet article-là, quand ZEC était entre 670 et 730 $ selon le retard de Google (3 minutes à une heure). Plus haut à 845 $ vers 23 h 20, puis 712 $ le lendemain à 7 h. **La presse arrive souvent après le début du mouvement** : le message sert à comprendre et à protéger une idée en cours, pas à acheter les yeux fermés.
+- **La règle ne donne plus d'idée à contre-courant d'un choc** : si le prix de la paire vient de faire en 24 heures plus d'une fois et demie son amplitude quotidienne dans l'autre sens, l'idée n'est pas donnée. Sur 31 cryptos de 2022 à 2026, ces entrées gagnaient 43 fois sur 100, contre 56 pour les autres (145 cas : un écart net, pas une certitude).
+- **Les chances affichées restent celles de la règle**, mesurées sur les prix. L'effet des nouvelles elles-mêmes n'est pas mesuré : il n'existe pas d'archive d'actualité assez propre pour le faire sans tricher.
+
+### ETH, ZEC et HYPE
+- **Partout** : graphique, niveaux, page Quant, vraies positions Hyperliquid, carnet, flux par taille d'ordre, actualité. Leur historique de base est livré avec le terminal. ETH commence en janvier 2020, ZEC en février 2020, HYPE en mai 2025.
+- **Idées de trade** : la règle a été mesurée de nouveau, avec ETH et ZEC en plus. Sans tricher : **58 trades gagnants sur 100, +0,17 fois le risque par trade** (145 trades, 2023 à 2026 ; 59 et +0,19 avant).
+  - **ETH** peut être pris comme le Bitcoin et SOL.
+  - **ZEC** seulement si ZEC donne le signal elle-même : 58 sur 100, mais 32 trades seulement. Le message cite ce chiffre-là.
+  - **HYPE : aucune idée.** La règle y a été essayée et elle perd (42 gagnants sur 100, 13 trades). Tout le reste marche sur HYPE.
+- **Plus légères que les trois premières paires** : 3 jours de transactions exactes au lieu de 15, et 3 ans de bougies d'une heure. L'ordre de `TERMINAL_SYMBOLS` décide lesquelles sont les trois premières.
+- **Mémoire** : environ 415 Mo avec les six paires, contre 275 Mo avec trois, mesurés dans les mêmes conditions, et une pointe à 515 Mo pendant le rattrapage du démarrage. Pour alléger, retire une paire de `TERMINAL_SYMBOLS` dans `.env`.
+
+### « Est-ce que ça marche ? »
+- Page **Quant**, en bas de la carte des squeezes. Chaque heure, en arrière-plan, le terminal note où sont les zones de squeeze de chaque crypto. Rien ne s'affiche tant que tu n'appuies pas.
+- **Trois questions, jugées après coup** : le prix va-t-il plus souvent dans la zone qu'aussi loin de l'autre côté ? Y va-t-il quand un squeeze est annoncé ? Une fois dedans, le mouvement continue-t-il ? Le hasard fait 50 %.
+- **« Trop tôt » tant qu'il n'y a pas assez de cas** : 40 au moins, nés sur 20 jours différents. Ensuite seulement : mieux, comme, ou moins bien que le hasard, avec 99 % de certitude.
+- Le carnet ne note que quand le terminal est ouvert. Environ un demi-Mo par mois sur le disque.
+
+### Si le terminal tombe en panne
+- **Il redémarre tout seul** s'il tournait depuis une minute au moins, trois fois par heure au plus. Avant, la fenêtre s'arrêtait et tout s'arrêtait avec elle. Si tu le fermes toi-même, il reste fermé. Actif à partir de la prochaine fois que tu ouvres le terminal.
+- **L'endroit exact de la panne est noté** dans `data_local/panne.log`. Pendant les essais, Python est tombé une fois sans aucun message ; impossible à reproduire ensuite. Si cela t'arrive, ce fichier dira où chercher.
+
+### Limites
+- L'actualité et le carnet des zones ne vivent que terminal ouvert. Pour ne rien rater, il doit tourner en continu : `serveur/GUIDE.md`.
+- Un titre peut être faux, exagéré ou mal compris par le tri automatique : ouvre l'article avant d'agir.
+- Dans `.env` : `TERMINAL_NEWS=0` coupe l'actualité, `TERMINAL_NEWS_TELEGRAM=0` les messages, `TERMINAL_LIGHT_DAYS` règle les jours de transactions exactes des paires après la troisième.
 
 ## V73 : les vraies positions ouvertes sur Hyperliquid
 
@@ -166,7 +211,7 @@ Page **Quant**, section « Qui est piégé ? ». Hyperliquid est une grande bour
 | **Acheteurs piégés** (vente) | Le prix casse son dernier creux, des positions se sont ouvertes depuis ce creux, les vendeurs pressés dominent, et les acheteurs paient encore pour rester. |
 | **Cassure portée** (achat) | Le prix casse son dernier sommet avec des acheteurs pressés. |
 
-- **Une crypto seule ne suffit pas** : il en faut au moins cinq dans la même situation en 72 heures. L'idée se prend alors sur le Bitcoin ou sur SOL si la paire réunit elle-même au moins quatre faits ; sur PUMP, seulement si PUMP donne le signal elle-même.
+- **Une crypto seule ne suffit pas** : il en faut au moins cinq dans la même situation en 72 heures. L'idée se prend alors sur le Bitcoin ou sur SOL (et sur ETH depuis la V74) si la paire réunit elle-même au moins quatre faits ; sur PUMP (et ZEC depuis la V74), seulement si la paire donne le signal elle-même.
 - **Ce qui compte dans la note** : la foule (comptes acheteurs), le funding, l'intérêt ouvert, les achats nets, les VWAP (trimestre de la paire, semaine et mois du Bitcoin), la tendance du Bitcoin, la bourse américaine, la volatilité des options. **Ce qui est montré sans compter** (« à savoir ») :
   - les flux des ETF : sur les idées passées depuis 2024, 61 gagnants sur 100 quand les flux des 5 dernières séances allaient dans le même sens (62 trades), 64 quand ils allaient contre (42 trades). Aucune différence ;
   - le côté piégé : mesuré aussi, son effet est réel mais trop faible pour décider d'un trade ;
@@ -182,7 +227,7 @@ Page **Quant**, section « Qui est piégé ? ». Hyperliquid est une grande bour
 - **Commandes du bot** : `/etat`, `/idees`, `/aide`.
 
 ### Ce que la règle a donné
-Mesuré avec les frais et le funding, sur les archives de Binance :
+Chiffres de la V72 ; ceux d'aujourd'hui, avec ETH et ZEC, sont dans « V74 » et dans la page Backtest. Mesuré avec les frais et le funding, sur les archives de Binance :
 
 | | Trades gagnants | Par trade | Période |
 |---|---|---|---|

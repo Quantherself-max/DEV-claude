@@ -41,8 +41,8 @@ from updater import Updater, UpdateError
 
 mimetypes.add_type("font/woff2", ".woff2")                       # V69 : police de la page (inconnue des vieux Python)
 WEB = Path(__file__).resolve().parent / "web"
-VERSION = "73"                                                   # V68 : lu tel quel par updater.py (ce numero decide de la mise a jour) : garder cette forme, et l'augmenter a chaque version
-API_LEVEL = 73                                                   # adresses /api que les pages web de cette version attendent (la page compare)
+VERSION = "74"                                                   # V68 : lu tel quel par updater.py (ce numero decide de la mise a jour) : garder cette forme, et l'augmenter a chaque version
+API_LEVEL = 74                                                   # adresses /api que les pages web de cette version attendent (la page compare)
 READY_S, SCREEN_S = 120, 600                                     # V72 : les autres paires restent prêtes (recalculées toutes les 2 minutes) tant qu'une page a été ouverte dans les 10 dernières minutes
 OPENING_S = 90                                                   # V72 : à l'ouverture, les gros calculs laissent passer les prix, le graphique et les idées, ce temps au plus
 CODE_SKIP = {"data_local", "__pycache__", "tests", "serveur", ".update", ".git", "node_modules"}
@@ -220,11 +220,13 @@ def default_trades(cfg, source, feed):
     get = lambda path, params: source._get(path, params, retries=2, timeout=20)
     gate = Gate()                                                # V70 : une seule file pour l'API, toutes paires réunies
     fd = getattr(cfg, "sizeflow_days", 14)
-    out = {s: TradeSync(s, Path(cfg.data_dir) / "footprint", cfg.footprint_days, get, flow_days=fd, gate=gate) for s in cfg.symbols}
+    light = set(getattr(cfg, "light", ()))                        # V74 : les paires suivantes gardent moins de jours, et ne rattrapent pas la journée par l'API
+    few = lambda s, n: min(n, getattr(cfg, "light_days", 3)) if s in light else n
+    out = {s: TradeSync(s, Path(cfg.data_dir) / "footprint", few(s, cfg.footprint_days), get, flow_days=few(s, fd), gate=gate, light=s in light) for s in cfg.symbols}
     spot = {}
     if fd > 0 and hasattr(source, "spot_base"):                  # V39 : transactions du marche spot, pour le flux par taille d'ordre
         sget = lambda path, params: source._get(path, params, host=source.spot_base, retries=2, timeout=20)
-        spot = {s: TradeSync(s, Path(cfg.data_dir) / "footprint_spot", fd, sget, market="spot") for s in cfg.symbols}
+        spot = {s: TradeSync(s, Path(cfg.data_dir) / "footprint_spot", few(s, fd), sget, market="spot", light=s in light) for s in cfg.symbols}
     if feed is not None:
         feed.trades = out
         feed.spot_trades = spot
@@ -327,6 +329,14 @@ def default_hyper(cfg, service):
         return None
     from ingest.hyper import Hyper
     return Hyper(cfg.data_dir, cfg.symbols, now=lambda: service.source.now_ms() / 1000)
+
+
+def default_actu(cfg, service):
+    """V74 : actualité (ingest/actu.py) : flux publics des journaux. Données réelles seulement : None en mode simulé (sauf adresse d'essai)."""
+    if not getattr(cfg, "news_on", True) or (cfg.source != "binance" and not getattr(cfg, "news_base", "")):
+        return None
+    from ingest.actu import Actu
+    return Actu(cfg.data_dir, cfg.symbols, service.recent_m5, service.source.now_ms, base=getattr(cfg, "news_base", ""))
 
 
 def default_radar(cfg, service):
@@ -455,6 +465,8 @@ class App:
             old_radar.stop()
         if getattr(self, "hyper", None):
             self.hyper.stop()                                    # V73 : enregistre ce qui est lu, avant que le nouveau relise le fichier
+        if getattr(self, "actu", None):
+            self.actu.stop()
         source, service, alerts, notifier, feed, flow = build_parts(cfg, self.make_source, self.make_feed, self.make_hub)
         self.flow = flow
         self.cex = default_cex(cfg, source, service, feed)
@@ -478,11 +490,24 @@ class App:
                 self.radar.on_judged = lambda born: self.wake.set() if born else None      # une idée vient de naître : le passage suivant est tout de suite
         except Exception as e:
             service.errors["radar des idées"] = f"{type(e).__name__}: {str(e)[:160]}"
-        self.hyper, self._dated = None, {}
+        self.hyper, self.zones, self._dated = None, None, {}
         try:                                                      # V73 : et pour les vraies positions d'Hyperliquid
             self.hyper = default_hyper(cfg, service)
+            if self.hyper is not None:                            # V74 : les zones de squeeze, notées chaque heure en arrière-plan
+                from data.zones import Zones
+                self.zones = Zones(cfg.data_dir, self.hyper.coins, self.hyper_page, service.recent_m5, source.now_ms)
+                self.hyper.each = self.zones.tick
         except Exception as e:
             service.errors["Hyperliquid"] = f"{type(e).__name__}: {str(e)[:160]}"
+        self.actu = None
+        try:                                                      # V74 : l'actualité ; sans elle, le terminal s'ouvre quand même
+            self.actu = default_actu(cfg, service)
+            if self.actu is not None:
+                from alerts.newsalert import NewsAlerts
+                self.newsalerts = NewsAlerts(cfg.data_dir, lambda: self.cfg, lambda: self.notifier, lambda: self.ideas.opens(), service.last_price, source.now_ms, service.errors)
+                self.actu.on_sorted = self.newsalerts.tick
+        except Exception as e:
+            service.errors["actualité"] = f"{type(e).__name__}: {str(e)[:160]}"
         self.quant = default_quant(cfg, source, service, feed, flow, self.cex, self.options)
         self.longs = default_longs(cfg, source, service)          # V70 : toute la vie de chaque paire, livrée avec le terminal
         from data.longhist import LongKeeper
@@ -546,6 +571,8 @@ class App:
                 self.quant.start()
             if self.hyper:
                 self.hyper.start()
+            if self.actu:
+                self.actu.start()
             self.keeper.start()
         self._bot_restart()
 
@@ -797,6 +824,8 @@ class App:
             self.radar.start()
         if self.quant:
             self.quant.start()
+        if self.actu:
+            self.actu.start()                                        # V74 : tout de suite : les idées attendent sa première lecture
         self.keeper.start()
         self._bot_restart()
         self.launched = time.time()
@@ -852,6 +881,8 @@ class App:
             self.radar.stop()
         if getattr(self, "hyper", None):
             self.hyper.stop()
+        if getattr(self, "actu", None):
+            self.actu.stop()
         self.keeper.stop()
         if self.tgchat:
             self.tgchat.close()
@@ -1251,6 +1282,19 @@ class App:
         if not out["ready"] and not h.threads:                            # il démarre le dernier, pour ne pas ralentir l'ouverture
             out["why"] = "la lecture commence dans un instant, quand le terminal a fini de s'ouvrir"
         return {**out, "symbol": sym, "status": st}
+
+    def news_page(self, coin: str = "", top: int = 0) -> dict:
+        """V74 : page Macro, onglet Actualité (ingest/actu.py) ; top : seulement les plus fortes des 48 dernières heures."""
+        if self.actu is None:
+            why = "lecture coupée dans les réglages" if not getattr(self.cfg, "news_on", True) else self.service.errors.get("actualité") or "elle n'est lue qu'avec les données réelles"
+            return {"ready": False, "why": why}
+        coin = coin.upper().replace("USDT", "")
+        coin = coin if coin in self.actu.pairs or (coin == "ECO" and not top) else ""
+        return {"ready": True, **(self.actu.top(min(top, 10), coin) if top > 0 else self.actu.page(coin))}
+
+    def zones_page(self, sym: str) -> dict:
+        """V74 : « Est-ce que ça marche ? » : les zones de squeeze notées en arrière-plan, jugées sur ce que le prix a fait ensuite (data/zones.py)."""
+        return {"ready": False, "why": "les vraies positions ne sont pas lues"} if self.zones is None else {"ready": True, "symbol": sym, **self.zones.page(sym)}
 
     def lever_view(self, sym: str, snap: dict | None = None) -> dict:
         """V56 : le LEVIER des perpétuels, mesuré : intérêt ouvert (et son rang sur 30 jours), financement, part des comptes longs (Binance),
@@ -1847,7 +1891,7 @@ class App:
                 "alertMode": c.alert_mode, "alertSweep": c.alert_sweep, "alertMacro": c.alert_macro, "alertZones": c.alert_zones, "historyYears": c.history_years,
                 "footprintDays": c.footprint_days, "sizeHistDays": getattr(c, "sizeflow_history_days", 90), "trades": {s: t.status() for s, t in getattr(self, "trades", {}).items()},
                 "signalOn": c.signal_on, "signalLeverage": c.signal_leverage, "signalDirection": c.signal_direction,
-                "macroWeekTelegram": c.macro_week_telegram, "macroMonthTelegram": c.macro_month_telegram, "optionTelegram": c.option_telegram,
+                "macroWeekTelegram": c.macro_week_telegram, "macroMonthTelegram": c.macro_month_telegram, "optionTelegram": c.option_telegram, "newsTelegram": c.news_telegram,
                 "botOn": c.bot_on,
                 "etf": {"on": getattr(c, "etf_on", True), "configured": bool(getattr(c, "etf_key", "")),
                         "keyHint": ("..." + c.etf_key[-4:]) if getattr(c, "etf_key", "") else ""},
@@ -1903,6 +1947,8 @@ class App:
             upd["TERMINAL_SIGNAL_DIRECTION"] = body["signalDirection"]
         if body.get("macroWeekTelegram") is not None:
             upd["TERMINAL_MACRO_WEEK_TELEGRAM"] = "1" if body["macroWeekTelegram"] else "0"
+        if body.get("newsTelegram") is not None:
+            upd["TERMINAL_NEWS_TELEGRAM"] = "1" if body["newsTelegram"] else "0"
         if body.get("optionTelegram") is not None:
             upd["TERMINAL_OPTION_TELEGRAM"] = "1" if body["optionTelegram"] else "0"
         if body.get("macroMonthTelegram") is not None:
@@ -2191,6 +2237,10 @@ def make_handler(app: App):
                     return self._json(app.quant_page((q.get("symbol") or [app.cfg.symbols[0]])[0].upper(), wmin))
                 if u.path == "/api/piege":                           # V72 : « Qui est piégé ? » (page Quant)
                     return self._json(_slim(app.trap_page((q.get("symbol") or [app.cfg.symbols[0]])[0].upper())))
+                if u.path == "/api/news":                            # V74 : actualité (page Macro)
+                    return self._json(_slim(app.news_page((q.get("coin") or [""])[0], int((q.get("top") or ["0"])[0] or 0))))
+                if u.path == "/api/hyper/zones":                     # V74 : ces zones marchent-elles ? (demandé par le bouton seulement)
+                    return self._json(app.zones_page((q.get("symbol") or [app.cfg.symbols[0]])[0].upper()))
                 if u.path == "/api/hyper":                           # V73 : vraies positions sur Hyperliquid (page Quant)
                     return self._json(_slim(app.hyper_page((q.get("symbol") or [app.cfg.symbols[0]])[0].upper(), (q.get("w") or [""])[0])))
                 if u.path == "/api/etf":                             # V65 : flux des ETF (onglet Quant)

@@ -37,6 +37,7 @@ DAY = 86_400_000
 REST_PAUSE = 1.0             # secondes entre deux pages de l'API, toutes paires réunies (poids 20 : 1 200 sur 2 400 par minute au plus)
 SAVE_EVERY = 300.0           # sauvegarde du jour en cours (secondes)
 RETRY_404 = 3 * 3600.0       # archive pas encore publiee : nouvel essai 3 h plus tard
+JUMP_N, JUMP_MS = 10_000, 600_000        # V74 : au-delà de dix pages de retard (ou dix minutes sans direct), une paire suivie en léger repart du présent
 QUEUE_MAX = 3_000_000
 
 
@@ -145,7 +146,8 @@ class TradeSync:
     terminal) ; `fetch(url)` : telechargement d'une archive (None si absente)."""
 
     def __init__(self, symbol: str, folder, days: int, get, fetch=http_bytes, now_ms=None, vision_base: str | None = None,
-                 rest_pause: float = REST_PAUSE, market: str = "perp", flow_days: int | None = None, gate: Gate | None = None):
+                 rest_pause: float = REST_PAUSE, market: str = "perp", flow_days: int | None = None, gate: Gate | None = None,
+                 light: bool = False):
         self.symbol = symbol.upper()
         self.market = market if market in REST_PATH else "perp"
         self.dir = Path(folder) / self.symbol
@@ -158,6 +160,7 @@ class TradeSync:
         self.big = gsm.Gros(gsm.floor_of(self.symbol)) if self.market == "perp" else None      # V72 : gros ordres au marche, nourris de meme
         self.flow_days = self.days if flow_days is None else max(0, min(self.days, int(flow_days)))   # jours recents ou il doit exister
         self.rest_pause = rest_pause
+        self.light = light                                           # V74 : paire suivie en léger : pas de long rattrapage de la journée (_jump)
         self.gate, self._slot = gate, None                           # V70 : file commune aux paires, et notre place dans cette file
         self.fp: fpm.Footprint | None = None
         self.q: deque = deque()                                      # transactions en direct pas encore integrees : (numero, prix, qte, vente, t)
@@ -241,6 +244,7 @@ class TradeSync:
     def tail_step(self) -> bool:
         if self.head_id is None:
             return False
+        self._jump()
         n = self._drain()
         gap = bool(self.q) and self.q[0][0] > self.head_id + 1
         quiet = time.time() - self.live_at > 15.0                    # pas de flux en direct : l'API tient l'empreinte a jour
@@ -252,6 +256,16 @@ class TradeSync:
         if (gap and now_s >= self.rest_at) or (not gap and not self.q and quiet and now_s >= max(self.rest_at, self.poll_at)):
             return self._rest_page() or n > 0
         return n > 0
+
+    def _jump(self) -> None:
+        """V74 : une paire suivie en léger ne rattrape pas la journée par l'API, une page de mille à la fois : à six paires, il faudrait 2 h 30, et le
+        Bitcoin attendrait son tour. Elle repart de la première transaction reçue en direct ; ce qui manque (compté avec les bougies d'une minute en
+        attendant, la couverture le dit) vient de l'archive du lendemain."""
+        if self.light and self.q and self.q[0][0] - self.head_id > JUMP_N:
+            self._restart_at(self.q[0][0], self.q[0][4])
+
+    def _restart_at(self, first_id: int, t: int) -> None:
+        self.head_id, self.head_t, self.tail_start = first_id - 1, t, t
 
     def _drain(self) -> int:
         n = 0
@@ -301,9 +315,10 @@ class TradeSync:
         if not self._my_turn():
             return False
         self.rest_at = time.time() + self.rest_pause
-        d0 = day_of(self.head_t) if self.head_t is not None else None
+        late = self.light and not self.q and self.now_ms() - self.head_t > JUMP_MS       # V74 : pas de direct : on repart de la dernière minute
+        d0 = day_of(self.head_t) if self.head_t is not None and not late else None
         try:
-            rows = self.get(self.rest_path, {"symbol": self.symbol, "fromId": self.head_id + 1, "limit": 1000})
+            rows = self.get(self.rest_path, {"symbol": self.symbol, **({"startTime": self.now_ms() - 60_000, "endTime": self.now_ms()} if late else {"fromId": self.head_id + 1}), "limit": 1000})
         except Exception as e:
             self.rest_errors += 1
             self.error = f"API aggTrades : {e}"
@@ -316,6 +331,9 @@ class TradeSync:
         n = 0
         if len(rows or []) >= 200 and self._finer(float(rows[0]["p"]), fpm.finest(str(r["p"]) for r in rows)):
             return True
+        if late and rows:
+            t = int(rows[0]["T"])
+            self._restart_at(int(rows[0]["a"]), t // 1000 if t > 100_000_000_000_000 else t)
         for r in rows or []:
             a = int(r["a"])
             if a <= self.head_id:

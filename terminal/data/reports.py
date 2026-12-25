@@ -209,6 +209,10 @@ def swing_expect(dirs, symbol: str):
         s, base = v["views"]["strict"], base_of(symbol).upper()
         own = s["byAsset"].get(base)
         own = own if own and own["n"] >= 30 else None
+        solo = (v["chance"].get("alone") or {}).get(base)                 # V74 : ZEC, hors des 31 cryptos, a sa mesure à elle
+        if solo and not own:
+            return {"label": f"règle réapprise chaque année sur le passé, {base} seule, {solo['years'].replace('-', ' à ')}", "proxy": False, "kind": "swing", "n": solo["n"],
+                    "winRate": solo["win"] / 100, "expR": solo["r"], "recent": None}
         c = v["chance"]                                                  # toutes les paires : la moyenne des façons d'apprendre, comme dans les messages et le README
         a, y = own or {"n": c["n"], "win": c["win"] / 100, "expR": c["r"]}, c["years"].replace("-", " à ")
         return {"label": f"règle réapprise chaque année sur le passé, {base if own else 'toutes les paires'}, {y}", "proxy": own is None, "kind": "swing", "n": a["n"], "winRate": a["win"], "expR": a["expR"],

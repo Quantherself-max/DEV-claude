@@ -100,12 +100,35 @@ def port_busy(port: int, no_browser: bool) -> int:
     return PORT_BUSY
 
 
+CRASH_MIN, CRASH_MAX = 60, 3                                         # relance apres une panne : si le terminal a tenu 60 s, et trois fois par heure au plus
+
+
+ASKED = {0, -1, -2, -15, 3221225786, -1073741510}                    # arrets demandes (fenetre fermee, Ctrl+C, arret du systeme) : jamais relances
+
+
+def crash_trace(folder) -> None:
+    """V74 : si Python lui-meme tombe (panne qui ne laisse aucun message), l'endroit exact est note dans data_local/panne.log."""
+    import faulthandler
+    try:
+        p = Path(folder) / "panne.log"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        f = open(p, "a" if p.exists() and p.stat().st_size < 200_000 else "w", encoding="utf-8")
+        f.write(f"-- demarrage le {time.strftime('%d/%m/%Y a %H:%M')}, Python {sys.version.split()[0]}, {sys.platform}\n")
+        f.flush()
+        faulthandler.enable(f, all_threads=True)
+        crash_trace.file = f                                         # garde ouvert : ecrit au moment de la panne
+    except (OSError, ValueError, RuntimeError):
+        pass
+
+
 def supervise(argv: list) -> int:
     """Lance le terminal dans un processus enfant et le relance quand il le demande (mise a jour installee). Si une version tout juste installee
-    s'arrete en erreur, la version precedente est remise en place puis relancee."""
+    s'arrete en erreur, la version precedente est remise en place puis relancee. V74 : s'il tombe en panne apres avoir tourne, il est relance aussi
+    (trois fois par heure au plus) : la nuit, un arret ne fait plus perdre les idees, les nouvelles et les zones."""
     from updater import RESTART_CODE, Updater
     env = dict(os.environ)
     env.setdefault("MALLOC_ARENA_MAX", "1")                          # V72 : Linux (serveur, Raspberry Pi) : une seule réserve de mémoire, 100 Mo de moins ; sans effet sous Windows et Mac
+    fell: list = []
     while True:
         t0 = time.time()
         p = subprocess.Popen([sys.executable, str(HERE / "run.py"), "--child", *argv], env=env)
@@ -127,6 +150,12 @@ def supervise(argv: list) -> int:
         u = Updater(HERE)
         if code != 0 and u.state().get("pendingVerify") and u.rollback():
             print(f"\n== La nouvelle version s'est arrêtée en erreur après {time.time() - t0:.0f} s : retour automatique à la version précédente ==\n", flush=True)
+            continue
+        now = time.time()
+        fell = [t for t in fell if now - t < 3600]
+        if code not in ASKED and now - t0 >= CRASH_MIN and len(fell) < CRASH_MAX:
+            fell.append(now)
+            print(f"\n== Le terminal est tombé en panne (code {code}) à {time.strftime('%H:%M')} : il redémarre tout seul. Détails : data_local/panne.log ==\n", flush=True)
             continue
         return code
 
@@ -177,6 +206,8 @@ def main() -> int:
         print(tn.send("✅ Test du terminal : Telegram fonctionne."))
         return 0
 
+    if a.child:
+        crash_trace(cfg.data_dir)
     app = App(cfg, updates=a.child)
     try:
         httpd = serve(app)

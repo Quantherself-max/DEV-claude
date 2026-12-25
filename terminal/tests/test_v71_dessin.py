@@ -305,7 +305,7 @@ load('viz.js', 'rail.js'); const R = get('Rail'), els = {};
 const el = id => els[id] || (els[id] = {id, innerHTML: '', scrollTop: 0, querySelector: () => null, querySelectorAll: () => [], addEventListener: () => {}});
 ctx.document = Object.assign(ctx.document, {getElementById: el, querySelector: () => null, querySelectorAll: () => []});
 const data = {price: 47000, candles: [[NOW / 1000, 1, 1, 1, 1, 1]], levels: [], zones: [], ladder: {above: [], below: [], inside: []}, liquidity: {pools: [], pricePools: []}};
-const lt = LTF({byId: () => ({}), livePrice: d => d.price, change24: () => null, explain: () => '', edgeOf: () => null, TF_SEC: {'1h': 3600}}); lt.st.data = data; lt.st.tf = '1h'; ctx.LT = lt; R.init(lt, el('box'));
+const lt = LTF({api: () => new Promise(() => {}), byId: () => ({}), livePrice: d => d.price, change24: () => null, explain: () => '', edgeOf: () => null, TF_SEC: {'1h': 3600}}); lt.st.data = data; lt.st.tf = '1h'; ctx.LT = lt; R.init(lt, el('box'));
 const show = (opt, sym) => { data.opt = opt; lt.st.symbol = sym || 'BTCUSDT'; R.show('market'); return clean(el('box').innerHTML); };
 out.dn = show({h: 24, tilt: -0.4, rank: 0.9, level: 2, dir: -1, gross: 1e8, lo: 45900, hi: 48100}); out.eq = show({h: 24, tilt: 0, rank: null, level: 0, dir: 0, gross: 1e8, lo: null, hi: null}); out.sol = show({dir: 1, level: 3}, 'SOLUSDT'); out.no = show(null);
 """)

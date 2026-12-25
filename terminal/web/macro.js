@@ -1,5 +1,6 @@
-// Page « Macro » (V69) : une seule page pour l'ancienne Macro, « Biais & probabilités » et la dominance. Cinq onglets, une question chacun.
+// Page « Macro » (V69) : une seule page pour l'ancienne Macro, « Biais & probabilités » et la dominance. Six onglets, une question chacun.
 //   Synthèse             le vent macro, ce que le Bitcoin a fait après un vent pareil, les scénarios, les prochains rendez-vous
+//   Actualité            V74 : les nouvelles importantes en direct, crypto par crypto, avec ce que le prix a fait autour (/api/news)
 //   Calendrier           ce qui arrive, ce qui est sorti, et l'effet habituel sur le Bitcoin
 //   Économie et Fed      le taux attendu, croissance et inflation, récession, prévisions, dernier communiqué
 //   Marchés              la semaine ou le mois, ce qui suit le Bitcoin, le sentiment, Bitcoin ou altcoins
@@ -8,7 +9,7 @@
 var Macro = (() => {                                                     // rechargeable (voir app.js, loadMissing)
   'use strict';
   const V = VIZ, {C, esc, ok, num, sgn, pct, pc, val, evName, day, until, ago, icon} = V;
-  const TABS = [['sum', 'Synthèse'], ['cal', 'Calendrier'], ['eco', 'Économie et Fed'], ['market', 'Marchés'], ['trend', 'Tendance']];
+  const TABS = [['sum', 'Synthèse'], ['news', 'Actualité'], ['cal', 'Calendrier'], ['eco', 'Économie et Fed'], ['market', 'Marchés'], ['trend', 'Tendance']];
   const KEY = 'lt.macroTab', WEEK = 6048e5, D = 864e5;
   const SIDE = {'1': 'favorable', '0': 'neutre', '-1': 'défavorable'};
   let LT = null, box = null, on = false, tab = 'sum', per = 'w', an = null, timer = null;
@@ -290,18 +291,93 @@ var Macro = (() => {                                                     // rech
         (cal.length > 2 ? `<div class="qh">Quand il annonce X % de chances de hausse, combien de fois ça monte</div>` + V.hbars(cal.map(c => ({label: `annonce ${num(c.p * 100, 1)} %`, v: c.freq * 100, mark: c.p * 100, markText: 'annoncé', color: '#33415c', txt: num(c.freq * 100, 0) + ' %'})), {max: 100, cls: 'slim'}) : ''), foot: `${num(h.neff, 0)} périodes de test séparées`});
   }
 
+  // ---------- V74 : actualité ----------
+  // nw.d : dernière réponse ; nw.coin : crypto choisie à la main (null : celle du graphique) ; nw.all : montrer aussi l'ordinaire
+  const nw = {d: null, top: null, err: '', coin: null, sym: '', all: false, seq: 0, timer: null, fr: new Map(), tr: null, busy: false}, NM = {BTC: 'Bitcoin', ETH: 'Ethereum', SOL: 'Solana', HYPE: 'Hyperliquid', ZEC: 'Zcash', PUMP: 'Pump.fun'};
+  const nwCoins = () => ((nw.d || nw.top || {}).coins) || (LT.st.cfg && LT.st.cfg.symbols || []).map(base);
+  function nwCoin() {
+    if (nw.sym !== LT.st.symbol) { nw.sym = LT.st.symbol; nw.coin = null; }               // autre paire sur le graphique : le filtre la suit
+    return nw.coin !== null ? nw.coin : nwCoins().includes(base(LT.st.symbol)) ? base(LT.st.symbol) : '';
+  }
+  const now = () => (LT.serverNow ? LT.serverNow() : Date.now()), hm = t => new Intl.DateTimeFormat('fr-FR', {hour: '2-digit', minute: '2-digit'}).format(new Date(t));
+  const nwDay = t => { const a = new Date(t), b = new Date(now()), d = Math.round((new Date(b.getFullYear(), b.getMonth(), b.getDate()) - new Date(a.getFullYear(), a.getMonth(), a.getDate())) / D); return d <= 0 ? 'Aujourd\'hui' : d === 1 ? 'Hier' : cap(new Intl.DateTimeFormat('fr-FR', {weekday: 'long', day: 'numeric', month: 'long'}).format(a)); };
+  const raw = x => x.lang !== 'fr' && nw.tr && nw.fr.get(x.title) || x.title, title = x => esc(raw(x)), link = (x, t) => (/^https?:\/\//.test(x.url) ? `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${t}</a>` : t);
+  const by = g => { const n = g.n - 1; return esc(g.src) + (n > 0 ? ` et ${n} autre${n > 1 ? 's' : ''}` : ''); };
+  // ce que le prix a fait : [valeur en %, mots courts] ; le mouvement d'avant la parution passe devant quand c'est lui l'anormal
+  function moved(g) { const m = g.move; if (!m) return null; return m.k === 'before' ? [m.before, 'dans les 3 h d\'avant'] : m.k === 'near' ? [m.near, 'à la parution'] : [m.h1, m.done ? 'en 1 heure' : 'depuis']; }
+  const odd = g => !!(g.move && g.move.odd);
+  function nwRow(g, small) {
+    const q = moved(g), big = odd(g), p = (g.move && g.move.path) || [], up = q && q[0] >= 0;
+    const eff = !q ? '' : `<span class="nw-e${big ? up ? ' up' : ' dn' : ''}"><b>${pct(q[0])}</b><small>${esc(g.on)} ${q[1]}</small></span>`;
+    const body = `<time title="${esc(day(g.t, 'dm'))}${g.vague ? ', heure inconnue' : ' à ' + hm(g.t)}">${g.vague ? '–' : hm(g.t)}</time><span class="nw-t"><b>${title(g)}</b><small>${g.level === 3 ? '<em class="hot">Majeure</em>' : g.level === 0 ? `<em>${g.kind === 'pub' ? 'Publicité' : g.kind === 'resume' ? 'Résumé' : 'Avis'}</em>` : ''}${by(g)} · ${g.vague ? day(g.t, 'dm') : ago(Date.now() - (now() - g.t))}${g.theme ? ' · ' + esc(g.theme) : ''}</small></span>` +
+      (big && p.length > 5 && !small ? V.spark(p.map(x => x[1]), {w: 74, h: 26, color: up ? C.up : C.dn}) : '<i></i>') + eff;
+    if (small) return `<a class="nw l${g.level}" href="#/macro/news">${body}</a>`;
+    const m = g.move, w = m && [`${esc(g.on)} : <b>${pct(m.h1)}</b> ${m.done ? 'entre 10 minutes avant la parution et une heure après' : 'depuis la parution'} ; d'habitude, ±${num(m.usual, 1)} % en une heure.`,
+      ok(m.before) && Math.abs(m.before) >= 2 * m.usual ? `Dans les 3 heures d'avant : <b>${pct(m.before)}</b>.` : '', m.k === 'near' ? `D'une demi-heure avant la parution à 20 minutes après : <b>${pct(m.near)}</b>.` : '', ok(m.since) ? `Depuis la parution : <b>${pct(m.since)}</b>.` : ''].filter(Boolean).join(' ');
+    return `<details class="nwd" data-ev="nw${esc(g.id)}"${opened.has('nw' + g.id) ? ' open' : ''}><summary class="nw l${g.level}">${body}</summary><div class="nw-x">${w ? `<p>${w}</p>` : ''}<ul>${[g, ...g.more].map(x => `<li>${link(x, title(x))}<small>${esc(x.src)}${ok(x.at) ? ', ' + hm(x.at) : ''}</small></li>`).join('')}</ul></div></details>`;
+  }
+  function nwBar() {
+    const c = nwCoin(), d = nw.d, S = (d && d.sources) || [], good = S.filter(s => s.good).length, live = d && d.read && now() - d.read < 3e5;
+    return `<div class="nw-b">${V.pick('Crypto', [['', 'Tout'], ...nwCoins().map(k => [k, k]), ['ECO', 'Économie']], c, 'coin')}<span class="nw-s">${d && d.ready ? `<i class="${live ? 'on' : ''}"></i>${live ? `en direct · ${good} source${good > 1 ? 's' : ''} sur ${S.length}` : d.read ? `dernière lecture ${ago(Date.now() - (now() - d.read))}` : 'première lecture…'}` : ''}</span>
+      ${'Translator' in window ? `<button type="button" class="ibt" data-tr aria-pressed="${!!nw.tr}" title="Traduction faite par ton navigateur, sur ton ordinateur">${nw.busy ? 'Traduction…' : nw.tr ? 'Titres d\'origine' : 'Traduire en français'}</button>` : ''}</div>`;
+  }
+  function nwList() {
+    const c = nwCoin(), d = nw.d, T = c === 'ECO' ? 'Fed, économie, géopolitique' : c ? NM[c] || c : 'Toute l\'actualité', tog = V.pick('Tri', [['', 'Important'], ['1', 'Tout']], nw.all ? '1' : '', 'nall');
+    const help = 'Une nouvelle est « importante » d\'après trois choses : ce que le prix a fait autour de sa parution, comparé à ses mouvements habituels ; le nombre de journaux qui en parlent ; et le sujet. Les prévisions de prix et les publicités sont mises de côté. Un mouvement en même temps ne prouve pas que la nouvelle en est la cause.';
+    if (nw.err && !d) return V.card({title: T, body: V.empty('Actualité indisponible', nw.err)});
+    if (!d) return V.card({title: T, body: V.load('Lecture des journaux…')});
+    if (!d.ready) return V.card({title: T, body: V.empty('Pas d\'actualité', d.why)});
+    const L = d.items.filter(g => nw.all || g.level >= 2), none = d.items.length;
+    if (!L.length) return V.card({title: T, help, right: tog, body: !d.read && d.first ? V.empty('Aucun journal ne répond', 'Vérifie ta connexion. Le terminal réessaie tout seul.') : !d.first ? V.load('Lecture des journaux…')
+      : V.empty(none ? `Rien d'important sur ${d.days} jours` : `Aucun article sur ${d.days} jours`, none ? `${none} nouvelle${none > 1 ? 's' : ''} ordinaire${none > 1 ? 's' : ''} : clique sur « Tout » pour les voir.` : 'Le terminal continue de chercher.')});
+    let last = '';
+    return V.card({title: T, cls: 'nws', help, right: tog, body: L.map(g => { const k = nwDay(g.t), h = k !== last ? `<h4>${k}</h4>` : ''; last = k; return h + nwRow(g); }).join(''), foot: `Clique sur une nouvelle pour ouvrir les articles. Titres et liens seulement, l'article est sur le site du journal.`});
+  }
+  function nwSide() {
+    const d = nw.d, T = 'Ce qui a le plus bougé autour d\'une nouvelle'; if (!d || !d.ready) return '';
+    const L = d.items.filter(g => g.level >= 2 && odd(g) && moved(g)).sort((a, b) => Math.abs(moved(b)[0]) - Math.abs(moved(a)[0])).slice(0, 4), m = Math.max(...L.map(g => Math.abs(moved(g)[0])), 1);
+    const src = V.more('Les journaux lus', `<div class="nw-src">${d.sources.map(s => `<span class="${s.good ? 'ok' : 'no'}">${icon(s.good ? 'ok' : 'cross', 14)}${esc(s.name)}<small>${s.good ? 'lu ' + ago(Date.now() - (now() - s.ok)) : esc(s.error || 'pas encore lu')}</small></span>`).join('')}</div>`);
+    return V.card({title: T, help: 'Mouvement du prix autour de la parution, sur les sept derniers jours. Il est retenu à partir de quatre fois le mouvement habituel d\'une heure.', body: (L.length ? V.hbars(L.map(g => ({label: raw(g).length > 74 ? raw(g).slice(0, 72).trimEnd() + '…' : raw(g), sub: `${day(g.t, 'dm')}, ${g.on} ${moved(g)[1]}`, v: moved(g)[0], txt: pct(moved(g)[0])})), {div: true, max: m})
+      : V.empty('Aucun mouvement anormal autour d\'une nouvelle', 'Sur les sept derniers jours, avec ce filtre.')) + src});
+  }
+  // une de la synthèse : les trois nouvelles les plus fortes des dernières 48 heures
+  function nwTop() {
+    const d = nw.top; if (!d || !d.ready || !d.items.length) return '';
+    return V.card({title: 'À la une', cls: 'nws', right: '<a href="#/macro/news">Toute l\'actualité</a>', body: d.items.slice(0, 3).map(g => nwRow(g, true)).join('')});
+  }
+  async function pullNews() {
+    const id = ++nw.seq, c = nwCoin(), mine = tab === 'news';
+    try { const r = await LT.api(mine ? '/api/news?coin=' + encodeURIComponent(c) : '/api/news?top=3'); if (id !== nw.seq) return; if (mine) { if ((r.coin || '') !== c && r.ready) return; nw.d = r; } else nw.top = r; nw.err = ''; }
+    catch (e) { if (id !== nw.seq) return; nw.err = e.message; }
+    if (nw.tr) await translate();
+    render();
+  }
+  async function translate() {
+    for (const g of (nw.d && nw.d.items) || []) for (const x of [g, ...g.more]) if (x.lang !== 'fr' && !nw.fr.has(x.title)) { try { nw.fr.set(x.title, await nw.tr.translate(x.title)); } catch (e) { return; } }
+  }
+  async function toggleTr() {
+    if (nw.tr) nw.tr = null;
+    else {
+      nw.busy = true; render(true);
+      try { nw.tr = await window.Translator.create({sourceLanguage: 'en', targetLanguage: 'fr'}); await translate(); } catch (e) { nw.tr = null; LT.toast && LT.toast('Ton navigateur ne peut pas traduire ici.'); }
+      nw.busy = false;
+    }
+    render(true);
+  }
+
   // ---------- page ----------
   const PARTS = {
-    sum: [['c4', 'wind', wind], ['c8', 'cone', cone], ['c6', 'odds', odds], ['c6', 'scen', scen], ['', 'next', nextEv]],
+    sum: [['c4', 'wind', wind], ['c8', 'cone', cone], ['', 'top', nwTop], ['c6', 'odds', odds], ['c6', 'scen', scen], ['', 'next', nextEv]],
+    news: [['', 'nbar', nwBar], ['c8', 'nlist', nwList], ['c4', 'nside', nwSide]],
     cal: [['c7', 'up', upc], ['c5', 'past', past], ['c6', 'typ', typical], ['c6', 'surp', surp]],
     eco: [['c7', 'fed', fedCard], ['c5', 'quad', quad], ['c4', 'grow', () => comp('growth')], ['c4', 'infl', () => comp('inflation')], ['c4', 'rec', reces], ['c6', 'proj', proj], ['c6', 'stm', statement], ['', 'more', ecoMore]],
     market: [['c4', 'mk', markets], ['c4', 'corr', corr], ['c4', 'fng', fng], ['c4', 'dom', dom], ['c4', 'alts', alts], ['c4', 'after', after]],
     trend: [['c4', 'bias', bias], ['c4', 'why', why], ['c4', 'prob', prob], ['c7', 'lev', lev], ['c5', 'model', model]]};
-  const opened = new Set(), SUB = {sum: 'Le décor économique, et ce qu\'il peut changer pour le Bitcoin', cal: 'Ce qui arrive, et ce que ça fait d\'habitude', eco: 'Où va l\'économie américaine, et la Fed avec elle', market: 'Ce que font les autres marchés, et où va l\'argent', trend: 'De quel côté penche la paire, et avec quelles preuves'};
+  const opened = new Set(), SUB = {sum: 'Le décor économique, et ce qu\'il peut changer pour le Bitcoin', news: 'Ce qui vient de tomber, et ce que le prix a fait', cal: 'Ce qui arrive, et ce que ça fait d\'habitude', eco: 'Où va l\'économie américaine, et la Fed avec elle', market: 'Ce que font les autres marchés, et où va l\'argent', trend: 'De quel côté penche la paire, et avec quelles preuves'};
   function head() {
     const L = list[per], I = !L ? [] : per === 'w' ? L.weeks.map(x => [x.week, weekName(x.week) + (x.current ? ' (en cours)' : '')]) : L.months.map(x => [x.month, cap(x.label) + (x.current ? ' (en cours)' : '')]), now = want[per] || (L && L.current) || '';
-    return `<div class="ph"><h1>Macro</h1><span class="s">${SUB[tab]}${tab === 'trend' ? ' · ' + esc(base(LT.st.symbol)) : ''}</span><div class="rt">${tab === 'trend' ? '' : V.pick('Bilan', [['w', 'Semaine'], ['m', 'Mois']], per, 'per') + (I.length ? `<select class="sel" id="mxArch" title="Bilans précédents">${I.map(([k, n]) => `<option value="${esc(k)}"${k === now ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select>` : '') +
-      `<button type="button" class="ibt" data-card title="Le bilan en image, comme sur Telegram">${icon('share', 16)}<span>Image</span></button>`}</div></div><div class="tabs" role="tablist">${TABS.map(([k, n]) => `<button type="button" role="tab" data-mtab="${k}" class="${k === tab ? 'on' : ''}" aria-selected="${k === tab}">${n}</button>`).join('')}</div>`;
+    return `<div class="ph"><h1>Macro</h1><span class="s">${SUB[tab]}${tab === 'trend' ? ' · ' + esc(base(LT.st.symbol)) : ''}</span><div class="rt">${tab === 'trend' || tab === 'news' ? '' : V.pick('Bilan', [['w', 'Semaine'], ['m', 'Mois']], per, 'per') + (I.length ? `<select class="sel" id="mxArch" title="Bilans précédents">${I.map(([k, n]) => `<option value="${esc(k)}"${k === now ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select>` : '') +
+      (tab === 'news' ? '' : `<button type="button" class="ibt" data-card title="Le bilan en image, comme sur Telegram">${icon('share', 16)}<span>Image</span></button>`)}</div></div><div class="tabs" role="tablist">${TABS.map(([k, n]) => `<button type="button" role="tab" data-mtab="${k}" class="${k === tab ? 'on' : ''}" aria-selected="${k === tab}">${n}</button>`).join('')}</div>`;
   }
   function note() {
     const r = cur(), E = []; if (err[per]) E.push(`Bilan indisponible : ${err[per]}`);
@@ -334,12 +410,15 @@ var Macro = (() => {                                                     // rech
   async function lists() {
     try { const [a, b] = await Promise.all([LT.api('/api/macroweeks'), LT.api('/api/macromonths')]); list.w = a; list.m = b; if (on) put('head', head); } catch (e) { /* le bilan en cours reste lisible */ }
   }
-  function choose(t) { tab = TABS.some(x => x[0] === t) ? t : 'sum'; try { localStorage.setItem(KEY, tab); } catch (e) { /* navigateur sans stockage */ } render(); }
+  function choose(t) { tab = TABS.some(x => x[0] === t) ? t : 'sum'; try { localStorage.setItem(KEY, tab); } catch (e) { /* navigateur sans stockage */ } render(); if (tab === 'news' || tab === 'sum') pullNews(); }
   function init(lt, el) {
     LT = lt; box = el; if (!box) return;
     box.addEventListener('click', e => {
       const q = s => e.target.closest(s);
-      if (q('[data-mtab]')) { choose(q('[data-mtab]').dataset.mtab); window.scrollTo(0, 0); }
+      if (q('[data-coin]')) { nw.coin = q('[data-coin]').dataset.coin; nw.d = null; render(true); pullNews(); }
+      else if (q('[data-nall]')) { nw.all = !!q('[data-nall]').dataset.nall; render(true); }
+      else if (q('[data-tr]')) toggleTr();
+      else if (q('[data-mtab]')) { choose(q('[data-mtab]').dataset.mtab); window.scrollTo(0, 0); }
       else if (q('[data-per]')) { per = q('[data-per]').dataset.per; if (!rep[per]) pull(per); render(true); }
       else if (q('[data-card]')) LT.showCard(per === 'w' ? 'week' : 'month', want[per]);
     });
@@ -348,8 +427,8 @@ var Macro = (() => {                                                     // rech
   }
   function show(sub) {
     on = true; shown = ''; if (sub && TABS.some(x => x[0] === sub)) tab = sub;
-    render(); if (!list.w) lists(); pull('w'); pull('m'); clearInterval(timer); timer = setInterval(() => { ['w', 'm'].forEach(k => { if (!want[k]) pull(k); }); }, 3e5);
+    render(); if (!list.w) lists(); pull('w'); pull('m'); pullNews(); clearInterval(nw.timer); nw.timer = setInterval(() => { if (!document.hidden && (tab === 'news' || tab === 'sum')) pullNews(); }, 2e4); clearInterval(timer); timer = setInterval(() => { ['w', 'm'].forEach(k => { if (!want[k]) pull(k); }); }, 3e5);
   }
-  return {init, show, hide: () => { on = false; clearInterval(timer); }, onAnalysis: a => { an = a; render(); }, _: {windPos, biasPos, oddsRows, events, FNG, set: o => { if (o.an) an = o.an; if (o.w) rep.w = o.w; if (o.m) rep.m = o.m; if (o.per) per = o.per; if (o.LT) LT = o.LT; }, part: k => Object.values(PARTS).flat().find(p => p[1] === k)[2]()}};
+  return {init, show, hide: () => { on = false; clearInterval(timer); clearInterval(nw.timer); }, onAnalysis: a => { an = a; if (on && tab === 'news' && nw.sym !== LT.st.symbol) { nw.d = null; pullNews(); } render(); }, _: {windPos, biasPos, oddsRows, events, FNG, nw, nwRow, nwBar, nwList, nwSide, nwTop, nwCoin, pullNews, setTab: t => { tab = t; on = true; }, set: o => { if (o.an) an = o.an; if (o.w) rep.w = o.w; if (o.m) rep.m = o.m; if (o.per) per = o.per; if (o.LT) LT = o.LT; }, part: k => Object.values(PARTS).flat().find(p => p[1] === k)[2]()}};
 })();
 if (typeof module !== 'undefined') module.exports = Macro;

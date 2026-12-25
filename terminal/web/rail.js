@@ -42,6 +42,19 @@ var Rail = (() => {                                                      // rech
     if (!up.length && !dn.length) return '';
     return `<h4>Niveaux les plus proches</h4>${up.map(q => zoneRow(q, d, p)).join('')}<div class="lvp">${LT.fmtP(p)}<span>prix</span></div>${dn.map(q => zoneRow(q, d, p)).join('')}`;
   }
+  // V74 : la nouvelle la plus forte des 48 dernières heures sur cette crypto (page Macro, onglet Actualité), relue chaque minute
+  const news = {sym: '', at: 0, g: null};
+  function pullNews() {
+    const S = st().symbol, t = Date.now(); if (news.sym === S && t - news.at < 6e4) return;
+    if (news.sym !== S) news.g = null;
+    news.sym = S; news.at = t;
+    LT.api('/api/news?top=1&coin=' + base(S)).then(r => { if (news.sym === S) { const g = (r.items || [])[0] || null, was = news.g && news.g.id; news.g = g && {...g, skew: Date.now() - r.now}; if ((g && g.id) !== was && cur === 'market') paint(); } }, () => {});
+  }
+  function newsRow() {
+    pullNews(); const g = news.sym === st().symbol && news.g, m = g && g.move; if (!g) return '';
+    const v = m ? m[m.k] : null, hot = m && m.odd;
+    return `<h4>${g.level === 3 ? 'Nouvelle majeure' : 'Dernière nouvelle importante'}</h4><a class="nwr l${g.level}" href="#/macro/news"><b>${esc(g.title)}</b><small>${esc(g.src)}${g.n > 1 ? ` et ${g.n - 1} autre${g.n > 2 ? 's' : ''}` : ''} · ${VIZ.ago(g.t + g.skew)}${ok(v) ? ` · ${esc(g.on)} <em class="${hot ? v >= 0 ? 'up' : 'dn' : ''}">${pct(v)}</em>` : ''}</small></a>`;
+  }
   function market() {
     const S = st(), d = S.data, an = S.an && S.an.symbol === S.symbol ? S.an : null, p = price();
     if (!d || p == null) return head(`${esc(base(S.symbol))} / USDT`) + VIZ.load('Lecture du marché…');
@@ -52,7 +65,7 @@ var Rail = (() => {                                                      // rech
       (hi > lo ? `<div class="rng" title="Où est le prix entre le plus bas et le plus haut des 24 dernières heures"><i style="left:${num((p - lo) / (hi - lo) * 100, 1).replace(',', '.')}%"></i></div><div class="rl"><span>${LT.fmtP(lo)}</span><span>24 heures</span><span>${LT.fmtP(hi)}</span></div>` : '') +
       (c.regime && c.regime.label ? `<p class="say">${icon('info', 16)}<span>${esc(c.regime.label)}</span></p>` : '') + pulse(c) +
       (g ? `<div class="kv"><span>Coinbase ${help('Prix en dollars sur Coinbase, surtout des clients américains. Plus cher que Binance : l\'argent américain achète.')}</span><b>${LT.fmtP(g.price)}</b><em class="${g.pct > 0.02 ? 'up' : g.pct < -0.02 ? 'dn' : 'muted'}">${pct(g.pct, 2)}</em></div>` : '') +
-      near(d, p) + (up ? `<h4>Prochaine annonce</h4>${VIZ.evRow(up, true)}` : '');
+      near(d, p) + newsRow() + (up ? `<h4>Prochaine annonce</h4>${VIZ.evRow(up, true)}` : '');
   }
 
   // ---------- Niveaux ----------

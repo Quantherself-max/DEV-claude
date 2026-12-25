@@ -21,7 +21,7 @@ import zlib
 from collections import deque
 
 from engine import gros
-from .heatbook import CTVAL
+from . import okxct
 from .ws import WSClient, port_fallbacks
 
 OKX_DEPTH_CHECK = 25
@@ -331,10 +331,12 @@ def ladder_rows(step: float, center: float, rows: int, bids, asks, okx_bids=(), 
     return [[round(k * step, 10), *v] for k, v in sorted(acc.items(), reverse=True)]
 
 
-def more_levels(step: float, okx_bids, okx_asks, ct: float, deep: dict | None):
+def more_levels(step: float, okx_bids, okx_asks, ct: float | None, deep: dict | None):
     """V72 : ce qui s'ajoute au carnet Binance en direct, en pieces : OKX en direct (tailles en contrats de `ct` pieces), puis les carnets
     photographies (deep["rows"] : (bourse, cote, prix, dollars)). Une photo d'OKX ne compte que la ou le direct ne va pas. Tranches plus
-    fines que les photos : le direct seulement. -> (achats, ventes, noms des bourses)."""
+    fines que les photos : le direct seulement. ct None : taille du contrat pas encore connue, OKX attend. -> (achats, ventes, noms des bourses)."""
+    if ct is None:
+        okx_bids, okx_asks, ct = [], [], 0.0
     bids, asks = [(p, s * ct) for p, s, _ in okx_bids], [(p, s * ct) for p, s, _ in okx_asks]
     names = ["OKX"] if bids or asks else []
     if deep and deep.get("rows") and step >= 0.9 * deep["step"]:
@@ -429,7 +431,7 @@ class OrderFlow:
         if mid is None or step <= 0:
             out["rows"] = []
             return out
-        b2, a2, names = more_levels(step, obids, oasks, CTVAL.get(base_of(sym), 1.0), deep)
+        b2, a2, names = more_levels(step, obids, oasks, okxct.size(base_of(sym)), deep)
         out["book"]["names"] = [n for n, on in (("Binance", bool(bids)),) if on] + names
         out["rows"] = ladder_rows(step, mid, max(4, min(int(rows), 400)), bids + b2, asks + a2, obids, oasks, foot)
         return out
@@ -447,6 +449,9 @@ class OrderFlow:
                                        fallbacks=port_fallbacks(self.okx_ws))
         for c in self.clients.values():
             c.start()
+        from .external import http_json
+        self._stop = threading.Event()                            # une taille manque (OKX injoignable) : on redemande tant que le terminal tourne
+        okxct.learn([base_of(s) for s in self.symbols], http_json, self._stop)       # V74 : paires dont la taille de contrat n'est pas connue d'avance
 
     def _on_okx_open(self, client):
         for bk in self.okx.values():
@@ -454,6 +459,8 @@ class OrderFlow:
         self._subscribe_all(client)
 
     def stop(self):
+        if self.clients:
+            self._stop.set()
         for c in self.clients.values():
             c.stop()
         self.clients = {}

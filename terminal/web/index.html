@@ -113,7 +113,7 @@
         <label class="opt"><input type="radio" name="source" value="binance"> <b>Binance (réel)</b> <span class="muted">vrais prix, volumes et intérêt ouvert, gratuit et sans compte</span></label>
         <div class="line"><button id="testBinance">Tester la connexion</button><span id="binanceRes" class="muted"></span></div>
         <div id="binanceList" class="checks"></div>
-        <label class="field">Paires <input id="symbols" placeholder="BTCUSDT,SOLUSDT" autocomplete="off"></label>
+        <label class="field">Paires <input id="symbols" placeholder="BTCUSDT,SOLUSDT,ETHUSDT" autocomplete="off"></label>
         <label class="field" title="Bougies d'une heure de Binance gardées en mémoire pour les statistiques, les probabilités et les idées. Le graphique et les profils de volume, eux, remontent toujours au début de la paire (juillet 2010 pour le bitcoin) : cet historique est livré avec le terminal">Bougies d'une heure en mémoire (statistiques)
           <select id="histYears"><option value="0">Toutes (depuis 2019)</option><option value="5">5 ans</option><option value="3">3 ans</option><option value="2">2 ans</option><option value="1">1 an</option></select></label>
         <label class="field" title="Chaque transaction de Binance : profils de volume calculés sur ce qui s'est vraiment échangé, au prix près. Les jours plus anciens gardent leur résumé exact : mêmes profils, sans les transactions">Transactions exactes (profils au prix près)
@@ -151,6 +151,8 @@
           <label class="field chk"><input id="aSweep" type="checkbox"> Grosse poche de liquidation balayée</label>
           <label class="field chk"><input id="aMacro" type="checkbox"> Annonce majeure (inflation, Fed…) et bilan de la réaction</label>
         </div>
+        <h4>Actualité</h4>
+        <label class="field chk"><input id="newsTg" type="checkbox"> Une nouvelle majeure qui touche une idée en cours, ou qui tombe en même temps qu'un mouvement anormal d'une de tes cryptos (trois messages par jour au maximum)</label>
         <h4>Options du Bitcoin</h4>
         <label class="field chk"><input id="optTg" type="checkbox"> Un pari d'un million de dollars ou plus (deux messages par jour au maximum), et la veille d'une échéance de plus de 3 milliards</label>
         <h4>Bilans macro en image</h4>

@@ -83,14 +83,14 @@ class PlayTests(unittest.TestCase):
 
 
 class LearnTests(unittest.TestCase):
-    def rules(self, sigs):
+    def rules(self, sigs, extra=()):
         """La règle de chaque année, telle que l'outil la joue (tool.strict), et ce qui est donné au portefeuille."""
         given = {}
 
-        def book(own, P, C, t0, rule):
-            given.update(own=own, t0=t0, rule=rule)
+        def book(own, P, C, t0, rule, pairs=None):
+            given.setdefault("own", own), given.setdefault("t0", t0), given.setdefault("rule", rule), given.setdefault("pairs", []).append(pairs)
             return []
-        with mock.patch.dict(tool.G, {"sigs": sigs, "P": {}, "ctx": None}), mock.patch.object(tool, "book", book):
+        with mock.patch.dict(tool.G, {"sigs": sigs, "extra": list(extra), "P": {}, "ctx": None}), mock.patch.object(tool, "book", book):
             return tool.strict((3, 0.4, 0))["rules"], given
 
     def test_nothing_is_learnt_from_the_years_to_come(self):
@@ -119,6 +119,17 @@ class LearnTests(unittest.TestCase):
             facts = base[str(tool.year(s["t"]))][s["setup"]]
             n = sum(1 for k, way, md in facts["facts"] if (s["m"][k] > md) == (way == ">"))
             self.assertEqual(s["pts"], 99 if n >= facts["need"] else 0)
+
+    def test_a_coin_measured_alone_teaches_nothing(self):
+        """V74 : ZEC et HYPE, hors des 31, sont jugées par la règle ; leurs trades ne la changent pas, et elles n'ont leur propre rejeu que si elles ont des signaux."""
+        rnd = random.Random(4)
+        one = lambda k, sym: {"sym": sym, "side": -1, "setup": "acheteurs", "t": tool.ms(2021) + k * 40 * H, "hours": 60, "r": rnd.gauss(0, 1), "m": {q: rnd.gauss(0, 1) for q in ("fund", "crowd", "vwQ", "oi7", "spx5")}}
+        sigs = [one(k, f"C{k % 12}") for k in range(700)]
+        base, plain = self.rules(sigs)
+        got, given = self.rules(sigs, [{**one(k, "ZECUSDT"), "r": 9.0} for k in range(700)])
+        self.assertEqual(got, base)
+        self.assertEqual((plain["pairs"], given["pairs"]), ([tool.PAIRS], [tool.PAIRS, ["ZECUSDT"]]))
+        self.assertTrue(any(s["sym"] == "ZECUSDT" for s in given["own"]) and not any(s["sym"] == "ZECUSDT" for s in plain["own"]))
 
     def test_what_is_learnt(self):
         """Le passé donne les seuils, le sens de chaque fait et la note à réunir."""
@@ -152,7 +163,7 @@ class BookTests(unittest.TestCase):
 
             def play(self, T, side, risk, mult=1.0, late=0):
                 return {"r": 1.0, "how": "tp2", "end": T + 2 * DAY, "hours": 48}
-        out = tool.book(sigs, {s: P(S[s]) for s in tool.PAIRS}, ctx, T0 - DAY, lambda T: sw.Regle)
+        out = tool.book(sigs, {s: P(S[s]) for s in tool.PAIRS if s in S}, ctx, T0 - DAY, lambda T: sw.Regle)
         self.assertEqual([(p["sym"], p["t"], p["side"], p["own"]) for p in out], [("SOLUSDT", T0, -1, True), ("BTCUSDT", T0 + 12 * H, -1, False)])
 
 
@@ -196,7 +207,7 @@ class ShippedReportTests(unittest.TestCase):
         self.assertEqual([h for h, _ in c["late"]], list(tool.LATES))
         self.assertIn(f"{c['win']} trades gagnants sur 100", REP["verdict"]["text"])
         got = (reports_mod.load([ROOT / "reports"], "ALL", "swing") or {})["chance"]
-        t = {"side": "short", "created": T0, "signalT": T0, "entryType": "marché"}
+        t = {"symbol": "BTCUSDT", "side": "short", "created": T0, "signalT": T0, "entryType": "marché"}
         self.assertEqual(ideacard.odds(t, {"chance": got})["win"], c["sides"]["short"]["win"])
         # une paire qui a trop peu de trades est comparée à toutes les paires, avec le même pourcentage que partout ailleurs
         few, own = reports_mod.swing_expect([ROOT / "reports"], "PUMPUSDT"), reports_mod.swing_expect([ROOT / "reports"], "BTCUSDT")

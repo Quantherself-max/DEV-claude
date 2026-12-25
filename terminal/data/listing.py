@@ -15,6 +15,8 @@ def _ms(y: int, m: int, d: int) -> int:
 FIRST = {
     ("PUMPUSDT", "futures"): _ms(2025, 7, 10),
     ("PUMPUSDT", "spot"): _ms(2025, 9, 11),
+    ("HYPEUSDT", "futures"): _ms(2025, 5, 30),              # V74 : premier jour des archives (rien avant : pas de demande inutile)
+    ("HYPEUSDT", "spot"): _ms(2026, 9, 24),
 }
 
 

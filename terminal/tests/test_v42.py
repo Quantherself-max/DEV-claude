@@ -108,7 +108,7 @@ class PumpBits(unittest.TestCase):
             env, data = Path(tmp) / ".env", Path(tmp) / "data"
             env.write_text("TERMINAL_SYMBOLS=BTCUSDT,SOLUSDT\nTERMINAL_SOURCE=binance\n", encoding="utf-8")
             self.assertTrue(migrate_env(env, data))
-            self.assertEqual(_load_env_file(env)["TERMINAL_SYMBOLS"], "BTCUSDT,SOLUSDT,PUMPUSDT")
+            self.assertEqual(_load_env_file(env)["TERMINAL_SYMBOLS"], "BTCUSDT,SOLUSDT,PUMPUSDT,ETHUSDT,ZECUSDT,HYPEUSDT")      # V74 : les trois autres aussi
             env.write_text("TERMINAL_SYMBOLS=BTCUSDT,SOLUSDT\n", encoding="utf-8")        # enleve ensuite par l'utilisateur
             self.assertFalse(migrate_env(env, data))
             self.assertEqual(_load_env_file(env)["TERMINAL_SYMBOLS"], "BTCUSDT,SOLUSDT")

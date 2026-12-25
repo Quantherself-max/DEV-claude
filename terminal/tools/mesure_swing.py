@@ -5,7 +5,7 @@
                                                 # bourse et peur (FRED), volatilité des options (Deribit). Aucune clé.
   python tools/mesure_swing.py                  # refait le rapport (quelques minutes) -> data_local/reports/swing_ALL.json
 
-Deux lectures, sur tes paires (Bitcoin, Solana, PUMP) :
+Deux lectures, sur tes paires (Bitcoin, Solana, PUMP, Ether, ZEC) :
   strict   « Sans tricher » : chaque 1er janvier, les faits, leurs seuils et la note à réunir sont réappris seulement avec les années d'avant
            (24 mesures candidates, rien de choisi à la main), puis joués sur l'année qui vient. Le résultat dépend un peu de la façon d'apprendre :
            75 sont essayées, les messages citent leur moyenne, et la page montre celle du milieu.
@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import csv
 import gzip
+import http.client
 import io
 import json
 import math
@@ -37,7 +38,8 @@ from data.files import write_text  # noqa: E402
 from engine import swing as sw  # noqa: E402
 
 H1, DAY, H4 = sw.HOUR, sw.DAY, sw.H4
-PAIRS = ["BTCUSDT", "SOLUSDT", "PUMPUSDT"]
+PAIRS = ["BTCUSDT", "SOLUSDT", "PUMPUSDT", "ETHUSDT", "ZECUSDT"]
+ALONE = ("ZECUSDT", "HYPEUSDT")                         # V74 : hors des 31 cryptos : mesurées seules, sur la vague des 31, sans rien leur faire apprendre ni compter
 FEE = 0.0005                                            # par côté
 VARIANTS = [(nf, keep, gap) for nf in (5, 6, 7, 8, 9) for keep in (0.3, 0.35, 0.4, 0.45, 0.5) for gap in (0, 168, 336)]
 # nombre de faits gardés ; part des signaux gardée ; écart entre deux signaux d'une même crypto pour apprendre (heures, 0 : durée réelle du trade)
@@ -145,12 +147,12 @@ def wide(S, i: int, B, j: int, ctx: dict) -> dict:
 G: dict = {}
 
 
-def _init(folder, sigs=None):
-    G["dir"], G["ctx"], G["sigs"] = folder, Dehors(folder), sigs
+def _init(folder, sigs=None, extra=()):
+    G["dir"], G["ctx"], G["sigs"], G["extra"] = folder, Dehors(folder), sigs, list(extra)
     if sigs is None:
         G["btc"] = Paire(folder, "BTCUSDT").s
     else:
-        G["P"] = {s: Paire(folder, s) for s in {*PAIRS, *sw.MARKET}}
+        G["P"] = {s: Paire(folder, s) for s in {*PAIRS, *sw.MARKET, *(x["sym"] for x in G["extra"])}}
 
 
 def scan(job):
@@ -223,20 +225,26 @@ class Apprise(sw.Regle):
 # =====================================================================================================
 #  Portefeuille : sw.propose, comme en direct
 # =====================================================================================================
-def book(sigs: list, P: dict, C, t0: int, rule) -> list:
-    """rule(T) : la règle en vigueur à cette date. Rend les idées données, avec leur résultat."""
-    W, by, out, B = sw.Vague(sigs), defaultdict(list), [], []
+def book(sigs: list, P: dict, C, t0: int, rule, pairs=None) -> list:
+    """rule(T) : la règle en vigueur à cette date. Rend les idées données, avec leur résultat. pairs : PAIRS, ou une crypto mesurée seule."""
+    pairs = pairs or PAIRS
+    W, by, out, B = sw.Vague([s for s in sigs if s["sym"] not in ALONE]), defaultdict(list), [], []
     for s in sigs:
         if s["t"] >= t0 and sw.counts(s):
             by[s["t"]].append(s)
     series = {s: p.s for s, p in P.items()}
     for T in sorted(by):
-        x = sw.propose(T, by[T], W, series, C, PAIRS, B, rule(T))
+        x = sw.propose(T, by[T], W, series, C, pairs, B, rule(T))
         g = P[x["sym"]].play(T, x["side"], x["risk"]) if x else None
         if g:
             B.append({"t": T, "sym": x["sym"], "side": x["side"], "end": g["end"]})
             out.append({"t": T, "sym": x["sym"], "side": x["side"], "setup": x["setup"], "risk": x["risk"], "own": x["own"], "wave": len(x["wave"]), **g})
     return out
+
+
+def both(sigs: list, extra: list) -> list:
+    """Les signaux des 31 et ceux des cryptos mesurées seules, dans l'ordre du temps."""
+    return sorted([*sigs, *extra], key=lambda s: (s["t"], s["sym"]))
 
 
 def strict(job) -> dict:
@@ -245,9 +253,10 @@ def strict(job) -> dict:
     sigs, first = G["sigs"], ms(2023)
     done = [s for s in sigs if s["r"] is not None]
     R = {y: {k: learn(spaced([s for s in done if s["setup"] == k and s["t"] < ms(y) - 14 * DAY], gap), nf, keep) for k in sw.SIDE} for y in range(2023, year(sigs[-1]["t"]) + 1)}
-    own = [{**s, "pts": 99 if points(s["m"], R[year(s["t"])][s["setup"]][0]) >= R[year(s["t"])][s["setup"]][1] else 0} for s in sigs if s["t"] >= first]
+    own = [{**s, "pts": 99 if points(s["m"], R[year(s["t"])][s["setup"]][0]) >= R[year(s["t"])][s["setup"]][1] else 0} for s in both(sigs, G["extra"]) if s["t"] >= first]
     rules = {y: Apprise(R[y], nf) for y in R}
-    return {"facts": nf, "keep": keep, "gap": gap, "list": book(own, G["P"], G["ctx"], first, lambda T: rules[year(T)]),
+    play = lambda pairs: book([s for s in own if s["sym"] not in ALONE or s["sym"] in pairs], G["P"], G["ctx"], first, lambda T: rules[year(T)], pairs)
+    return {"facts": nf, "keep": keep, "gap": gap, "list": play(PAIRS), "alone": {s: play([s]) for s in ALONE if any(x["sym"] == s for x in G["extra"])},
             "rules": {str(y): {k: {"need": R[y][k][1], "facts": [[f[1], ">" if f[0] else "<", round(f[2], 4)] for f in R[y][k][0]]} for k in R[y]} for y in R}}
 
 
@@ -300,21 +309,22 @@ def view(L: list, P: dict, pool: dict, t0: int, end: int, late: list) -> dict:
 def study(folder: Path, workers: int, say=lambda m: None) -> dict:
     start, first = ms(2022), ms(2023)
     syms = [s for s in sw.UNIVERSE if (folder / f"{s}.csv.gz").exists()]
-    missing = [s for s in sw.UNIVERSE if s not in syms]
+    missing = [s for s in (*sw.UNIVERSE, *ALONE) if not (folder / f"{s}.csv.gz").exists()]
     if missing or not all((folder / f).exists() for f in ("sp500.csv", "vix.csv", "dvol.csv")):
         raise SystemExit(f"Il manque des données dans {folder} ({', '.join(missing) or 'bourse ou volatilité'}). Lance d'abord :  python tools/mesure_swing.py --telecharge")
     say(f"signaux de {len(syms)} cryptos, à chaque clôture de 4 heures")
     with ProcessPoolExecutor(workers, initializer=_init, initargs=(folder,)) as ex:
-        sigs = sorted((s for r in ex.map(scan, [(s, start - 5 * DAY) for s in syms]) for s in r), key=lambda s: (s["t"], s["sym"]))
+        sigs = sorted((s for r in ex.map(scan, [(s, start - 5 * DAY) for s in (*syms, *ALONE)]) for s in r), key=lambda s: (s["t"], s["sym"]))
+    extra, sigs = [s for s in sigs if s["sym"] in ALONE], [s for s in sigs if s["sym"] not in ALONE]
     say(f"{len(sigs)} signaux")
     P, C = {s: Paire(folder, s) for s in (*PAIRS, *(m for m in sw.MARKET if m not in PAIRS))}, Dehors(folder)
     end = P["BTCUSDT"].t0 + len(P["BTCUSDT"].o) * H1
     pool = {(s, d): {y: [g["r"] for i in range(sw.WARM, len(P[s].s)) if P[s].s.end(i) >= ms(y) for g in [P[s].play(P[s].s.end(i), d, sw.STOP_ATR * P[s].s.atr[i])] if g and g["r"] is not None]
                      for y in (2022, 2023)} for s in PAIRS for d in (1, -1)}
     say("règle finale")
-    final = book(sigs, P, C, start, lambda T: sw.Regle)
+    final = book([s for s in both(sigs, extra) if s["sym"] in sw.UNIVERSE or s["sym"] in PAIRS], P, C, start, lambda T: sw.Regle)
     say(f"sans tricher : {len(VARIANTS)} façons d'apprendre")
-    with ProcessPoolExecutor(workers, initializer=_init, initargs=(folder, sigs)) as ex:
+    with ProcessPoolExecutor(workers, initializer=_init, initargs=(folder, sigs, extra)) as ex:
         runs = list(ex.map(strict, VARIANTS))
     runs.sort(key=lambda r: brief(r["list"])["expR"])
     mid, every = runs[len(runs) // 2], [p for r in runs for p in r["list"]]
@@ -326,6 +336,13 @@ def study(folder: Path, workers: int, say=lambda m: None) -> dict:
     chance = {"win": round(100 * m["win"]), "r": round(m["expR"], 2), "n": round(m["n"] / n), "years": f"2023-{year(end)}", "lo": round(100 * wins[n // 10]), "hi": round(100 * wins[-n // 10]),
               "luck": round(100 * V["strict"]["control"]["win"]), "ways": n, "good": sum(1 for r in runs if brief(r["list"])["expR"] > 0), "sides": {"long": side(1), "short": side(-1)},
               "late": [[x["h"], round(100 * (x["win"] - m["win"]))] for x in V["strict"]["late"]]}
+    def alone(sym):
+        """Une crypto hors des 31, tradée seule : moyenne de toutes les façons d'apprendre, et combien d'entre elles gagnent."""
+        L = [p for r in runs for p in r["alone"][sym]]
+        q = brief(L)
+        return {"win": round(100 * q["win"]), "r": round(q["expR"], 2), "n": round(q["n"] / n), "good": sum(1 for r in runs if brief(r["alone"][sym])["expR"] > 0), "ways": n,
+                "years": f"{year(min(p['t'] for p in L))}-{year(end)}"}
+    chance["alone"] = {s.replace("USDT", ""): alone(s) for s in ALONE if any(r["alone"].get(s) for r in runs)}
     fr = lambda x: f"{x:+.2f}".replace(".", ",").replace("-", "−")
     s, f = V["strict"], V["finale"]
     return {"kind": "swing", "version": 1, "label": "ALL", "assets": names, "coins": len(syms), "signals": len(sigs),
@@ -361,7 +378,7 @@ def download(folder: Path, syms, since: tuple, base: str, workers: int, say) -> 
             except urllib.error.HTTPError as e:
                 if e.code in (403, 404):
                     return None
-            except (OSError, zipfile.BadZipFile):
+            except (OSError, http.client.HTTPException, zipfile.BadZipFile):      # V74 : téléchargement coupé au milieu : on recommence
                 pass
             time.sleep(1.5 * (k + 1))
         raise SystemExit(f"Téléchargement impossible : {base}{path}")
@@ -412,7 +429,7 @@ def main(argv=None):
     say = lambda m: print(f"[{time.time() - t0:5.0f} s] {m}", flush=True)
     if a.telecharge:
         y, m = (int(x) for x in a.depuis.split("-"))
-        return download(Path(a.history), [s.upper() for s in a.symbols] or list(sw.UNIVERSE), (y, m), a.base, 4 * a.workers, say)
+        return download(Path(a.history), [s.upper() for s in a.symbols] or [*sw.UNIVERSE, *ALONE], (y, m), a.base, 4 * a.workers, say)
     rep = study(Path(a.history), a.workers, say)
     rep["computedAt"], rep["seconds"] = int(time.time() * 1000), int(time.time() - t0)
     f = Path(a.out) / "swing_ALL.json"

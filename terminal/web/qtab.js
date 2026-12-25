@@ -2,6 +2,7 @@
 //   1. Qui achète, qui vend ?    pression du marché, prix et achats nets, qui fait bouger le prix, carnet d'ordres
 //   2. Qui est piégé ? (V72)     V73 : les vraies positions ouvertes sur Hyperliquid et les prix où elles sautent (/api/hyper), puis l'estimation
 //                                faite sur Binance : quel côté perd depuis un mois, à quel prix il doit fermer (/api/piege), et les vraies fermetures de force
+//                                V74 : « Est-ce que ça marche ? », les zones notées chaque heure et jugées après coup (/api/hyper/zones)
 //   3. Où est le levier ?        positions ouvertes, funding et foule, qui ouvre et qui ferme
 //   4. Que font les gros ?       ETF, gros ordres au marché, options, puis (replié) détenteurs, gros ordres d'options, bourse par bourse
 // Une seule période pour tous les graphiques (24 h, 7 jours, 30 jours). Les séries viennent de /api/indicators (historique), l'instant présent
@@ -15,8 +16,8 @@ var QUANTV = (() => {                                                    // rech
     w: {l: '7 jours', say: 'sur 7 jours', tf: '1h', per: 36e5, n: 168, g: 6, k: 24, bar: 'par tranche de 6 heures', pt: 'un point = 1 jour'},
     m: {l: '30 jours', say: 'sur 30 jours', tf: '1h', per: 36e5, n: 720, g: 24, k: 120, bar: 'par jour', pt: 'un point = 5 jours'}};
   const KEY = 'lt.quantWin', HKEY = 'lt.hyperWin', HWIN = {'24h': '24 h', '3j': '3 j', '7j': '7 j', '30j': '30 j', '': 'Toutes'};
-  let LT = null, box = null, on = false, win = 'd', q = null, trap = null, hyper = null, hwin = '', etf = null, gex = null, cex = null, opts = null, err = {}, tm = {};
-  const ind = {}, sig = {}, KEEP = ['open', 'exl', 'wex', 'fund'];                                              // ind : 'BTCUSDT|1h' → séries du serveur
+  let LT = null, box = null, on = false, win = 'd', q = null, trap = null, hyper = null, proof = null, pone = false, hwin = '', etf = null, gex = null, cex = null, opts = null, err = {}, tm = {};
+  const ind = {}, sig = {}, KEEP = ['open', 'exl', 'wex', 'fund', 'proof'];                                     // ind : 'BTCUSDT|1h' → séries du serveur
   try { win = WIN[localStorage.getItem(KEY)] ? localStorage.getItem(KEY) : 'd'; hwin = HWIN[localStorage.getItem(HKEY)] ? localStorage.getItem(HKEY) : ''; } catch (e) { win = 'd'; }
   const sym = () => LT.st.symbol, base = s => String(s || '').replace('USDT', ''), isBtc = () => sym() === 'BTCUSDT', fp = v => LT.fmtP(v);
   const live = () => (q && q.symbol === sym() ? q : null), lev = () => (q && q._sym === sym() && q.lever && !q.lever.error ? q.lever : null);
@@ -171,10 +172,23 @@ var QUANTV = (() => {                                                    // rech
       body: V.slot({draw: wings, D, h: 470, aria: 'Prix d\'entrée des positions encore ouvertes, et prix où elles sont fermées de force'}) + `<div class="lg"><span><i style="background:${C.up}"></i>vendeurs (ils rachètent en sortant)</span><span><i style="background:${C.dn}"></i>acheteurs (ils revendent)</span><span>vif : coincés, en perte</span><span>pâle : en gain</span><span>◂ ▸ entrée moyenne</span></div>`,
       foot: `${cover(D)}${st.left > 0 && D.enough ? ', lecture en cours' : ''} · tranches de ${esc(fp(D.step).replace(/,0+$|(,\d*?)0+$/, '$1'))}\u00a0$${far >= 0.5 ? ` · ${pc(far)} de la taille est entrée hors du graphique` : ''}`});
   }
+  // V74 : « Est-ce que ça marche ? » : les zones notées en arrière-plan, jugées après coup (engine/preuve.py). Rien n'est lu tant que tu n'ouvres pas
+  const ASK = [['zone', 'Le prix va dans la zone', 'plutôt qu\'aussi loin de l\'autre côté'], ['annonce', 'Quand un squeeze est annoncé', 'le prix va dans cette zone'], ['suite', 'Une fois dans la zone', 'le mouvement continue']];
+  const ANSWER = {tot: ['Trop tôt', ''], oui: ['Mieux que le hasard', 'up'], pareil: ['Comme le hasard', ''], non: ['Moins bien que le hasard', 'dn']};
+  function proofBody() {
+    const P = proof; if (!P) return err.proof ? V.empty('Carnet illisible pour l\'instant', err.proof) : V.load('Lecture du carnet…');
+    if (!P.ready) return V.empty('Rien à montrer', P.why);
+    if (!P.since) return V.empty('Le carnet commence', 'La première note est prise dès que la moitié des positions de chaque côté est lue.');
+    const one = pone && P.one, B = one ? P.one : P.all, n = ASK.reduce((a, [k]) => a + B[k].n, 0), wait = one ? [] : ASK.map(([k]) => B[k].left).filter(v => v !== 0), long = wait.some(v => v == null) ? null : Math.max(0, ...wait), sure = ASK.filter(([k]) => B[k].say !== 'tot');
+    const row = ([k, l, sub]) => { const b = B[k], [w, t] = ANSWER[b.say], c = b.say === 'oui' ? C.up : b.say === 'non' ? C.dn : '#6b7488'; return `<div class="pq"><span>${l}<small>${sub}</small></span><b>${b.n ? pc(b.p * 100) : '–'}</b><i class="pb"><u style="width:${b.n ? Math.round(b.p * 100) : 0}%;background:${c}"></u><s></s></i><em class="${t}">${w}</em><small>${b.n ? `${num(b.n)} cas${b.say === 'tot' ? '' : `, vrai chiffre entre ${num(b.lo * 100)} et ${pc(b.hi * 100)}`}` : 'aucun cas jugé'}</small></div>`; };
+    return (P.coin ? V.pick('Cryptos', [['', 'Toutes'], ['1', P.coin]], one ? '1' : '', 'pone') : '') + `<p class="rd pf">Noté chaque heure en arrière-plan depuis le ${day(P.since, 'dmy')} : ${num(P.hours)} heure${P.hours > 1 ? 's' : ''}, ${n ? `${num(n)} cas jugés` : 'aucun cas jugé pour l\'instant'}. Le trait marque le hasard, 50 %.</p>` + ASK.map(row).join('') +
+      `<p class="muted pf">${sure.length === ASK.length ? 'La marge est large exprès : 99 % de certitude.' : `Il faut ${P.need} cas nés sur ${P.needDays} jours différents pour répondre${long ? `, soit encore ${num(long)} jour${long > 1 ? 's' : ''} environ` : ''}. `}${P.span > P.hours * 1.5 ? 'Le carnet ne note que quand le terminal est ouvert.' : ''}</p>` + (P.error ? `<p class="muted pf">Écriture en panne : ${esc(P.error)}</p>` : '');
+  }
+  const proofCard = () => V.more('Est-ce que ça marche ?', sig.proof ? proofBody() : '', sig.proof);
   // moins de la moitié des positions lues d'un côté : ni signe ni zone, on dit seulement où en est la lecture
   const early = (t, D) => { const c = D.cover, bar = (l, k, col) => { const v = Math.min(100, c[k] * 100); return {label: l, v, color: col, txt: pc(v)}; };
     return V.card({title: t, cls: 'tmid', body: `<div class="hero sq">${D.status.left > 0 || !c ? 'Lecture en cours' : 'Trop peu de positions lues'}</div><p class="rd ctr">Il faut avoir lu au moins la moitié des positions de chaque côté pour conclure.</p>` +
-      (c ? '<div class="qh">Positions lues</div>' + V.hbars([bar('Vendeurs', 'short', C.up), bar('Acheteurs', 'long', C.dn)], {max: 100}) : '')}); };
+      (c ? '<div class="qh">Positions lues</div>' + V.hbars([bar('Vendeurs', 'short', C.up), bar('Acheteurs', 'long', C.dn)], {max: 100}) : '') + proofCard()}); };
   function squeezeCard() {
     const t = SQZ, no = noHyp(t); if (no) return no;
     if (!hyp().enough) return early(t, hyp());
@@ -189,7 +203,7 @@ var QUANTV = (() => {                                                    // rech
       body: `<div class="hero sq ${z ? z.t : ''}">${z ? `${G.side < 0 ? 'Short' : 'Long'} squeeze : ${cnt(k)} signes sur ${all}` : 'Rien de net en ce moment'}</div>` +
         (z || cnt(k) ? (z ? '' : `<div class="qh">Le côté le plus exposé : les ${who}, ${wd(cnt(k))} signe${cnt(k) > 1 ? 's' : ''} sur ${wd(all)}</div>`) + `<ul class="sqs">${list}</ul>` : '<p class="rd ctr">Aucun des deux côtés n\'est nettement en danger.</p>') + zone('short', true) + zone('long', false) + '<div class="qh">Fermés de force si le prix…</div>' +
         V.hbars([{label: 'monte de 5 %', v: five('short'), color: C.up, txt: usd(five('short'))}, {label: 'baisse de 5 %', v: five('long'), color: C.dn, txt: usd(five('long'))}]) +
-        (tb.length ? `<div class="qh">Ceux qui viennent d'entrer ${help('Gain ou perte moyen, au prix du moment, des positions ouvertes récemment et encore ouvertes.')}</div><table class="tb trpt"><thead><tr><th>Depuis</th>${tb.map(x => `<th>${HWIN[x.w]}</th>`).join('')}</tr></thead><tbody><tr><td>Vendeurs</td>${tb.map(x => `<td>${gain(x.short.gain)}</td>`).join('')}</tr><tr><td>Acheteurs</td>${tb.map(x => `<td>${gain(x.long.gain)}</td>`).join('')}</tr></tbody></table>` : ''),
+        (tb.length ? `<div class="qh">Ceux qui viennent d'entrer ${help('Gain ou perte moyen, au prix du moment, des positions ouvertes récemment et encore ouvertes.')}</div><table class="tb trpt"><thead><tr><th>Depuis</th>${tb.map(x => `<th>${HWIN[x.w]}</th>`).join('')}</tr></thead><tbody><tr><td>Vendeurs</td>${tb.map(x => `<td>${gain(x.short.gain)}</td>`).join('')}</tr><tr><td>Acheteurs</td>${tb.map(x => `<td>${gain(x.long.gain)}</td>`).join('')}</tr></tbody></table>` : '') + proofCard(),
       foot: 'Une zone dit où le mouvement peut s\'emballer si le prix y va, pas qu\'il ira.'});
   }
   function trapCard() {
@@ -414,11 +428,16 @@ var QUANTV = (() => {                                                    // rech
     try { const r = await LT.once('hyper', s + w, `/api/hyper?symbol=${s}&w=${w}`); if (!on || s !== sym() || w !== hwin) return; hyper = r; err.hyper = ''; } catch (e) { if (LT.quiet(e)) return; err.hyper = e.message; }
     render(HYP, force === true); if (!(hyp() && hyper.off)) later('hyper', pullHyper, hyp() && hyper.ready && !err.hyper && !hyper.status.left ? 20 : 8);
   }
+  async function pullProof() {                                           // V74 : seulement quand le volet est ouvert
+    const s = sym(); if (!sig.proof) return; put('squeeze', squeezeCard);
+    try { const r = await LT.once('preuve', s, '/api/hyper/zones?symbol=' + s); if (!on || s !== sym()) return; proof = r; err.proof = ''; } catch (e) { if (LT.quiet(e)) return; err.proof = e.message; }
+    put('squeeze', squeezeCard); later('proof', pullProof, 60);
+  }
   async function pullBig() {
     const [a, b, c, o] = await Promise.all(['etf', 'gex', 'cexflow', 'options?part=resume'].map(u => LT.api('/api/' + u).catch(e => ({ok: false, why: e.message}))));
     if (!on) return; etf = a; gex = b; cex = c; opts = o; render({...BIG, kpi: kpis, liqs: liqCard}); later('big', pullBig, a.loading || (b.ok === false && /pas encore/.test(b.why || b.error || '')) ? 6 : 60);
   }
-  function pull() { pullInd(); pullQuant(); pullTrap(); pullHyper(); pullBig(); }
+  function pull() { pullInd(); pullQuant(); pullTrap(); pullHyper(); pullBig(); pullProof(); }
   function init(lt, el) {
     LT = lt; box = el; if (!box) return;
     box.addEventListener('click', e => {
@@ -426,13 +445,14 @@ var QUANTV = (() => {                                                    // rech
       if (b) { win = b.dataset.win; try { localStorage.setItem(KEY, win); } catch (x) { /* navigateur sans stockage */ } render({...SER}, true); pullInd(); return; }
       const c = e.target.closest('[data-hwin]');
       if (c) { hwin = c.dataset.hwin; try { localStorage.setItem(HKEY, hwin); } catch (x) { /* navigateur sans stockage */ } pullHyper(true); return; }
+      const z = e.target.closest('[data-pone]'); if (z) { pone = !!z.dataset.pone; put('squeeze', squeezeCard, true); return; }
       if (e.target.closest('[data-gamma]')) { if (!isBtc()) Desk.setTab('BTCUSDT'); Desk.restoreTab('gex'); }
     });
     box.addEventListener('toggle', e => {                                 // un détail ouvert le reste quand la carte se redessine
-      const d = e.target, k = d.closest && d.matches('.mo') && (d.closest('[data-part]') || {dataset: {}}).dataset.part, f = {more: d.matches('.qmore>.mo') && 'open', liqs: 'exl', whale: 'wex', etf: 'fund'}[k];
-      if (f) { sig[f] = d.open; if (d.open) V.paint(d); }
+      const d = e.target, k = d.closest && d.matches('.mo') && (d.closest('[data-part]') || {dataset: {}}).dataset.part, f = {more: d.matches('.qmore>.mo') && 'open', liqs: 'exl', whale: 'wex', etf: 'fund', squeeze: 'proof'}[k];
+      if (f) { const was = sig[f]; sig[f] = d.open; if (d.open) V.paint(d); if (f === 'proof' && d.open && !was) pullProof(); }
     }, true);
   }
-  return {init, show: () => { on = true; render(); pull(); }, hide: () => { on = false; Object.values(tm).forEach(clearTimeout); }, refresh: () => { q = null; render(null, true); pull(); }, prices, _: {force, roll, pack, cum, word, sayFlow, set: o => { if (o.LT) LT = o.LT; if (o.ind) Object.assign(ind, o.ind); if ('q' in o) q = o.q; if ('trap' in o) trap = o.trap; if ('hyper' in o) hyper = o.hyper; if (o.err) err = o.err; if ('etf' in o) etf = o.etf; if ('cex' in o) cex = o.cex; if ('gex' in o) gex = o.gex; if ('opts' in o) opts = o.opts; if (o.win) win = o.win; }, press, pressCard, bookCard, etfOf, bigs, whaleCard, optCard, exLiq, flowCard, oiCard, moversCard, kpis, trapCard, stopsCard, entryCard, scissors, realCard, squeezeCard, wings}};
+  return {init, show: () => { on = true; render(); pull(); }, hide: () => { on = false; Object.values(tm).forEach(clearTimeout); }, refresh: () => { q = null; render(null, true); pull(); }, prices, _: {force, roll, pack, cum, word, sayFlow, set: o => { if (o.LT) LT = o.LT; if (o.ind) Object.assign(ind, o.ind); if ('q' in o) q = o.q; if ('trap' in o) trap = o.trap; if ('hyper' in o) hyper = o.hyper; if ('proof' in o) proof = o.proof; if ('pone' in o) pone = o.pone; if ('openProof' in o) sig.proof = o.openProof; if (o.err) err = o.err; if ('etf' in o) etf = o.etf; if ('cex' in o) cex = o.cex; if ('gex' in o) gex = o.gex; if ('opts' in o) opts = o.opts; if (o.win) win = o.win; }, press, pressCard, bookCard, etfOf, bigs, whaleCard, optCard, exLiq, flowCard, oiCard, moversCard, kpis, trapCard, stopsCard, entryCard, scissors, realCard, squeezeCard, wings}};
 })();
 if (typeof module !== 'undefined') module.exports = QUANTV;

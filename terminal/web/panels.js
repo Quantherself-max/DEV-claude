@@ -1966,7 +1966,7 @@ class Panel {
   // ---- V15 : gros ordres executes, a partir de la taille choisie (V72 : murs, bulles, absorptions et carnet sont dessines par carnet.js) ----
   static bigSteps(sym) {
     const b = (sym || '').replace(/USDT$/, '');
-    return b === 'BTC' ? [5e5, 1e6, 2e6, 5e6, 1e7] : b === 'ETH' ? [2e5, 5e5, 1e6, 2e6, 5e6] : b === 'SOL' ? [1e5, 2.5e5, 5e5, 1e6, 2e6] : [1e4, 2.5e4, 5e4, 1e5, 2.5e5];      // V72 : ordres réunis (engine/gros.py), tailles adaptées à la paire
+    return b === 'BTC' ? [5e5, 1e6, 2e6, 5e6, 1e7] : b === 'ETH' ? [2e5, 5e5, 1e6, 2e6, 5e6] : b === 'SOL' ? [1e5, 2.5e5, 5e5, 1e6, 2e6] : b === 'ZEC' ? [5e4, 1e5, 2.5e5, 5e5, 1e6] : b === 'HYPE' ? [2.5e4, 5e4, 1e5, 2.5e5, 5e5] : [1e4, 2.5e4, 5e4, 1e5, 2.5e5];      // V72 : ordres réunis (engine/gros.py), tailles adaptées à la paire
   }
   static bigMinUsd(st) { const s = Panel.bigSteps(st.symbol); return s[Math.max(0, Math.min(s.length - 1, st.mainOpts.bigMin ?? 2))]; }
   static esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c])); }

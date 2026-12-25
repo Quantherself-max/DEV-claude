@@ -754,7 +754,7 @@ class PilotDetailsTests(PilotTests):
         a.etf_page, a.service.macro_month, a.trap_page, a.ideas.chance = lambda: "etf", lambda: {"upcoming": "agenda"}, lambda s: "levier " + s, lambda: "mesure"
         with mock.patch.object(card, "gather", lambda tr, now, **kw: got.update(kw) or "contexte"), mock.patch.object(card, "compose", lambda *x: x):
             self.assertEqual(a.ideas.compose({"symbol": "BTCUSDT"}, 5), ({"symbol": "BTCUSDT"}, "contexte", 5))
-            self.assertEqual(got, {"serie": "série", "etf": "etf", "touch": "chances", "events": "agenda", "chance": "mesure", "bad": [], "trap": "levier BTCUSDT"})
+            self.assertEqual(got, {"serie": "série", "etf": "etf", "touch": "chances", "events": "agenda", "chance": "mesure", "bad": [], "trap": "levier BTCUSDT", "news": None})
             a.options, a.service.radar = None, None
             a.ideas.compose({"symbol": "SOLUSDT"}, 5)
             self.assertEqual((got["touch"], got["serie"]), (None, None))

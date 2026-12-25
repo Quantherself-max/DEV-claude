@@ -12,7 +12,7 @@ import threading
 from array import array
 
 DAY = 86_400_000
-FLOOR = {"BTC": 500_000.0, "ETH": 200_000.0, "SOL": 100_000.0, "PUMP": 10_000.0}      # taille minimale gardee ; la page choisit ensuite la sienne
+FLOOR = {"BTC": 500_000.0, "ETH": 200_000.0, "SOL": 100_000.0, "ZEC": 50_000.0, "HYPE": 25_000.0, "PUMP": 10_000.0}      # taille minimale gardee ; la page choisit ensuite la sienne
 FLOOR_ELSE = 10_000.0
 PER_MAX = 3_600_000                                       # au-dela d'une heure par bougie, les gros ordres ne font que redire le volume
 SENT = 60                                                 # au plus tant de bougies envoyees a la page : les plus grosses

@@ -165,6 +165,7 @@ class Compte:
 class Hyper:
     def __init__(self, folder, symbols, now=time.time, link=Link, feed=FEED, board=BOARD, sleep=None):
         self.path = Path(folder) / "hyper" / "comptes.json.gz" if folder else None
+        self.each = None                                                  # V74 : appelé à chaque battement (carnet des zones, data/zones.py)
         self.coins = {s: name_of(s) for s in symbols}
         self.names = set(self.coins.values())
         self.now, self.link, self.feed, self.board_url = now, link, feed, board
@@ -587,6 +588,11 @@ class Hyper:
                     self.board_error = str(e) if isinstance(e, IngestError) else f"classement d'Hyperliquid : {type(e).__name__}: {str(e)[:90]}"
                     bad += 1
                 self._next["board"] = now + min(1800.0, 60.0 * 2 ** bad)      # sans classement il n'y a rien à lire : on réessaie vite, puis de moins en moins (40 Mo)
+            if self.each is not None:
+                try:
+                    self.each()
+                except Exception:                                         # le carnet dit lui-même ce qui ne va pas ; la lecture continue
+                    pass
             if self.ws is not None and self.ws.connected and now >= self._next["ping"]:
                 self._next["ping"] = now + 30.0
                 self.ws.send_text('{"method":"ping"}')

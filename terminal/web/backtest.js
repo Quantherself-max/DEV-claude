@@ -28,6 +28,7 @@ var Backtest = (() => {                                                  // rech
   }
   const mean = a => a.length ? a.reduce((s, v) => s + v, 0) / a.length : 0, sum = a => a.reduce((s, v) => s + v, 0);
   const grow = L => (L.reduce((c, t) => c * (1 + t.r / 100), 1) - 1) * 100;
+  const COIN = {BTC: 'Bitcoin', ETH: 'Ethereum', SOL: 'Solana', ZEC: 'Zcash'}, LIST = new Intl.ListFormat('fr', {type: 'conjunction'});
   function hold(R, k) {                                                  // les mêmes cryptos achetées à parts égales au début de la période, et gardées
     const H = R.hold; if (!H) return null;
     const i0 = Math.max(0, Math.round((R.views[k].start - R.period.start) / D1 / (H.stepDays || 7)));
@@ -101,7 +102,8 @@ var Backtest = (() => {                                                  // rech
     const A = rep.assets.filter(a => s.byAsset[a]).map(a => ({label: a, v: val((T || []).filter(t => t.asset === a), s.byAsset[a]), n: s.byAsset[a].n, w: s.byAsset[a].win}));
     const D = [['Achats', 'long'], ['Ventes', 'short']].filter(x => s.bySide[x[1]]).map(([n, k]) => ({label: n, v: val((T || []).filter(t => t.side === k), s.bySide[k]), n: s.bySide[k].n, w: s.bySide[k].win})), row = x => ({label: x.label, sub: `${pc(x.w * 100)} sur ${num(x.n)} trades${few(x.n)}`, v: x.v, txt: pct(x.v, 0)});
     const mx = Math.max(...A.concat(D).map(x => Math.abs(x.v))), up = D.find(x => x.label === 'Achats'), dn = D.find(x => x.label === 'Ventes');
-    return V.card({title: 'D\'où vient le résultat', read: up && dn ? `Les achats gagnent <b>${pc(up.w * 100)}</b> du temps, les ventes <b>${pc(dn.w * 100)}</b>.` : '', body: V.hbars(A.map(row), {div: true, max: mx}) + '<hr class="hrl">' + V.hbars(D.map(row), {div: true, max: mx})});
+    return V.card({title: 'D\'où vient le résultat', read: up && dn ? `Les achats gagnent <b>${pc(up.w * 100)}</b> du temps, les ventes <b>${pc(dn.w * 100)}</b>.` : '', body: V.hbars(A.map(row), {div: true, max: mx}) + '<hr class="hrl">' + V.hbars(D.map(row), {div: true, max: mx}),
+      foot: Object.entries(rep.chance.alone || {}).filter(([, x]) => x.r <= 0).map(([a, x]) => `<b>${esc(a)}</b> : la règle a été essayée et elle y perd (${pc(x.win)} de gagnants sur ${num(x.n)} trades). Aucune idée n'est envoyée dessus.`).join(' ')});
   }
   function expect(T, m) {
     const s = S(), h = s.avgHours, long = v => v >= 48 ? `${num(v / 24, v < 240 ? 1 : 0)} jours` : `${num(v, 0)} h`;
@@ -172,7 +174,7 @@ var Backtest = (() => {                                                  // rech
   }
   const redo = () => {
     const own = (list || []).find(r => r.kind === 'swing'), u = rep.rules;
-    return V.more('D\'où viennent ces chiffres, et comment les refaire', `<p>${esc(rep.source)}. ${num(rep.coins)} cryptos lues, ${num(rep.signals)} signaux, trades sur Bitcoin, Solana et PUMP. Stop à ${num(u.stopAtr, 1)} fois l'amplitude d'une journée, moitié sortie à ${num(u.tp1, 0)} fois le risque, le reste à ${num(u.tp2, 0)} fois. ` +
+    return V.more('D\'où viennent ces chiffres, et comment les refaire', `<p>${esc(rep.source)}. ${num(rep.coins)} cryptos lues, ${num(rep.signals)} signaux, trades sur ${LIST.format(rep.assets.map(a => COIN[a] || a))}. Stop à ${num(u.stopAtr, 1)} fois l'amplitude d'une journée, moitié sortie à ${num(u.tp1, 0)} fois le risque, le reste à ${num(u.tp2, 0)} fois. ` +
       `Commission de ${pc(u.fee * 100, 2)} à l'entrée et à la sortie, glissement du prix et funding compris. Dans une même heure, le stop compte avant l'objectif. Mesure du ${day(rep.computedAt, 'dmy')}${own && own.own ? ', faite sur ce PC' : ', livrée avec le terminal'}.</p>` +
       `<p>Pour la refaire sur ton PC, dans le dossier du terminal :</p><pre>python tools/mesure_swing.py --telecharge\npython tools/mesure_swing.py</pre><p class="muted">Un résultat passé ne garantit rien pour la suite.</p>`);
   };

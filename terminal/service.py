@@ -29,6 +29,7 @@ from engine import dominance as dominance_engine
 from engine import macro as macro_engine
 from engine import macromonth, macroview, macroweek
 from engine import signals as signals_engine
+from engine import swing
 from engine import synth as synth_engine
 from engine import trend as trend_engine
 from engine import vpx, vwapx
@@ -107,7 +108,7 @@ PAGE_NET = 1500            # ... quand elles viennent de Binance (une seule requ
 class Market:
     def __init__(self, source, symbol: str, cfg: Config):
         self.symbol, self.cfg, self.source = symbol, cfg, source
-        self.store = DataStore(source, symbol, cfg.anchor_ms, cfg.history_years,
+        self.store = DataStore(source, symbol, cfg.anchor_ms, cfg.years(symbol),
                                cfg.data_dir if getattr(source, 'name', '') == 'binance' else None)
         self.recount()
         self.rank_error = None       # derniere erreur du classement des poches (V14), affichee dans « liquidity.rankError »
@@ -2410,7 +2411,7 @@ class Service:
         if r is None:
             return {**out, "why": "le radar des idées ne lit que les données réelles"}
         if not out["covered"]:
-            return {**out, "why": "cette paire n'est pas dans les 31 cryptos de la mesure : aucune idée ne peut en venir"}
+            return {**out, "why": swing.TRIED.get(symbol) or "cette paire n'est pas dans la mesure des idées (31 cryptos, plus ZEC) : aucune idée ne peut en venir"}
         return {**out, "ready": bool(r.cursor), "facts": r.pair(symbol), "ideas": [x for x in r.recent(30) if x["sym"] == symbol][::-1]}
 
     def since(self, symbol: str, since_ms: int):

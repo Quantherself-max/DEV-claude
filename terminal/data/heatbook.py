@@ -32,12 +32,11 @@ import random
 import threading
 import time
 
-from . import listing
+from . import listing, okxct
 
 RANGE = 0.04
 KEEP_MS = 24 * 3_600_000
 THIN_AFTER, THIN_EVERY = 3_600_000, 300_000                             # V72 : photos espacées au-delà d'une heure (paires sans heatmap)
-CTVAL = {"BTC": 0.01, "ETH": 0.1, "SOL": 1.0, "PUMP": 1000.0}             # pièces par contrat OKX
 EXCHANGES = ("binance", "okx", "bybit", "coinbase")
 EX_NAMES = {"binance": "Binance", "okx": "OKX", "bybit": "Bybit", "coinbase": "Coinbase"}
 # série -> (bourse, priorité, âge maximal d'une photo pour qu'elle compte encore)
@@ -803,7 +802,6 @@ def real_sources(sym: str, flow, http_json) -> dict:
     """Carnets en direct déjà suivis (Binance, OKX) + adresses publiques profondes (OKX, Bybit, Coinbase). Quantités en pièces."""
     from .orderflow import base_of, okx_inst
     base = base_of(sym.upper())
-    ct = CTVAL.get(base, 1.0)
     inst = okx_inst(sym)
     src = {}
     if flow is not None and sym in getattr(flow, "books", {}):
@@ -812,14 +810,17 @@ def real_sources(sym: str, flow, http_json) -> dict:
             return (b, a) if b and a else None
 
         def okx():
-            ok = flow.okx.get(inst)
-            if ok is None:
+            ok, ct = flow.okx.get(inst), okxct.size(base)                    # V74 : taille du contrat inconnue : pas de photo plutôt qu'une photo fausse
+            if ok is None or ct is None:
                 return None
             b, a = ok.levels()
             return ([(p, s * ct) for p, s, _ in b], [(p, s * ct) for p, s, _ in a]) if b and a else None
         src["binance"], src["okx"] = binance, okx
 
     def okx_deep():
+        ct = okxct.size(base)
+        if ct is None:
+            return None
         d = http_json(f"https://www.okx.com/api/v5/market/books-full?instId={inst}&sz=5000", timeout=20)
         x = (d.get("data") or [{}])[0]
         return ([(float(p), float(s) * ct) for p, s, *_ in x.get("bids", ())], [(float(p), float(s) * ct) for p, s, *_ in x.get("asks", ())])

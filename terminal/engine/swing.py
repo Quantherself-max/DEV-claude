@@ -29,6 +29,8 @@ NAN = float("nan")
 UNIVERSE = ("BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "BNBUSDT", "DOGEUSDT", "ADAUSDT", "TRXUSDT", "LINKUSDT", "AVAXUSDT", "SUIUSDT", "LTCUSDT", "BCHUSDT", "DOTUSDT",
             "UNIUSDT", "NEARUSDT", "AAVEUSDT", "XLMUSDT", "ETCUSDT", "FILUSDT", "ICPUSDT", "ALGOUSDT", "ATOMUSDT", "APTUSDT", "ARBUSDT", "OPUSDT", "CRVUSDT",
             "1000PEPEUSDT", "1000SHIBUSDT", "WIFUSDT", "PUMPUSDT")
+GUESTS = ("ZECUSDT",)                    # V74 : paire tradée sur la vague des 31 sans compter dedans (la règle mesurée ne bouge pas) ; elle doit signaler elle-même
+TRIED = {"HYPEUSDT": "la règle a été essayée sur HYPE et elle y perd (rapport du backtest) : aucune idée n'est envoyée dessus"}      # V74 : mesurée, écartée
 MARKET = ("BTCUSDT", "SOLUSDT", "ETHUSDT")   # paires mesurées sur une vague même sans signal propre ; les autres doivent signaler elles-mêmes
 
 STOP_ATR = 1.5                           # stop : fois l'amplitude quotidienne moyenne (ATR 14 jours)
@@ -44,6 +46,7 @@ NAME = {"acheteurs": "Acheteurs piégés", "cassure": "Cassure portée"}
 NEED = {"acheteurs": 5, "cassure": 6}    # faits réunis pour qu'une crypto compte dans la vague
 WAVE_H, WAVE_N = 72, 5                   # vague : au moins 5 cryptos différentes en 72 heures
 PAIR_NEED = 4                            # faits que la paire tradée doit réunir elle-même
+SHOCK = 1.5                              # V74 : choc contraire (la trace d'une grosse nouvelle) : le prix a bougé en 24 h d'au moins 1,5 fois son amplitude quotidienne contre l'idée
 WEEK_MAX, MONTH_MAX, SAME_MAX = 2, 5, 2  # idées par 7 jours, par 30 jours, ouvertes en même temps (toutes dans le même sens)
 LATE_H = 72                              # une idée née terminal éteint se reprend jusqu'à 3 jours plus tard (au-delà, plus aucun avantage mesuré)...
 ORDER_H = 168                            # prix déjà parti dans le bon sens : ordre au prix d'origine, valable 7 jours après la naissance
@@ -356,7 +359,7 @@ class Vague:
             self.add(s)
 
     def add(self, s: dict):
-        if counts(s):
+        if counts(s) and s["sym"] not in GUESTS:
             L, x = self.by[s["setup"]], (s["t"], s["sym"])
             k = bisect_left(L, x)
             if k == len(L) or L[k] != x:
@@ -418,6 +421,12 @@ def readings(series: dict, T: int, ctx: Contexte, pairs, rule=Regle) -> dict:
     return out
 
 
+def shock(S, i: int, side: int) -> float:
+    """Mouvement des dernières 24 heures dans le sens `side`, en fois l'amplitude quotidienne. Mesuré sur 31 cryptos de 2022 à 2026 (BTC, SOL, ETH pendant
+    les vagues) : après un choc contraire de SHOCK ou plus, 43 trades sur 100 gagnent et la moyenne passe sous zéro, contre 56 sur 100 le reste du temps."""
+    return side * (S.c[i] - S.o[i - PER_DAY + 1]) / S.atr[i]
+
+
 def propose(T: int, born: list, wave: Vague, series: dict, ctx: Contexte, pairs, book: list, rule=Regle):
     """L'idée à donner à la clôture T, ou None : au plus une par clôture. born : signaux nés à T (tous) ; pairs : paires de l'utilisateur."""
     for setup in sorted({s["setup"] for s in born if counts(s)}):        # l'ordre ne compte pas : deux vagues contraires ne naissent pas ensemble en pratique
@@ -425,12 +434,15 @@ def propose(T: int, born: list, wave: Vague, series: dict, ctx: Contexte, pairs,
         if len(W) < WAVE_N:
             continue
         own = {s["sym"]: s for s in born if s["setup"] == setup and counts(s)}
-        R = readings(series, T, ctx, [p for p in pairs if p in own or p in MARKET], rule)
+        listed = any(p not in GUESTS for p in own)                      # V74 : ZEC qui signale seule ne donne pas d'heure d'entrée au Bitcoin
+        R = readings(series, T, ctx, [p for p in pairs if p in own or listed and p in MARKET], rule)
         C = sorted((p not in own, -R[p][setup][0], pairs.index(p), p) for p in R if R[p][setup][0] >= rule.need)
         for _, _, _, p in C:
             if room(book, T, side, p):
                 continue
             S, r = series[p], R[p]
+            if shock(S, r["i"], side) <= -SHOCK:                        # V74 : une grosse nouvelle vient de pousser le prix dans l'autre sens
+                continue
             n, known, facts = r[setup]
             return {"sym": p, "t": T, "setup": setup, "side": side, "pts": n, "max": len(FACTS[setup]), "known": known, "facts": facts, "m": r["m"], "own": p in own,
                     "ev": own[p]["ev"] if p in own else None,

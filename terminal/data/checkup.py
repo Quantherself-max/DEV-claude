@@ -263,6 +263,13 @@ def gather(app, sym: str, wall: float | None = None) -> dict:
         add("flow", "hyper", "Vraies positions (Hyperliquid)", None if x["quiet"] is None or x["age"] is None else max(x["quiet"], x["age"]), 900, error=x["error"] or (x["boardError"] if not x["board"] else None) or x["feedError"],
             busy=bool(first and x["read"] and not x["error"]), note=f"{n} positions" + (f", encore {x['left']} comptes à lire" if first and x["left"] else ""))
 
+    nw = getattr(app, "actu", None)
+    if nw is not None:                                           # V74 : actualité. Un journal muet n'empêche rien : c'est la dernière lecture réussie, toutes sources confondues, qui compte
+        feeds, last = nw.sources(), max((f["ok"] or 0 for f in list(nw.feeds)), default=0)
+        dead = [f["name"] for f in feeds if not f["good"]]
+        add("macro", "news", "Actualité", since(last or None), 900, error=next((f["error"] for f in feeds if f["error"]), None) if len(dead) == len(feeds) else None,
+            note=f"{len(feeds) - len(dead)} source{'s' if len(feeds) - len(dead) > 1 else ''} sur {len(feeds)}" if nw.first_pass and len(dead) < len(feeds) else None)
+
     # --- options, autres bourses, macro ---
     ext = svc.ext
     for group, name, parts in EXT if ext is not None else ():

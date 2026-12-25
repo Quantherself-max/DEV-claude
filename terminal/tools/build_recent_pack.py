@@ -2,10 +2,13 @@
 """Fabrique data/packs/recent.pack (V70, voir data/recentpack.py) à partir du dossier de données d'un terminal qui a déjà tout lu : à lancer par
 le développeur, jamais par le terminal.
 
-  python3 tools/build_recent_pack.py <dossier data_local> [fichier de sortie]
+  python3 tools/build_recent_pack.py <dossier data_local> [fichier de sortie] [--paires ETHUSDT,ZECUSDT] [--garde ancien.pack]
+
+--paires : les paires lues dans le dossier (toutes par défaut) ; --garde : les autres sont reprises telles quelles d'un fichier déjà livré (V74).
 
 Rien n'est recalculé ici : ce sont les nombres que le terminal a tirés des archives officielles de Binance (data.binance.vision)."""
 from __future__ import annotations
+import argparse
 import json
 import os
 import sys
@@ -18,7 +21,7 @@ sys.path.insert(0, str(ROOT))
 from data import oiarchive, recentpack  # noqa: E402
 
 DAY = 86_400_000
-SYMBOLS = ("BTCUSDT", "SOLUSDT", "PUMPUSDT")
+SYMBOLS = ("BTCUSDT", "SOLUSDT", "PUMPUSDT", "ETHUSDT", "ZECUSDT", "HYPEUSDT")
 
 
 def day_ms(s: str) -> int:
@@ -26,9 +29,24 @@ def day_ms(s: str) -> int:
 
 
 def main():
-    src, out = Path(sys.argv[1]), Path(sys.argv[2]) if len(sys.argv) > 2 else recentpack.PATH
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("dossier")
+    ap.add_argument("sortie", nargs="?", default=str(recentpack.PATH))
+    ap.add_argument("--paires", default=",".join(SYMBOLS))
+    ap.add_argument("--garde")
+    a = ap.parse_args()
+    src, out, mine = Path(a.dossier), Path(a.sortie), a.paires.upper().split(",")
     sizes, points = {}, {}
-    for sym in SYMBOLS:
+    old = recentpack.Recent(a.garde) if a.garde else None
+    for sym in SYMBOLS if old else ():
+        if sym not in mine:
+            for market in ("perp", "spot"):
+                sizes[(market, sym)] = {d: list(v) for d, v in old.sizes(market, sym).items()}
+            for kind, step in (("oi5", 300_000), ("oi1h", 3_600_000)):
+                p, days = old.oi(sym, kind)
+                points[(kind, sym)] = (*p.series(), step, sorted(d // DAY for d in days))
+            print(f"  {sym} : repris de {a.garde}")
+    for sym in mine:
         for market in ("perp", "spot"):
             days = {}
             for f in sorted((src / "sizehist" / market / sym).glob("*.json")):
@@ -39,6 +57,7 @@ def main():
             print(f"  flux par taille {market} {sym} : {len(days)} jours")
         folder = str(src / "history" / sym / "raw_metrics")
         arch, deep = oiarchive.OiArchive(sym, folder, 180), oiarchive.DeepOi(sym, folder)
+        deep.refresh()                                                # archives présentes pas encore lues par le terminal
         for kind, p, step, have in (("oi5", arch.points(), 300_000, [d for d in arch._wanted() if os.path.exists(arch._file(d))]),
                                     ("oi1h", deep.points(), 3_600_000, [d for d in deep.arch._wanted() if os.path.basename(deep.arch._file(d)) in deep._done])):
             ts, vs = p.series()

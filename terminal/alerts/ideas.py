@@ -8,12 +8,14 @@ from __future__ import annotations
 import os
 import time
 
-from alerts import ideacard
+from alerts import ideacard, newsalert
 from alerts.trades import OPEN, is_alert
 from data import reports as reports_mod
+from engine import nouvelles as nv
 from engine import swing as sw
 
 HOLD_S = 120                             # attente la plus longue des informations du message
+NEWS_DAYS = 3                            # V74 : une nouvelle plus vieille n'est plus citée
 HELLO_S = 900                            # mot de démarrage : au plus tard un quart d'heure après l'ouverture
 FRESH_MS = sw.H4 + 180_000               # dernière clôture jugée plus vieille : le radar n'a pas fini son rattrapage
 
@@ -69,12 +71,30 @@ class Ideas:
             wait.append("les options")
         if ext is not None and not (ext.updated or {}).get("calendar") and not (ext.errors or {}).get("calendar"):
             wait.append("l'agenda")
+        if getattr(a, "actu", None) is not None and not a.actu.first_pass:
+            wait.append("l'actualité")
         return "elle part dès que son message est complet (encore à lire : " + ", ".join(wait) + ")" if wait else ""
 
     # ---------- le message d'une idée ----------
     def chance(self):
         """La mesure affichée dans chaque message : règles apprises seulement sur les années d'avant (reports/swing.json, outil tools/mesure_swing.py)."""
         return (reports_mod.load(self.app.service.report_dirs, "ALL", "swing") or {}).get("chance")
+
+    def news(self, tr: dict, now: int):
+        """V74 : ce que le message dit de l'actualité. La nouvelle la plus importante des trois derniers jours, celle qui va contre l'idée d'abord ;
+        None si l'actualité n'est pas lue (rien n'est dit plutôt que « rien à signaler »)."""
+        x = getattr(self.app, "actu", None)
+        if x is None or not any(f["ok"] for f in x.feeds):
+            return None
+        c, way = ideacard.base(tr["symbol"]), 1 if tr["side"] == "long" else -1
+        L = x.recent(c, 24 * NEWS_DAYS)
+        if not L:
+            return {"days": NEWS_DAYS} if x.first_pass else None
+        g = max(L, key=lambda g: (g["level"], nv.sense(g, c) == -way, c in g["coins"], g["t"]))
+        told = getattr(self.app, "newsalerts", None)
+        if told is not None:
+            told.cited(g)
+        return {"title": g["title"], "who": newsalert.who(g), "ago": newsalert.old(g, now), "did": newsalert.did(g), "sense": nv.sense(g, c), "level": g["level"], "url": g["url"]}
 
     def compose(self, tr: dict, now: int) -> tuple:
         """(image, légende, texte) d'une idée. Chaque source est lue à part : une panne n'enlève que sa partie."""
@@ -88,7 +108,7 @@ class Ideas:
                 return None
         ctx = ideacard.gather(tr, now, serie=s.radar.series.get(tr["symbol"]) if s.radar is not None else None, etf=get("ETF", a.etf_page),
                               touch=a.options.touch if a.options is not None else None, events=get("agenda", lambda: s.macro_month().get("upcoming")),
-                              chance=get("mesure", self.chance), bad=bad, trap=get("levier", lambda: a.trap_page(tr["symbol"])))
+                              chance=get("mesure", self.chance), bad=bad, trap=get("levier", lambda: a.trap_page(tr["symbol"])), news=get("actualité", lambda: self.news(tr, now)))
         if bad:
             s.errors["message de l'idée"] = "sans " + ", ".join(bad)
         else:

@@ -558,7 +558,7 @@ out.start = see(); click('main'); out.body = see(); click(null); out.none = see(
             up, dn = s["bySide"]["long"], s["bySide"]["short"]
             self.assertIn(f"Les achats gagnent {pc(up['win'])} du temps, les ventes {pc(dn['win'])}.", o["who"])
             self.assertIn(f"{pc(up['win'])} sur {up['n']} trades", o["who"])
-            self.assertIn(f"Idées par mois {s['perMonth']:.1f}".replace(".", ",") + " 5 au plus", o["expect"])
+            self.assertIn(f"Idées par mois {int(s['perMonth'] * 10 + 0.5 + 1e-9) / 10:.1f}".replace(".", ",") + " 5 au plus", o["expect"])
             day = next(x for x in s["late"] if x["h"] == 24)
             self.assertIn(f"prise un jour plus tard, {pc(day['win'])} gagnent encore", o["late"])
             self.assertIn(f"{pc(day['keep'])} encore prenables", o["late"])

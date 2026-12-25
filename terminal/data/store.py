@@ -100,7 +100,7 @@ class DataStore:
             if d.get("v") != CACHE_VERSION or d.get("symbol") != self.symbol or not d["rows"] \
                     or d.get("start", 0) > self.history_start + 2 * DAY:
                 return                                       # autre version / paire, ou cache demande avec moins d'historique
-            self.h1 = [Candle(int(r[0]), r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8] if len(r) > 8 else 0.0) for r in d["rows"]]   # V37 : 9e valeur facultative
+            self.h1 = [Candle(int(r[0]), r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8] if len(r) > 8 else 0.0) for r in d["rows"] if r[0] >= self.history_start - self.history_start % H1]   # V37 : 9e valeur facultative
             self._saved_n = len(self.h1)
         except (OSError, ValueError, KeyError, IndexError, EOFError):
             self.h1 = []

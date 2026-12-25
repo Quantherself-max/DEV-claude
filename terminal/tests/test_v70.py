@@ -306,8 +306,8 @@ class ShippedFilesTest(unittest.TestCase):
             self.assertGreater(len(p5), 0.97 * 288 * len(d5))
             self.assertGreater(len(d1), len(d5))
             self.assertTrue(all(v > 0 for v in p1.series()[1]))
-        self.assertEqual(rec.sizes("perp", "ETHUSDT"), {})
-        self.assertEqual(rec.oi("ETHUSDT"), (None, set()))
+        self.assertEqual(rec.sizes("perp", "DOGEUSDT"), {})
+        self.assertEqual(rec.oi("DOGEUSDT"), (None, set()))
         self.assertIsNotNone(recentpack.Recent(ROOT / "absent.pack").error)
 
 

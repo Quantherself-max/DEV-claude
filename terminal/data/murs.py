@@ -38,7 +38,7 @@ TOUCH = 0.001                # à moins de 0,1 % du prix : l'argent y est tout l
 TOUCH_AGE = 1_800_000
 KEEP = 0.5                   # le mur était déjà là si la moitié du montant actuel y attendait
 HOLE = 600_000               # plus longtemps sans photo : on ne sait plus
-FLOOR = {"BTC": 1_500_000.0, "ETH": 800_000.0, "SOL": 400_000.0, "PUMP": 60_000.0}
+FLOOR = {"BTC": 1_500_000.0, "ETH": 800_000.0, "SOL": 400_000.0, "ZEC": 150_000.0, "HYPE": 100_000.0, "PUMP": 60_000.0}
 FLOOR_ELSE = 60_000.0
 FRESH = 120_000              # aucune photo depuis deux minutes : le carnet n'est plus à jour
 

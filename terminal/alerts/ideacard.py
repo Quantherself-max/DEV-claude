@@ -122,27 +122,49 @@ def context(ctx: dict, t: dict) -> list:
         lost = 100 * (p["loss"] if p["side"] > 0 else 1.0 - p["loss"])
         out.append(f"Levier : personne n'est piégé, l'entrée moyenne du mois est à {px(p['entry'])}." if not p["side"] else
                    f"Levier : {'acheteurs' if p['side'] > 0 else 'vendeurs'} piégés, {nb(lost)} % de leurs positions du mois perdent (entrée moyenne {px(p['entry'])}).")
+    if ctx.get("news"):                                                          # V74 : en tête, donc la dernière retirée si le message déborde
+        out.insert(0, news(ctx["news"], t))
     ev = ctx.get("events") or []
     if ev:
         out.append("Annonces : " + ", ".join(f"{x['name']} {when(x['t'], False)}" for x in ev[:2]).rstrip(".") + ".")
     return out
 
 
+def news(n: dict, t: dict) -> str:
+    """V74 : la nouvelle la plus importante des trois derniers jours sur cette crypto, ce que le prix a fait autour, et si elle va avec ou contre l'idée."""
+    if not n.get("title"):
+        return f"Actualité : aucune grosse nouvelle sur {base(t['symbol'])} depuis {n['days']} jours."
+    way = 1 if t["side"] == "long" else -1
+    return f"Actualité : « {n['title']} » ({n['who']}, {n['ago']})" + (f", {n['did']}" if n.get("did") else "") + \
+        (" : elle va dans le sens de l'idée." if n["sense"] == way else " : elle va contre l'idée." if n["sense"] == -way else ".")
+
+
+def alarm(ctx: dict, t: dict) -> list:
+    """Avertissement en tête du message quand une nouvelle majeure va contre l'idée."""
+    n = ctx.get("news") or {}
+    return ["", "⚠️ Une nouvelle majeure va contre cette idée : mets moins gros, ou attends la prochaine."] if n.get("level") == 3 and n.get("sense") == (-1 if t["side"] == "long" else 1) else []
+
+
 def odds(t: dict, ctx: dict):
-    """Chances mesurées dans le sens de cette idée (les achats tiennent mieux que les ventes), baissées si elle est prise en retard au prix du marché."""
+    """Chances mesurées dans le sens de cette idée (les achats tiennent mieux que les ventes), baissées si elle est prise en retard au prix du marché.
+    V74 : une crypto hors des 31 (ZEC) a sa mesure à elle, les deux sens ensemble : trop peu de trades pour les séparer."""
     c = ctx.get("chance")
     if not c:
         return None
-    s, h = (c.get("sides") or {}).get(t["side"]) or c, (t["created"] - t["signalT"]) / H1
+    name = base(t.get("symbol") or "")
+    own = (c.get("alone") or {}).get(name)
+    s, h = own or (c.get("sides") or {}).get(t["side"]) or c, (t["created"] - t["signalT"]) / H1
     cut = next((-d for a, d in reversed(c.get("late") or []) if h >= a), 0) if t["entryType"] != "limite" else 0
-    return {"win": s["win"] - cut, "base": s["win"], "cut": cut, "h": h, "r": s["r"], "n": s["n"], "years": c["years"]}
+    return {"win": s["win"] - cut, "base": s["win"], "cut": cut, "h": h, "r": s["r"], "n": s["n"], "years": (own or c)["years"], "only": name if own else ""}
 
 
 def chance(t: dict, ctx: dict) -> str:
     c = odds(t, ctx)
     if not c:
         return ""
-    return f"Sur 100 {WORD[t['side']]}s comme celle-ci, {c['base']} ont gagné ({c['years']}, sans tricher sur le passé)".replace("achats comme celle-ci", "achats comme celui-ci") + (
+    like = f"Sur 100 trades sur {c['only']} seule, {c['base']} ont gagné ({c['years']}, {c['n']} trades seulement, sans tricher sur le passé)" if c["only"] else \
+        f"Sur 100 {WORD[t['side']]}s comme celle-ci, {c['base']} ont gagné ({c['years']}, sans tricher sur le passé)".replace("achats comme celle-ci", "achats comme celui-ci")
+    return like + (
         f" ; prise {ago(c['h'] * H1)} après, compte plutôt {c['win']}." if c["cut"] else ".")
 
 
@@ -177,7 +199,7 @@ def caption(t: dict, ctx: dict, now: int) -> str:
     know = context(ctx, t)
     tail = [chance(t, ctx), size_line(t)]
     while True:
-        text = "\n".join([_head(t, now), "", *_plan(t, now), "", "Pourquoi : " + reason(t)] + (["", "À savoir : " + " ".join(know)] if know else []) + ["", *[x for x in tail if x]])
+        text = "\n".join([_head(t, now), *alarm(ctx, t), "", *_plan(t, now), "", "Pourquoi : " + reason(t)] + (["", "À savoir : " + " ".join(know)] if know else []) + ["", *[x for x in tail if x]])
         if sg.size16(text) <= 1024 or not know:
             return sg.clip(text)
         know.pop()
@@ -186,7 +208,7 @@ def caption(t: dict, ctx: dict, now: int) -> str:
 def text(t: dict, ctx: dict, now: int) -> str:
     """Le même message sans image, avec tous les faits : part quand l'image n'a pas pu être dessinée, et reste dans le journal."""
     mark = {True: "✅", False: "✖️", None: "▫️"}
-    L = [_head(t, now), "", *_plan(t, now), "", "Pourquoi : " + reason(t)]
+    L = [_head(t, now), *alarm(ctx, t), "", *_plan(t, now), "", "Pourquoi : " + reason(t)]
     L += [f"{mark[ok]} {what}" + (f" ({v})" if v else " (pas lu)") for ok, _, what, v in facts(t)]
     L += ["", f"La vague : {', '.join(base(s) for s in t.get('wave') or [])}."]
     know = context(ctx, t)
@@ -301,14 +323,16 @@ def hello(st: dict, trades: list, now: int, prices: dict, made: int = 0, error: 
 
 
 # ---------- contexte lu au moment de l'envoi ----------
-def gather(t: dict, now: int, serie=None, etf=None, touch=None, events=None, chance=None, bad=None, trap=None) -> dict:
+def gather(t: dict, now: int, serie=None, etf=None, touch=None, events=None, chance=None, bad=None, trap=None, news=None) -> dict:
     """Ce qui accompagne l'idée. serie : engine/swing.Serie de la paire ; etf : photo de ingest/etf.py ; touch(prix, date) : chances d'après les
     options (engine/optview.py, Bitcoin seulement) ; events : annonces à venir (engine/macroview.upcoming) ; chance : mesure (reports/swing.json) ;
-    trap : « Qui est piégé ? » (server.trap_page).
+    trap : « Qui est piégé ? » (server.trap_page) ; news : la nouvelle à citer (Ideas.news).
     Une source absente ou trop vieille est laissée de côté ; une source illisible aussi, et son nom s'ajoute à la liste `bad`."""
     ctx = {"chance": chance, "events": []}
     if trap and trap.get("ready"):
         ctx["trap"] = {k: trap[k] for k in ("side", "loss", "entry")}
+    if news:
+        ctx["news"] = news
 
     def lines():
         S, i0 = serie, bisect_left(serie.t, now - BACK_DAYS * DAY)
@@ -468,7 +492,7 @@ def _facts(T, t, F, y, h):
 def _chance(T, t, c, x, y, w, h):
     """Cent carrés : combien d'idées de ce genre ont gagné, mesuré en apprenant seulement sur les années d'avant."""
     T.card(x, y, w, h, PANEL, LINE)
-    _title(T, x + 24, y + 46, "Sur 100 achats comme celui-ci" if t["side"] == "long" else "Sur 100 ventes comme celle-ci", room=w - 48)
+    _title(T, x + 24, y + 46, f"Sur 100 trades sur {c['only']}" if c["only"] else "Sur 100 achats comme celui-ci" if t["side"] == "long" else "Sur 100 ventes comme celle-ci", room=w - 48)
     win, step, sq = int(round(c["win"])), (w - 48 + 5) / 20.0, (w - 48 + 5) / 20.0 - 5
     for i in range(100):
         a, b = divmod(i, 5)
@@ -478,7 +502,7 @@ def _chance(T, t, c, x, y, w, h):
     T.text(x + w - 24, yy, f"{100 - win} perdent", 25, DN_T, True, "r")
     T.text(x + 24, yy + 38, T.fit(f"Prise à l'heure : {c['base']}. {ago(c['h'] * H1)} après : {c['cut']} de moins." if c["cut"] else f"Gain moyen : {nb(c['r'], 2, sign=True)} fois le risque.", 21, False, w - 48),
            21, MUT)
-    T.text(x + 24, yy + 68, T.fit(f"Mesuré sur {c['years']}, sans tricher.", 21, False, w - 48), 21, MUT)
+    T.text(x + 24, yy + 68, T.fit(f"Mesuré sur {c['years']}, {c['n']} trades seulement." if c["only"] else f"Mesuré sur {c['years']}, sans tricher.", 21, False, w - 48), 21, MUT)
 
 
 def _wave(T, t, x, y, w, h):

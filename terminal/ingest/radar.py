@@ -46,7 +46,8 @@ class Radar:
         dvol(depuis) : lectures quotidiennes [(jour en ms, valeur)] (une exception = source en panne)."""
         self.dir = Path(folder) / "radar"
         self.universe = tuple(universe)
-        self.pairs = [p for p in pairs if p in self.universe]
+        self.guests = tuple(p for p in pairs if p in sw.GUESTS and p not in self.universe)      # V74 : ZEC, lue pour elle-même, jamais comptée dans la vague
+        self.pairs = [p for p in pairs if p in self.universe or p in self.guests]
         self.client, self.h1, self.src, self.now = client, h1, {"spx": spx, "dvol": dvol}, now
         self.lock = threading.RLock()                                   # journal et séries
         self.stop_ev, self.wake, self.thread = threading.Event(), threading.Event(), None
@@ -215,7 +216,7 @@ class Radar:
             if self.now() - self.hold < WAIT_S:
                 self.state = "attend " + " et ".join(mute)
                 return []
-        for sym, d in self._each(["BTCUSDT"] + [s for s in self.universe if s != "BTCUSDT"], goal):
+        for sym, d in self._each(["BTCUSDT"] + [s for s in (*self.guests, *self.universe) if s != "BTCUSDT"], goal):
             if self.stop_ev.is_set():
                 return []
             try:
@@ -240,12 +241,14 @@ class Radar:
                     if s:
                         new.append(s)
         ok = [s for s in self.universe if (self.last.get(s) or {}).get("t") == goal]
-        full = [s for s in ok if self.last[s]["full"]]
+        extra = [s for s in self.guests if (self.last.get(s) or {}).get("t") == goal]
+        every = len(self.universe) + len(self.guests)
+        full = [s for s in ok + extra if self.last[s]["full"]]
         if len(ok) < ENOUGH * len(self.universe):
             self.error, self.state = f"{len(ok)} cryptos sur {len(self.universe)} ont répondu", "attend plus de cryptos"
             return []
-        if goal == T and len(full) < len(self.universe) and now - T < WAIT_S * 1000:
-            self.state = f"attend {len(self.universe) - len(full)} crypto(s) en retard"
+        if goal == T and len(full) < every and now - T < WAIT_S * 1000:
+            self.state = f"attend {every - len(full)} crypto(s) en retard"
             goal = T - H4                                               # les clôtures d'avant, elles, n'attendent pas
             if goal <= start:
                 return []
@@ -253,7 +256,7 @@ class Radar:
             self.series = kept
             have = {(s["sym"], s["t"], s["setup"]) for s in self.signals}
             self.signals = sorted(self.signals + [s for s in new if s["t"] <= goal and (s["sym"], s["t"], s["setup"]) not in have], key=lambda s: (s["t"], s["sym"]))
-            for s in ok:
+            for s in ok + extra:
                 self.seen[s] = goal
             if self.stop_ev.is_set():                                   # radar remplacé pendant sa lecture : le journal appartient au suivant
                 return []
