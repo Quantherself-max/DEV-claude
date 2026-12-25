@@ -177,7 +177,7 @@ class ArchivesTests(unittest.TestCase):
         self.started = []
         job = lambda name: NS(start=lambda: self.started.append(name))
         a = NS(stop=threading.Event(), service=NS(last_update=0.0, wanted=None), ideas=NS(caught_up=lambda: a.done), done=True, launched=time.time() - ago,
-               trades={"BTCUSDT": job("transactions"), "BTCUSDT:hist:perp": job("tailles")}, liqmaps={"BTCUSDT": job("liquidations")})
+               trades={"BTCUSDT": job("transactions"), "BTCUSDT:hist:perp": job("tailles")}, liqmaps={"BTCUSDT": job("liquidations")}, hyper=job("positions"))
         a._opening = lambda: server.App._opening(a)
         return a
 
@@ -202,12 +202,12 @@ class ArchivesTests(unittest.TestCase):
         self.assertEqual(self.started, [])
         a.service.last_update = 1.0
         t.join(5)
-        self.assertEqual(self.started, ["transactions", "tailles", "liquidations"])
+        self.assertEqual(self.started, ["transactions", "tailles", "liquidations", "positions"])
 
     def test_never_longer_than_the_limit_and_never_after_closing(self):
         a = self.app(server.OPENING_S - 0.3)
         server.App._start_archives(a)                                                            # prix toujours pas lus (réseau très lent) : ils partent quand même
-        self.assertEqual(len(self.started), 3)
+        self.assertEqual(len(self.started), 4)
         a = self.app()
         a.stop.set()
         server.App._start_archives(a)

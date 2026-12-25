@@ -775,3 +775,5 @@ a.st{color:inherit;text-decoration:none}a.st:hover{border-color:var(--line2,#334
 .vst{color:#fbb315;font-size:10px;letter-spacing:.5px;white-space:nowrap}.vst i{font-style:normal;opacity:.22}
 .lv.vw{cursor:default;padding-top:7px;padding-bottom:7px}.lv.vw .n{line-height:1.35}.lv.vw .n small{display:block;color:var(--mut);font-size:12px}.lv.vw .d{text-align:right}.lv.vw .d .vst{display:block;margin-top:3px}.vwc{display:inline-block;width:12px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle}
 .std h5{margin:9px 0 2px;font-size:12.5px;font-weight:600;color:var(--text2)}
+/* ---------- V73 : page Quant, vraies positions sur Hyperliquid ---------- */
+.hero.sq{font-size:21px;margin-bottom:8px}.sqz{padding:9px 0 1px;border-top:1px solid var(--line)}.sqz .rd{margin:3px 0 7px}.sqz>b{font-weight:650}.sqs{list-style:none;margin:2px 0 10px;padding:0}.sqs li{position:relative;padding:3px 0 3px 24px;color:var(--mut);font-size:13px}.sqs li:before{content:"–";position:absolute;left:5px}.sqs li.on{color:var(--text)}.sqs li.on:before{content:"✓";left:3px;color:var(--amb);font-weight:700}

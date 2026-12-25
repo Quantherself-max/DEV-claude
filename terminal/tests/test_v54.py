@@ -59,7 +59,7 @@ class QuantPageTest(unittest.TestCase):
             self.assertNotIn(s, js, s)
         for gone in ("function venuesCard", "function profileCard", "function derivsCard", "function regimeCard", "function lastSignals", "data-qgo", "data-qtab"):
             self.assertNotIn(gone, js, gone)
-        self.assertEqual(js.count("data-part="), 16 + 2)                                                                                        # emplacements fixes (V72 : deux de plus, « Qui est piégé ? ») : la page ne saute pas pendant les lectures
+        self.assertEqual(js.count("data-part="), 16 + 4)                                                                                        # emplacements fixes (V72 : deux de plus, « Qui est piégé ? » ; V73 : deux de plus, vraies positions et squeeze) : la page ne saute pas pendant les lectures
 
     @unittest.skipUnless(shutil.which("node"), "node absent")
     def test_syntax(self):

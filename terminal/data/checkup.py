@@ -256,6 +256,13 @@ def gather(app, sym: str, wall: float | None = None) -> dict:
         fed = lm.map.fed if lm.map is not None else None
         add("flow", "liqmap", "Carte des liquidations", since(fed + H1) if fed else None, 3 * 3600, error=lm.state.get("error"))
 
+    hy = getattr(app, "hyper", None)
+    if hy is not None and hy.ctx.get(hy.coins.get(sym), 0) is not None:      # V73 : vraies positions (une paire absente d'Hyperliquid n'a rien à montrer)
+        x, n = hy.status(), len(hy.rows(hy.coins[sym]))
+        first = x["left"] > 0 or not x["read"]
+        add("flow", "hyper", "Vraies positions (Hyperliquid)", None if x["quiet"] is None or x["age"] is None else max(x["quiet"], x["age"]), 900, error=x["error"] or (x["boardError"] if not x["board"] else None) or x["feedError"],
+            busy=bool(first and x["read"] and not x["error"]), note=f"{n} positions" + (f", encore {x['left']} comptes à lire" if first and x["left"] else ""))
+
     # --- options, autres bourses, macro ---
     ext = svc.ext
     for group, name, parts in EXT if ext is not None else ():

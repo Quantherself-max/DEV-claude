@@ -1,7 +1,8 @@
-# Liq Terminal (V72)
+# Liq Terminal (V73)
 
 Un terminal **local**, qui tourne uniquement sur ton PC. Il rassemble :
 
+- **Les vraies positions ouvertes sur Hyperliquid, et les prix où elles sautent** (V73) : dans la page Quant, à quel prix acheteurs et vendeurs à levier sont entrés, combien de millions sont coincés en perte, où leurs stops et leurs liquidations se déclenchent, et de quel côté un squeeze serait le plus facile (voir « V73 » plus bas).
 - **Des idées de trade de 3 jours à 2 semaines, reçues même si le terminal était fermé** (V72) : 3 à 5 par mois, avec deux objectifs atteignables, une image qui explique pourquoi et comment, et une mesure sans tricher. Aussi : murs d'achat et de vente lisibles sur le graphique, « Qui est piégé ? » dans la page Quant, VWAP du trimestre avec des étoiles d'importance, volume profiles plus précis (voir « V72 » plus bas).
 - **Le flux d'options, lu échange par échange** (V71) : une page **Options** pour voir de quel côté penchent les paris, qui mise gros et sur quoi, où les options freinent ou accélèrent vraiment le prix, jusqu'où le Bitcoin peut aller et avec quelles chances, corrigées par ce qui est arrivé depuis 2021 (voir « V71 » plus bas).
 - **Tout l'historique du Bitcoin, et chaque chiffre vérifié** (V70) : le Bitcoin depuis juillet 2010 sur le graphique et dans les profils de volume, livré avec le terminal (rien à télécharger) ; trois fois moins de mémoire ; un seul calcul de profil partout, celui de TradingView ; un contrôle permanent des données, qui répare ce qui manque (voir « V70 » plus bas).
@@ -126,6 +127,32 @@ Six pages, toujours dans la barre du haut (en bas de l'écran sur un téléphone
 - **Terminal fermé, rien ne part.** Pour recevoir les idées à l'heure où elles naissent, il doit tourner en continu : voir `serveur/GUIDE.md`.
 - **Au choix** (Réglages, « Ce que tu reçois ») : les bilans macro de la semaine et du mois en image, les gros paris d'options, et les alertes de zones, de poches balayées et d'annonces. Tout cela est coupé au départ.
 - **Tu peux écrire au bot** : `/etat`, `/idees`, `/aide`.
+
+## V73 : les vraies positions ouvertes sur Hyperliquid
+
+Page **Quant**, section « Qui est piégé ? ». Hyperliquid est une grande bourse où tout est public : la taille, le prix d'entrée, le prix de liquidation et les ordres stop de chaque compte se lisent sans clé.
+
+### Ce que tu vois
+- **Vraies positions sur Hyperliquid** : à gauche les vendeurs, à droite les acheteurs, chacun à son prix d'entrée. Vif : en perte au prix du moment, donc coincés. Pâle : en gain. Boutons 24 h, 3 j, 7 j, 30 j ou toutes les positions. À droite, sur le même axe des prix : combien de dollars sont fermés de force à chaque prix, par un stop ou une liquidation. Les deux bandes colorées sont les zones de squeeze.
+- **Short squeeze ou long squeeze ?** : la zone la plus proche de chaque côté, combien de positions y sautent, et trois signes par côté :
+  1. ce côté a nettement plus de positions à faire sauter que l'autre à moins de 5 % du prix (une fois et demie au moins) ;
+  2. au moins 60 % de sa taille perd sur Hyperliquid ;
+  3. il est aussi piégé d'après l'estimation faite sur Binance (carte « Sur Binance, en ce moment », inchangée depuis la V72).
+- Un vendeur forcé de sortir rachète et pousse le prix vers le haut (short squeeze) ; un acheteur forcé de sortir revend (long squeeze).
+
+### Comment c'est lu
+- **D'abord les comptes chez qui ça bouge le plus** : le classement public de la bourse donne ce que chaque compte a gagné ou perdu depuis 24 heures (environ 40 Mo, une fois par jour au plus, lu au fil de l'eau sans être gardé en mémoire). Un compte sans position ne gagne et ne perd rien : sur 1 162 comptes à zéro lus le 25 décembre 2026, un seul avait une position. La lecture s'arrête quand 400 comptes de plus apportent moins de 0,4 % des positions du marché.
+- **Ensuite, seulement ceux qui bougent** : le direct des transactions nomme l'acheteur et le vendeur ; un compte est relu quand il vient d'échanger assez pour changer sa position. Une position qui n'a pas bougé est relue toutes les 3 heures, et n'est plus montrée après 4 heures sans lecture.
+- **Les stops** : lus pour les 200 plus grosses positions, toutes les deux heures (cette lecture coûte dix fois plus cher). Pour les autres, seul le prix de liquidation compte.
+- **Limites de la bourse respectées** : 800 points par minute au plus, sur 1 200 permis ; une minute de pause et un rythme plus lent si elle dit « trop de demandes ». La lecture commence une fois le terminal ouvert, et reprend où elle en était au démarrage suivant (`hyper/comptes.json.gz` dans le dossier de données). Aucune adresse de compte n'est affichée.
+
+### À savoir
+- **La part lue est écrite sous le graphique** : les positions trouvées, comparées au total publié par la bourse. Ce total additionne les acheteurs et les vendeurs ; chaque côté est donc comparé à sa moitié. Les petits comptes ne sont pas tous lus.
+- **La date d'entrée est retrouvée, pas lue** : la bourse publie le funding payé depuis l'ouverture ; en remontant heure par heure on retrouve quand la position a été prise. Essai sur le vrai funding de deux mois (24 000 positions fabriquées, BTC et ETH) : bonne période 97 à 99 fois sur 100, environ 74 fois sur 100 quand la position a été réduite en route (elle paraît alors plus vieille). Vérifié aussi sur 28 vraies positions BTC, comparées à leurs vraies transactions le 25 décembre 2026 : 27 dans la bonne période. « Toutes » n'a pas besoin de cette date.
+- **C'est Hyperliquid, pas tout le marché** : une partie seulement des positions à levier. L'estimation sur Binance reste là pour comparer.
+- **Rien n'est conclu trop tôt** : tant que la moitié des positions de chaque côté n'a pas été lue (mesuré le 25 décembre 2026 : deux à trois minutes pour le Bitcoin, trois à cinq pour SOL et PUMP ; environ les trois quarts des positions au bout d'un quart d'heure), la carte montre seulement où en est la lecture.
+- **Une zone dit où le mouvement peut s'emballer si le prix y va, pas qu'il ira.** Les trois signes sont un repère de lecture : ils n'ont pas pu être mesurés sur le passé, faute d'historique de ces positions.
+- `TERMINAL_HYPER=0` dans `.env` coupe cette lecture.
 
 ## Ce qui est nouveau en V72 : des idées à ton rythme, un graphique lisible, et qui est piégé
 

@@ -129,6 +129,7 @@ class Config:
     etf_key: str = ""                    # V65 : clé de l'API SoSoValue (facultative ; reste dans .env, jamais synchronisée)
     options_days: int = 30               # V71 : jours d'échanges d'options lus dans les archives de Deribit (0 : seulement le direct)
     options_ibit: bool = True            # V71 : options sur l'ETF Bitcoin de BlackRock (Cboe, différé de 15 minutes)
+    hyper_on: bool = True                # V73 : vraies positions ouvertes sur Hyperliquid (page Quant, « Qui est piégé ? ») : lecture publique, sans clé
     whale_usd: float = 1_000_000.0       # V51 : notionnel minimal d'un ordre d'options pour être une baleine (dollars)
     sizeflow_days: int = 14               # V39 : jours de transactions du marche SPOT (flux par taille d'ordre) ; et jours recents du perpetuel dont l'archive est relue une fois pour ce flux ; 0 = spot desactive
     sizeflow_history_days: int = 90       # V40.1 : historique a l'heure du flux par taille (archives relues une fois, quelques Ko gardes par jour) ; 0 = coupe
@@ -230,6 +231,7 @@ def load_config(env_path: Path | None = None) -> Config:
     c.whales_on = g("TERMINAL_OPTION_WHALES", "1").lower() not in ("0", "false", "non", "no")
     c.options_days = int(max(0, min(760, num("TERMINAL_OPTIONS_DAYS", c.options_days))))
     c.options_ibit = g("TERMINAL_OPTIONS_IBIT", "1").lower() not in ("0", "false", "non", "no")
+    c.hyper_on = g("TERMINAL_HYPER", "1").lower() not in ("0", "false", "non", "no")
     c.etf_on = g("TERMINAL_ETF", "1").lower() not in ("0", "false", "non", "no")
     c.etf_key = g("TERMINAL_SOSOVALUE_API_KEY", "").strip()
     try:

@@ -41,8 +41,8 @@ from updater import Updater, UpdateError
 
 mimetypes.add_type("font/woff2", ".woff2")                       # V69 : police de la page (inconnue des vieux Python)
 WEB = Path(__file__).resolve().parent / "web"
-VERSION = "72"                                                   # V68 : lu tel quel par updater.py (ce numero decide de la mise a jour) : garder cette forme, et l'augmenter a chaque version
-API_LEVEL = 72                                                   # adresses /api que les pages web de cette version attendent (la page compare)
+VERSION = "73"                                                   # V68 : lu tel quel par updater.py (ce numero decide de la mise a jour) : garder cette forme, et l'augmenter a chaque version
+API_LEVEL = 73                                                   # adresses /api que les pages web de cette version attendent (la page compare)
 READY_S, SCREEN_S = 120, 600                                     # V72 : les autres paires restent prêtes (recalculées toutes les 2 minutes) tant qu'une page a été ouverte dans les 10 dernières minutes
 OPENING_S = 90                                                   # V72 : à l'ouverture, les gros calculs laissent passer les prix, le graphique et les idées, ce temps au plus
 CODE_SKIP = {"data_local", "__pycache__", "tests", "serveur", ".update", ".git", "node_modules"}
@@ -321,6 +321,14 @@ def default_options(cfg, service):
     return view
 
 
+def default_hyper(cfg, service):
+    """V73 : vraies positions ouvertes sur Hyperliquid (ingest/hyper.py). Données réelles seulement : None en mode simulé."""
+    if cfg.source != "binance" or not getattr(cfg, "hyper_on", True):
+        return None
+    from ingest.hyper import Hyper
+    return Hyper(cfg.data_dir, cfg.symbols, now=lambda: service.source.now_ms() / 1000)
+
+
 def default_radar(cfg, service):
     """V72 : radar des idées de trade (ingest/radar.py) : 31 cryptos lues à chaque clôture de 4 heures, rattrapées au démarrage. Il tourne même quand les
     idées sont coupées (la page Quant montre ses vagues). Données réelles seulement : None en mode simulé."""
@@ -445,6 +453,8 @@ class App:
             old_options.f.stop()                                 # V71 : enregistre avant que le nouveau relise les fichiers
         if old_radar:
             old_radar.stop()
+        if getattr(self, "hyper", None):
+            self.hyper.stop()                                    # V73 : enregistre ce qui est lu, avant que le nouveau relise le fichier
         source, service, alerts, notifier, feed, flow = build_parts(cfg, self.make_source, self.make_feed, self.make_hub)
         self.flow = flow
         self.cex = default_cex(cfg, source, service, feed)
@@ -468,6 +478,11 @@ class App:
                 self.radar.on_judged = lambda born: self.wake.set() if born else None      # une idée vient de naître : le passage suivant est tout de suite
         except Exception as e:
             service.errors["radar des idées"] = f"{type(e).__name__}: {str(e)[:160]}"
+        self.hyper, self._dated = None, {}
+        try:                                                      # V73 : et pour les vraies positions d'Hyperliquid
+            self.hyper = default_hyper(cfg, service)
+        except Exception as e:
+            service.errors["Hyperliquid"] = f"{type(e).__name__}: {str(e)[:160]}"
         self.quant = default_quant(cfg, source, service, feed, flow, self.cex, self.options)
         self.longs = default_longs(cfg, source, service)          # V70 : toute la vie de chaque paire, livrée avec le terminal
         from data.longhist import LongKeeper
@@ -529,6 +544,8 @@ class App:
                 self.radar.start()
             if self.quant:
                 self.quant.start()
+            if self.hyper:
+                self.hyper.start()
             self.keeper.start()
         self._bot_restart()
 
@@ -805,7 +822,7 @@ class App:
         while self._opening():
             if self.stop.wait(0.25):
                 return
-        for x in (*self.trades.values(), *self.liqmaps.values()):
+        for x in (*self.trades.values(), *self.liqmaps.values(), *([self.hyper] if self.hyper else [])):
             x.start()                                                # sans effet si déjà lancé (paires changées entre-temps)
 
     def shutdown(self):
@@ -833,6 +850,8 @@ class App:
             self.options.f.stop()
         if getattr(self, "radar", None):
             self.radar.stop()
+        if getattr(self, "hyper", None):
+            self.hyper.stop()
         self.keeper.stop()
         if self.tgchat:
             self.tgchat.close()
@@ -1207,6 +1226,31 @@ class App:
         out = s.page(self.service.last_price(sym))
         rep = reports_mod.load(self.service.report_dirs, "ALL", "piege")
         return {**out, "symbol": sym, "after": {k: rep.get(k) for k in ("rows", "coins", "period", "lever")} if rep else None}
+
+    def hyper_page(self, sym: str, window: str = "") -> dict:
+        """V73 : les vraies positions ouvertes sur Hyperliquid (engine/coinces.py) : entrées encore ouvertes, coincées ou en gain, prix où elles sont
+        fermées de force, et si l'estimation faite sur Binance (trap_page) voit les mêmes piégés."""
+        h = self.hyper
+        if h is None or sym not in h.coins:
+            why = "lecture coupée (TERMINAL_HYPER=0)" if not getattr(self.cfg, "hyper_on", True) else self.service.errors.get("Hyperliquid") or \
+                ("données simulées : pas de vraies positions" if self.cfg.source != "binance" else f"paire non suivie : {sym}")
+            return {"ready": False, "symbol": sym, "why": why, "off": True}
+        from engine import coinces
+        coin, st = h.coins[sym], h.status()
+        if coin in h.ctx and h.ctx[coin] is None:
+            return {"ready": False, "symbol": sym, "why": f"{coin} n'est pas cotée sur Hyperliquid", "off": True}
+        ctx, rates, now = h.ctx.get(coin), h.rates.get(coin) or {}, self.source.now_ms()
+        key = (now // 3_600_000, len(rates), max(rates, default=0))
+        kept = self._dated.get(sym)
+        if kept is None or kept[0] != key:
+            from ingest.hyper import RATE_DAYS
+            with h.lock:
+                rates = dict(rates)
+            kept = self._dated[sym] = (key, coinces.Dates(rates, self.service.hours(sym, now - (RATE_DAYS + 2) * 86_400_000)))
+        out = coinces.read(h.rows(coin), h.mark(coin) or self.service.last_price(sym), ctx[1] if ctx else None, kept[1], window, self.trap_page(sym))
+        if not out["ready"] and not h.threads:                            # il démarre le dernier, pour ne pas ralentir l'ouverture
+            out["why"] = "la lecture commence dans un instant, quand le terminal a fini de s'ouvrir"
+        return {**out, "symbol": sym, "status": st}
 
     def lever_view(self, sym: str, snap: dict | None = None) -> dict:
         """V56 : le LEVIER des perpétuels, mesuré : intérêt ouvert (et son rang sur 30 jours), financement, part des comptes longs (Binance),
@@ -2147,6 +2191,8 @@ def make_handler(app: App):
                     return self._json(app.quant_page((q.get("symbol") or [app.cfg.symbols[0]])[0].upper(), wmin))
                 if u.path == "/api/piege":                           # V72 : « Qui est piégé ? » (page Quant)
                     return self._json(_slim(app.trap_page((q.get("symbol") or [app.cfg.symbols[0]])[0].upper())))
+                if u.path == "/api/hyper":                           # V73 : vraies positions sur Hyperliquid (page Quant)
+                    return self._json(_slim(app.hyper_page((q.get("symbol") or [app.cfg.symbols[0]])[0].upper(), (q.get("w") or [""])[0])))
                 if u.path == "/api/etf":                             # V65 : flux des ETF (onglet Quant)
                     return self._json(app.etf_page())
                 if u.path == "/api/options":                         # V71 : page Options (flux d'options du Bitcoin)
