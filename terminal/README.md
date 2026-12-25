@@ -1,7 +1,8 @@
-# Liq Terminal (V71)
+# Liq Terminal (V72)
 
 Un terminal **local**, qui tourne uniquement sur ton PC. Il rassemble :
 
+- **Des idées de trade de 3 jours à 2 semaines, reçues même si le terminal était fermé** (V72) : 3 à 5 par mois, avec deux objectifs atteignables, une image qui explique pourquoi et comment, et une mesure sans tricher. Aussi : murs d'achat et de vente lisibles sur le graphique, « Qui est piégé ? » dans la page Quant, VWAP du trimestre avec des étoiles d'importance, volume profiles plus précis (voir « V72 » plus bas).
 - **Le flux d'options, lu échange par échange** (V71) : une page **Options** pour voir de quel côté penchent les paris, qui mise gros et sur quoi, où les options freinent ou accélèrent vraiment le prix, jusqu'où le Bitcoin peut aller et avec quelles chances, corrigées par ce qui est arrivé depuis 2021 (voir « V71 » plus bas).
 - **Tout l'historique du Bitcoin, et chaque chiffre vérifié** (V70) : le Bitcoin depuis juillet 2010 sur le graphique et dans les profils de volume, livré avec le terminal (rien à télécharger) ; trois fois moins de mémoire ; un seul calcul de profil partout, celui de TradingView ; un contrôle permanent des données, qui répare ce qui manque (voir « V70 » plus bas).
 - **Un terminal redessiné** (V69) : cinq pages au lieu de huit écrans et de huit onglets de texte, un graphique rangé comme TradingView, 56 outils de dessin, une échelle de prix qui se recale toute seule quand tu changes de paire, des pages Quant, Macro, Idées et Backtest lues en images, et les bilans macro sur Telegram en une seule image (voir « V69 » plus bas).
@@ -16,7 +17,6 @@ Un terminal **local**, qui tourne uniquement sur ton PC. Il rassemble :
 - **Positions longue et courte dans les dessins** (V60) : objectif et stop avec leur couleur chacun, ratio, quantité et dollars pour le montant risqué, et le résultat sur les bougies (voir « V60 » plus bas).
 - **La vue TPO comme celle de TradingView** (V59) : un seul graphique avec le prix en ligne, un profil par séance (POC prolongé, zone de valeur, première heure, ouverture et clôture), les VWAP glissants 7 et 30 jours en escalier, et la fusion des séances (voir « V59 » plus bas).
 - **Des outils de dessin sur le graphique, comme TradingView** (V58) : ligne de tendance, demi-droite, lignes horizontales et verticales, rectangle et texte ; couleur, épaisseur, style, remplissage, texte sur chaque dessin, verrou et aimant ; gardés par symbole avec tes réglages (voir « V58 » plus bas).
-- **Un assistant qui lit tout le terminal, dans son propre onglet** (V52) : pose une question, Claude va lui-même chercher les données utiles dans le terminal (niveaux, profils, Quant, options et baleines, liquidations, idées, macro) avant de répondre (voir « V52 » plus bas).
 - **Les baleines des options et les positions ouvertes sur 24 heures, dans un onglet Quant rangé** (V51) : chaque gros ordre d'options BTC avec sa stratégie, sa prime et son sens ; les options où les positions s'ouvrent et se ferment ; l'onglet en rubriques fixes (voir « V51 » plus bas).
 - **Des profils de volume plus longs, et le delta à chaque prix** (V50) : trimestre, mois précédent, année, année précédente et tout l'historique, chacun avec une colonne delta en face (voir « V50 » plus bas).
 - **Un onglet Quant plus clair, et le comptant comparé aux perpétuels** (V48) : synthèse en tête, cinq rubriques, explications repliées, graphique des achats du comptant contre ceux des perpétuels sur 24 et 48 heures (voir « V48 » plus bas).
@@ -33,8 +33,8 @@ Un terminal **local**, qui tourne uniquement sur ton PC. Il rassemble :
 - **Le funding sous le graphique et tes propres onglets de graphiques** (V35) : élément « Funding » (barres, % par 8 heures ou par an, estimation de la période en cours) et bouton « ＋ » pour ajouter des graphiques vierges que tu construis à ta façon (voir « V35 » plus bas).
 - **Fusionner et déplier les profils TPO, comme sur Exocharts** (V34) : plusieurs séances de suite en un seul profil (POC, zone de valeur, single prints et volume recalculés), et chaque tranche dans sa propre colonne pour lire le trajet du prix (voir « V34 » plus bas).
 - **Plus d'historique sur le graphique** (V33) : tout l'historique en journalier (depuis 2019 pour le BTC), 1 500 bougies dans les autres unités de temps (avant : 400) ; VWAP, intérêt ouvert et delta suivent sur toute la largeur ; l'intérêt ouvert remonte maintenant jusqu'à décembre 2021 (voir « V33 » plus bas).
-- **Seulement les divergences prix / intérêt ouvert / CVD, en journalier, 4 heures et 1 heure** (V32, voir « V32 » plus bas).
-- **Nouvelle stratégie d'idées de trade : prix, intérêt ouvert et CVD lus sur la liquidité et les VWAP** (V31) : l'ancienne note de confluence est remplacée ; 8 combinaisons, une réaction pour chacune, mesurée sur SOL, BTC et ETH depuis 2022 (voir « V31 » plus bas).
+- **Seulement les divergences prix / intérêt ouvert / CVD, en journalier, 4 heures et 1 heure** (V32, voir « V32 » plus bas ; règle remplacée en V72).
+- **Nouvelle stratégie d'idées de trade : prix, intérêt ouvert et CVD lus sur la liquidité et les VWAP** (V31) : l'ancienne note de confluence est remplacée ; 8 combinaisons, une réaction pour chacune, mesurée sur SOL, BTC et ETH depuis 2022 (voir « V31 » plus bas ; règle remplacée en V72).
 - **Intérêt ouvert en bougies et delta en barres sous le graphique, TPO épuré, panneau de droite réservé aux idées de trade** (V30, voir « V30 » plus bas).
 - **La heatmap et la carte des liquidations sur tout le graphique, même en 4 heures** (V29) : la heatmap du carnet garde 6 mois en mémoire et, avant tes propres photos, reprend les archives publiques de Binance ; nouvelle **carte des liquidations** estimée sur 6 mois (BTC et SOL), comme celles des sites spécialisés (voir « V29 » plus bas).
 - **Un Desk sans bruit, à la carte** (V28) : un onglet par instrument (BTC, SOL) et un onglet « BTC + SOL » pour les setups qui vont ensemble ; un graphique à **éléments** (rien n'est dessiné sans avoir été choisi dans « ＋ Éléments », chaque élément listé dans la légende du graphique avec un œil et une croix) ; une vue **Vierge** à construire soi-même ; une **heatmap du carnet d'ordres BTC** (Binance, OKX, Bybit, Coinbase) ; et des confluences **notées sur 14**, dessinées seulement à partir de **9/14** (voir « V28 » plus bas).
@@ -43,32 +43,31 @@ Un terminal **local**, qui tourne uniquement sur ton PC. Il rassemble :
 - **Ta stratégie, mesurée** (V7, onglet **Stratégie** et rapport « ta stratégie » dans la page **Backtest**) : rebonds / clôtures sur VWAP et VWAP ancrés de la semaine et du mois, position face à la VAL / VAH du volume profile, poches de liquidité en objectif, 1 à 2 jours. Testée en 252 variantes sur 13 ans de BTC, avec recherche de couverture (voir « V7 » plus bas).
 - **Gamma des options BTC, croisé avec les VWAP** (V26) : mur de calls, mur de puts, bascule du gamma et strikes chargés, calculés sur le carnet public de Deribit, dessinés sur le graphique BTC avec leurs confluences avec les VWAP et VWAP ancrés ; et chaque trait d'idée se masque ou se réaffiche, un par un (voir « V26 » plus bas).
 - **Idées envoyées figées et datées sur le graphique** (V25.3) : chaque idée partie sur Telegram est dessinée à ses niveaux d'envoi (ils ne bougent plus), à partir de la bougie où elle est partie (« vente envoyée ici · 12/10 11:36 ») ; chaque configuration du moment dit « envoyée le … » ou « pas envoyée : » et la raison exacte (voir « V25.3 » plus bas).
-- **Idées de couverture** (V25.2) : une idée dans l'autre sens peut arriver pendant une idée en cours, sur la même paire ou sur l'autre ; elle la **couvre sans l'annuler** (message « 🛡 COUVERTURE » avec l'idée en cours, son gain ou sa perte du moment, et comment les niveaux des deux idées se gênent). Plus de délai de 24 heures ni d'« idée exceptionnelle » (voir « V25.2 » plus bas).
+- **Idées de couverture** (V25.2) : une idée dans l'autre sens peut arriver pendant une idée en cours, sur la même paire ou sur l'autre ; elle la **couvre sans l'annuler** (message « 🛡 COUVERTURE » avec l'idée en cours, son gain ou sa perte du moment, et comment les niveaux des deux idées se gênent). Plus de délai de 24 heures ni d'« idée exceptionnelle » (voir « V25.2 » plus bas ; depuis la V72, les idées ouvertes vont toutes dans le même sens).
 - **Macro de la semaine et du mois** (V25, réunies sur la page **Macro** en V27) : vision d'ensemble (régime, Fed, consensus, annonces à venir) et analyse mensuelle (projections, communiqué annoté, scénarios, rapports des banques) (voir « V25 » plus bas).
-- **Gros ordres et absorptions lisibles** (V24.1) : les gros ordres agressifs deviennent des **bulles vertes (achats) et rouges (ventes) dessinées derrière les bougies**, qui restent toujours entières ; les absorptions en direct deviennent des **murs** (trait horizontal au prix) ; seuls les 3 plus gros montants sont écrits (réglable), le reste au survol (voir « V24.1 » plus bas).
+- **Gros ordres et absorptions lisibles** (V24.1) : les gros ordres agressifs deviennent des **bulles vertes (achats) et rouges (ventes) dessinées derrière les bougies**, qui restent toujours entières ; les absorptions en direct deviennent des **murs** (trait horizontal au prix) ; seuls les 3 plus gros montants sont écrits (réglable), le reste au survol (voir « V24.1 » plus bas ; bulles, murs et absorptions refaits en V72).
 - **Un historique qui explique chaque idée** (V24, page **Historique**) : pour chaque idée envoyée, un **graphique du trajet du prix** (entrée, stop, objectifs, zone, moments clés), le récit en clair (pourquoi le terminal l'a proposée, le plan, ce qui s'est passé heure par heure, le résultat expliqué, le meilleur et le pire moment, ce que le prix a fait ensuite), les résultats **par catégorie** (paire, sens, qualité, tendance, mois), ce que le backtest **attendait** face à ce qui est **arrivé**, et les résultats **en dollars** selon la somme que tu risques par idée (voir « V24 » plus bas).
 - **Calculs au prix près, sur chaque transaction** (V23) : le terminal télécharge **chaque transaction** de Binance des derniers jours (15 depuis la V70, 62 avant ; archives publiques, puis le flux en direct) : profils de volume, POC, VAH, VAL, nœuds, profil de séance, volume et delta du TPO, prix le plus échangé des zones et POC vierges sont calculés sur ce qui s'est **réellement échangé à chaque prix**, plus déduits des bougies ; le **VWAP** est exact (volume en dollars) et suit les bougies de 5 minutes en 5 et 15 minutes (voir « V23 » plus bas).
 - **Toutes les mesures refaites sur l'historique Binance** (V22) : SOL a enfin **ses propres mesures** (idées du terminal, ta stratégie VWAP, VWAP ancrés, poches, squeezes avec l'intérêt ouvert réel, TPO, absorptions), calculées sur le **perpétuel SOL** depuis septembre 2020 avec le **vrai volume acheteur agressif** ; le BTC est vérifié sur deux historiques (13 ans de Bitstamp et le perpétuel Binance depuis 2020), qui disent la même chose (voir « V22 » plus bas).
-- **Absorptions avec le delta** (V21) : sur le graphique principal, chaque bougie dont le delta (volume acheteur agressif − vendeur agressif, donnée réelle de Binance) va fortement CONTRE son sens est marquée (vendeurs absorbés : triangle vert ; acheteurs absorbés : triangle rouge), et en direct le terminal repère au prix près les gros volumes agressifs absorbés sans que le prix passe au travers (cercles, et repère dans le carnet). Le terminal **mesure lui-même** sur ton historique Binance si ces absorptions annoncent la suite (voir « V21 » plus bas).
+- **Absorptions avec le delta** (V21) : sur le graphique principal, chaque bougie dont le delta (volume acheteur agressif − vendeur agressif, donnée réelle de Binance) va fortement CONTRE son sens est marquée (vendeurs absorbés : triangle vert ; acheteurs absorbés : triangle rouge), et en direct le terminal repère au prix près les gros volumes agressifs absorbés sans que le prix passe au travers (cercles, et repère dans le carnet). Le terminal **mesure lui-même** sur ton historique Binance si ces absorptions annoncent la suite (voir « V21 » plus bas ; règle refaite en V72, qui retire les absorptions « en direct »).
 - **TPO de la semaine et du mois** (V20) : la vue **▥ TPO** affiche maintenant les profils de marché **du mois** (une lettre par jour) et **de la semaine** (lundi 00 h UTC, une lettre par tranche de 4 heures, « première heure » = le lundi), et leurs **single prints** sont tracées en priorité sur les graphiques et dans les confluences ; mesure sur **14 ans de bitcoin** de ce qu'elles valent vraiment (voir « V20 » plus bas).
 - **TPO complet et mesuré, profils de volume et zones plus précis** (V19) : vue **▥ TPO** refaite (zoom, séances plus anciennes, volume et delta à chaque prix, première heure et objectifs, type de journée, profil composite et ses zones fortes et faibles, POC vierges) avec ce que **10 ans de bitcoin** disent de chaque repère ; profils de volume répartis selon le trajet des bougies, nœuds de volume, POC évolutif ; zones de confluence avec **prix clé**, cœur et prix le plus échangé ; carnet d'ordres presque transparent (voir « V19 » plus bas).
-- **Bilan macro de la semaine** (V18) : page **Macro** (section « Tableau de bord de la semaine » et annonces). Chaque semaine : les annonces avec consensus, chiffre précédent et **chiffre publié** (base officielle de la Fed de Saint-Louis), la réaction mesurée des marchés, un tableau de bord par thème (inflation, emploi, croissance, Fed et taux, dollar, liquidité, crédit, énergie), les marchés et la crypto de la semaine, **ce que cela engendre**, une **mesure** de ce qui a vraiment compté pour le bitcoin, la semaine prochaine, et un commentaire facultatif de Claude (voir « V18 » plus bas).
+- **Bilan macro de la semaine** (V18) : page **Macro** (section « Tableau de bord de la semaine » et annonces). Chaque semaine : les annonces avec consensus, chiffre précédent et **chiffre publié** (base officielle de la Fed de Saint-Louis), la réaction mesurée des marchés, un tableau de bord par thème (inflation, emploi, croissance, Fed et taux, dollar, liquidité, crédit, énergie), les marchés et la crypto de la semaine, **ce que cela engendre**, une **mesure** de ce qui a vraiment compté pour le bitcoin, et la semaine prochaine (voir « V18 » plus bas).
 - **TPO et profils jour / semaine / mois** (V17) : bouton **▥ TPO** du Desk (profils de marché des séances d'1 jour, de 4 heures et d'1 heure, avec **single prints** et **poor high / poor low**), ces mêmes marques sur les graphiques et dans les confluences, et les **profils de volume de la semaine et du mois** à côté de celui du jour (voir « V17 » plus bas).
 - **Plusieurs unités de temps à la fois** (V16) : bouton **⊞ Multi-unités** du Desk, 2 à 5 graphiques du même actif côte à côte (5 min, 15 min, 1 h, 4 h, 1 jour au choix pour chacun), bougie en direct, VWAP, profil de la séance, niveaux clés, **réticule synchronisé** et ligne d'**alignement** des unités (voir « V16 » plus bas).
 - **Écran d'order flow** (V15) : style « nuit » (fond noir, bougies bleues et blanches, prix en bleu avec le décompte dessous), **profil de volume de la séance collé à l'échelle des prix** (part des acheteurs et des vendeurs, POC / VAH / VAL, plus haut et bas de séance, clôture de la veille), VWAP du jour à ±1 écart-type, **carnet d'ordres en direct aligné sur les prix** (taille en attente, nombre d'ordres, volume échangé à chaque prix), **gros ordres exécutés** (bulles depuis V24.1), vitesse du ruban et latence (voir « V15 » plus bas).
 - **Poches de liquidité classées par importance** (V14) : chaque poche (estimée par l'intérêt ouvert ou visible dans le prix) affiche son **âge** (formée il y a…), un **score d'importance sur 100** (taille + confluences autour + fraîcheur) et son **rang** de son côté (N°1, N°2…), le même en 15 minutes, 1 heure ou 4 heures. Les poids viennent d'une **mesure sur 12 ans de BTC** (rapport « poches » dans la page **Backtest**, voir « V14 » plus bas).
-- **Historique et sens de tes trades** (V13) : page **Historique** (chaque idée et alerte envoyée avec son résultat, la lecture du terminal jour après jour et ce que le prix a fait ensuite), les **idées dans l'autre sens envoyées en couverture** (règle refaite en V25.2), et le **biais du terminal** affiché partout (voir « V25.2 », « V13.1 » et « V13 » plus bas).
-- **Discuter avec Claude** (V12) : pose tes questions sur Telegram (au même bot) ou dans l'onglet **Discussion** (« pourquoi le BTC a perdu 2 % ? ») ; Claude répond avec toutes les données du terminal à cet instant et l'actualité du web (voir « V12 » plus bas).
-- **Mise à jour automatique** (V11) : une nouvelle version publiée sur GitHub est vérifiée, sauvegardée et installée toute seule ; le terminal redémarre dans la même fenêtre et la page se recharge. Rien à configurer : le dépôt est public (Réglages → 6 pour suivre l'état, voir « V11 » plus bas).
+- **Historique et sens de tes trades** (V13) : page **Historique** (chaque idée et alerte envoyée avec son résultat, la lecture du terminal jour après jour et ce que le prix a fait ensuite), les **idées dans l'autre sens envoyées en couverture** (règle refaite en V25.2, puis en V72), et le **biais du terminal** affiché partout (voir « V25.2 », « V13.1 » et « V13 » plus bas).
+- **Mise à jour automatique** (V11) : une nouvelle version publiée sur GitHub est vérifiée, sauvegardée et installée toute seule ; le terminal redémarre dans la même fenêtre et la page se recharge. Rien à configurer : le dépôt est public (Réglages → Mises à jour pour suivre l'état, voir « V11 » plus bas).
 - **Où est l'argent, l'or, et les squeezes** (V10) : carte du capital (bitcoin, ETH, altcoins, stablecoins, or) et rotation, asymétrie bitcoin / or, **delta, divergences flux / prix / volume et short / long squeezes** (lecture en direct à la Velo dans la Lecture, mesure sur 12 ans), décompte de bougie sous le prix comme sur TradingView (voir « V10 » plus bas).
 - **Un écran de lecture épuré et de nouvelles données** (V9) : onglet **Lecture** (l'essentiel en une page, chaque ligne avec son niveau de preuve), dérivés multi-bourses (options, volatilité implicite, base, financement, Open Interest), données en chaîne et macro libres, et un **laboratoire d'indicateurs** qui mesure ce que vaut chaque indicateur (voir « V9 » plus bas).
 - **Les VWAP ancrés sur un mouvement d'au moins 5 %** (V8, onglet **Stratégie** et rapport « VWAP ancrés sur un mouvement » dans la page **Backtest**) : VWAP ancré sur le sommet de la baisse (résistance) et sur le creux (support), réaction du prix mesurée sur 13 ans de BTC (voir « V8 » plus bas).
-- **Des idées de trade rares, envoyées sur Telegram** (V5) : achat ou vente sur une zone où plusieurs niveaux importants (VWAP, VWAP ancrés, profils de volume, de l'heure à l'année) et des poches de liquidités se superposent, avec entrée, stop, deux objectifs, probabilités et une explication complète sans abréviation. Cinq idées par semaine au maximum, réglable (voir « V5 » plus bas).
+- **Des idées de trade rares, envoyées sur Telegram** (V5) : achat ou vente sur une zone où plusieurs niveaux importants (VWAP, VWAP ancrés, profils de volume, de l'heure à l'année) et des poches de liquidités se superposent, avec entrée, stop, deux objectifs, probabilités et une explication complète sans abréviation. (voir « V5 » plus bas ; règle remplacée en V31, puis en V72).
 - **Une analyse sur l'historique le plus long possible** (depuis septembre 2019 quand la paire existait).
 - **Le prix en temps réel.** Prix et bougie en cours bougent à chaque transaction Binance.
 
 > Estimations et statistiques historiques, à titre informatif : ce n'est pas un conseil financier.
-> Les poches de liquidation sont un **proxy** (sauf les bulles « réelles »). La règle « aimant » est une **hypothèse non validée**.
+> Les poches de liquidation sont une **estimation** (sauf les liquidations réelles, affichées comme telles).
 
 ## Démarrage en 3 étapes
 
@@ -89,7 +88,7 @@ Un terminal **local**, qui tourne uniquement sur ton PC. Il rassemble :
      - Crée un bot avec @BotFather et colle son token.
      - Envoie « bonjour » à ton bot, puis clique « Trouver mon chat id ».
      - Clique « Envoyer un message de test ».
-   - **Ce que tu reçois** : idées de trade, bilan macro de la semaine, bilan du mois.
+   - **Ce que tu reçois** : les idées de trade seules (conseillé), ou aussi les alertes de zones et d'annonces ; en option, les bilans macro de la semaine et du mois et les gros paris d'options.
    - Clique **Enregistrer**. Le terminal applique les changements tout de suite, sans redémarrage.
 
 Si Binance est injoignable depuis ton PC, un bandeau rouge l'affiche avec un bouton « Tester la connexion ». Si tu choisis un jour le mode simulé, un bandeau orange te rappelle que les prix sont fictifs.
@@ -122,12 +121,117 @@ Six pages, toujours dans la barre du haut (en bas de l'écran sur un téléphone
 
 ## Alertes Telegram
 
-- **Nouvelle confluence.** Elle est envoyée si la zone a au moins *score minimum* sources (3 par défaut ; une poche AIMANT compte +1) et si elle est à moins de 6 ATR du prix. Ensuite, la même zone reste silencieuse pendant la pause choisie (6 h par défaut).
-- **Approche.** Elle est envoyée quand le prix arrive à 0,5 ATR d'une zone qualifiante.
-- **Poche balayée.** Elle est envoyée quand une poche qui représente au moins 15 % des liquidations estimées de son côté est touchée.
-- **Contenu du message.** Chaque message contient les probabilités : chance d'atteinte en 24 h et rebond comparé au hasard.
-- **Démarrage.** Au démarrage, le terminal envoie un seul résumé, sans rafale. Il envoie au maximum 6 alertes par heure.
-- **Condition.** Le terminal doit tourner, donc le PC doit être allumé.
+- **Les idées de trade.** 3 à 5 par mois, à tenir de 3 jours à 2 semaines : une image et une légende avec l'entrée, le stop, les deux objectifs, le pourquoi et les chances mesurées. Puis le suivi : objectif atteint, stop, fin du délai.
+- **Même si le terminal était fermé.** Au démarrage, il rejuge tout ce qu'il a manqué et t'envoie les idées encore prenables. Il le fait en général en moins d'une minute, avant son mot de démarrage.
+- **Terminal fermé, rien ne part.** Pour recevoir les idées à l'heure où elles naissent, il doit tourner en continu : voir `serveur/GUIDE.md`.
+- **Au choix** (Réglages, « Ce que tu reçois ») : les bilans macro de la semaine et du mois en image, les gros paris d'options, et les alertes de zones, de poches balayées et d'annonces. Tout cela est coupé au départ.
+- **Tu peux écrire au bot** : `/etat`, `/idees`, `/aide`.
+
+## Ce qui est nouveau en V72 : des idées à ton rythme, un graphique lisible, et qui est piégé
+
+### Les idées de trade : 3 jours à 2 semaines, avec des objectifs atteignables
+- **3 à 5 par mois**, jamais plus de deux par semaine ni de deux ouvertes à la fois, toujours dans le même sens. Avant, un trade avait un seul objectif, à 3 fois le risque : trop loin, trop long à tenir.
+- **Le plan** : stop à 1,5 fois l'amplitude quotidienne moyenne ; la moitié sort à l'objectif 1 (une fois le risque) et le stop remonte à l'entrée ; le reste sort à l'objectif 2 (deux fois le risque), sinon au prix du marché après 14 jours.
+- **Comment une idée naît** : à chaque clôture de 4 heures, le terminal lit 31 cryptos et cherche deux situations.
+
+| Situation | Ce qui se passe |
+|---|---|
+| **Acheteurs piégés** (vente) | Le prix casse son dernier creux, des positions se sont ouvertes depuis ce creux, les vendeurs pressés dominent, et les acheteurs paient encore pour rester. |
+| **Cassure portée** (achat) | Le prix casse son dernier sommet avec des acheteurs pressés. |
+
+- **Une crypto seule ne suffit pas** : il en faut au moins cinq dans la même situation en 72 heures. L'idée se prend alors sur le Bitcoin ou sur SOL si la paire réunit elle-même au moins quatre faits ; sur PUMP, seulement si PUMP donne le signal elle-même.
+- **Ce qui compte dans la note** : la foule (comptes acheteurs), le funding, l'intérêt ouvert, les achats nets, les VWAP (trimestre de la paire, semaine et mois du Bitcoin), la tendance du Bitcoin, la bourse américaine, la volatilité des options. **Ce qui est montré sans compter** (« à savoir ») :
+  - les flux des ETF : sur les idées passées depuis 2024, 61 gagnants sur 100 quand les flux des 5 dernières séances allaient dans le même sens (62 trades), 64 quand ils allaient contre (42 trades). Aucune différence ;
+  - le côté piégé : mesuré aussi, son effet est réel mais trop faible pour décider d'un trade ;
+  - les chances d'après les options et les annonces à venir : pas mesurés, faute d'un historique complet.
+
+### Telegram : rien ne se perd, même terminal fermé
+- **Au démarrage, le terminal rattrape tout** : il télécharge ce qu'il a manqué et rejuge chaque clôture passée, dans l'ordre, comme s'il avait été ouvert (jusqu'à 29 jours en arrière). Mêmes données, mêmes idées.
+- **Une idée née pendant la fermeture part tout de suite** si elle est encore prenable : moins de 3 jours, ni le stop ni l'objectif 1 touchés, prix encore proche de l'entrée. Si le prix est déjà parti dans le bon sens, elle part en **ordre au prix d'origine**, valable 7 jours après sa naissance. Sinon, un seul message dit ce que tu as manqué et pourquoi.
+- **Le message** : une image et une courte légende. L'image montre le graphique avec l'entrée, le stop, les deux objectifs et les VWAP, les faits un par un, la vague des 31 cryptos, les chances mesurées, et ce qu'il faut savoir en plus. La légende dit quoi faire, pourquoi, et combien risquer.
+- **Le suivi** : objectif 1, stop, objectif 2, fin des 14 jours. Ce qui s'est passé terminal éteint est retrouvé et daté.
+- **Telegram en panne** : les messages attendent sur le disque avec leur image et repartent dans l'ordre. Aucune idée ne part deux fois.
+- **Un seul mot de démarrage** : ce qui a été rattrapé, ce qui est en cours, où en sont les vagues.
+- **Commandes du bot** : `/etat`, `/idees`, `/aide`.
+
+### Ce que la règle a donné
+Mesuré avec les frais et le funding, sur les archives de Binance :
+
+| | Trades gagnants | Par trade | Période |
+|---|---|---|---|
+| **Sans tricher** : la règle réapprise chaque année sur le passé seulement | **59 sur 100** (55 à 64 selon la façon d'apprendre) | **+0,19 fois le risque** | 2023 à 2026 |
+| Règle finale, flattée : elle a été choisie en connaissant ces années | 69 sur 100 | +0,38 fois le risque | 2022 à 2026 |
+| Entrées au hasard, mêmes stops et objectifs | 49 sur 100 | −0,03 fois le risque | 2023 à 2026 |
+
+- **Les achats marchent mieux que les ventes** : 70 gagnants sur 100 contre 55 (37 et 103 trades : peu de cas).
+- **L'année la plus faible est 2024** : un trade gagnant sur deux, résultat presque nul (+2 % en risquant 1 % du capital par trade).
+- **Prise en retard**, une idée garde une partie de son avantage : 56 gagnants sur 100 après 12 heures, 53 après 24 heures, 50 après 3 jours.
+- La page **Backtest** montre les deux lectures, le hasard, chaque année, les frais doublés et les idées une par une. `tools/mesure_swing.py` refait tout le calcul.
+
+### Une ouverture bien plus rapide
+- **Le graphique s'affiche en 15 secondes.** Avant : 35 secondes à la réouverture, et une minute après trois jours éteint. Une idée née terminal éteint arrive sur Telegram en moins d'une demi-minute. Mesuré sur un banc qui rejoue les vraies données, avec le même dossier pour les deux versions et un réseau lent (0,3 seconde par réponse). Chez toi, cela dépend du processeur et de la connexion.
+- **Ce que tu attends passe d'abord** : la paire affichée, puis les idées. Les gros calculs (statistiques, transactions exactes, carte des liquidations) commencent ensuite.
+- **La page ne se fige plus** quelques secondes à chaque nouvelle heure : l'historique s'enregistre sans la faire attendre.
+- **Changer de paire ou d'unité de temps** prend entre 0,01 et 0,4 seconde sur le même banc (V71 : de 0,3 à 5 secondes). La statistique du jour, qui occupait le programme 31 secondes chaque matin, est deux à trois fois plus légère et laisse passer la page ; ses chiffres n'ont pas bougé.
+- **Un site muet ne retarde plus rien** : Coinbase injoignable coûtait 6 secondes par paire à chaque lecture.
+- **Limite de Binance** : à 80 % du nombre de demandes autorisé par minute, le terminal attend la minute suivante au lieu de se faire refuser.
+
+### Le carnet d'ordres, les murs, les gros ordres, les absorptions
+- **Une seule marque par endroit.** Avant, bulles, murs et absorptions de tailles et de couleurs différentes s'empilaient.
+- **Murs d'achat et de vente** : une étiquette verte ou rouge au prix exact, avec le montant (« Mur d'achat 7,5 M$ »). Un mur est un prix qui tient à lui seul au moins 5 % de tout l'argent posé du même côté, huit fois ses voisins, depuis dix minutes au moins. Trois par côté au plus. Au survol : son âge, les bourses qui le portent, la distance au prix.
+- **Carnet d'ordres** à droite du graphique : ce qui attend à chaque prix, et ce qui s'y est vraiment échangé sur une heure, 24 heures ou 7 jours selon l'unité de temps.
+- **Gros ordres** : une bulle par bougie, au prix moyen de ses gros ordres. Un ordre qui traverse plusieurs prix arrive de Binance en plusieurs lignes ; elles sont maintenant réunies. Le 20 décembre 2026, il y avait 452 ordres d'au moins un million de dollars sur le Bitcoin : le terminal en voyait 174.
+- **Absorptions** : ▲ sous une bougie, de grosses ventes encaissées à son plus bas ; ▼ au-dessus, de gros achats. Le survol dit combien, à quel prix, et si ce prix a tenu depuis. Les absorptions « en direct » disparaissent : mesurées sur 48 jours, trois sur quatre étaient traversées juste après.
+
+### Page Quant : « Qui est piégé ? »
+- **De quel côté est la foule** : la part des comptes acheteurs comparée à sa propre moyenne du mois (sur le Bitcoin, il y a presque toujours plus d'acheteurs : le chiffre brut ne dit rien).
+- **À quel prix chaque côté est entré**, quelle part perd en ce moment, et quelle part perdrait si le prix allait ailleurs.
+- **Combien serait fermé de force** à chaque prix, de −15 % à +15 %. Calé sur 192 000 vraies liquidations publiées par Binance : c'est un ordre de grandeur, à un facteur deux près.
+- **Ce que ça a donné ensuite**, sur 31 cryptos depuis décembre 2021 : quand les acheteurs sont nombreux et piégés, le prix a perdu 0,9 % en 7 jours en moyenne (d'habitude : +0,2 %) ; quand ce sont les vendeurs, il a gagné 2,2 %. Un vent, pas un signal : le prix va dans ce sens à peine plus souvent que d'habitude (55 fois sur 100 au lieu de 54, et 49 au lieu de 46).
+
+### VWAP : le trimestre, et des étoiles
+- **« VWAP importants »** : cinq lignes au plus, celles qui comptent en ce moment, chacune avec son nom, son prix et ses étoiles au bord droit. En pointillés, celles d'une période terminée. « Toutes » les montre sans tri.
+- **Le trimestre** rejoint le jour, la semaine, le mois et l'année.
+- **Les étoiles viennent d'une mesure**, sur le Bitcoin depuis 2012 et 31 cryptos depuis 2021. Ce qui compte est l'âge de la VWAP, pas son nom : ★★★ entre deux semaines et six mois, ★★ entre trois jours et deux semaines ou entre six et seize mois, ★ avant trois jours et de seize mois à deux ans.
+- **Ce qu'elles disent** : au-dessus d'une VWAP de 45 jours, le Bitcoin a fait en moyenne 4,7 points de mieux sur les 14 jours suivants qu'en dessous. Aucune n'arrête le prix : il y est repoussé une fois sur deux, comme sur une ligne posée au hasard.
+- Panneau **Niveaux**, onglet **VWAP** : chacune avec sa distance au prix et depuis quand le prix est de ce côté.
+
+### Volume profiles : plus précis
+- **Quatre fois plus de lignes**, d'un nombre entier de pas de cotation. Avant, certaines lignes couvraient deux ou trois prix et créaient de faux sommets.
+- **Le POC est le milieu de la zone la plus échangée**, plus la ligne qui gagne d'un cheveu. Face au calcul fait avec chaque transaction, il se trompait de place un jour sur dix ; maintenant trois sur cent. **VAH et VAL** contiennent 70 % du volume, exactement.
+- **Le même calcul partout** : graphique, partie visible, outils de dessin, Multi-unités, panneau Niveaux, comptant contre perpétuels. Les outils de dessin utilisent maintenant les données les plus fines du terminal.
+- **Mesuré aussi** : un ancien POC, VAH ou VAL n'attire pas le prix et ne le repousse pas plus qu'une ligne au hasard. Un repère, pas un aimant.
+
+### Retiré
+- **Discussion avec Claude** et **Avis sur X**, avec leurs réglages. Les commentaires de Claude dans les bilans macro partent avec : ils utilisaient la même clé. Si tu avais mis une clé Claude ou un jeton X, ils ne servent plus : tu peux les supprimer chez leur fournisseur.
+- Les anciens réglages des idées (score minimum, nombre par semaine, filtre de tendance) : la règle s'applique telle qu'elle a été mesurée.
+
+### Les défauts corrigés
+- **Dates sous le graphique** : elles étaient fausses quand la fenêtre du bas n'avait pas de données.
+- **Positions menacées** : les montants étaient 6 à 15 fois trop élevés. L'ancien calcul supposait que toute position finit liquidée.
+- **Volume échangé à côté du carnet** : il s'additionnait sans fin depuis le démarrage.
+- **Heatmap du carnet** : la partie reprise des archives, qui donne des pourcentages et non des prix, était peinte comme des murs géants.
+- **Part des acheteurs dans le carnet** : la page Quant donnait deux chiffres différents.
+- **Bilan macro du mois** : après un mois entier terminal fermé, il pouvait repartir toutes les 30 minutes.
+- **Ce que tu ouvres reste ouvert** : l'image ou le plan d'une idée, le détail du TPO et la barre d'onglets sur téléphone se refermaient ou revenaient en arrière au bout de 10 à 30 secondes.
+- **Unité de temps retenue** : tu choisissais « 4 h » puis tu fermais la page ; elle se rouvrait dans l'ancienne unité si rien d'autre n'avait bougé. La vue « BTC + SOL » revenait toujours à 1 heure.
+- **Erreurs rouges** : « Value is null » (graphique vide après deux changements rapides) et « Object is disposed » (fenêtre retirée sous le graphique).
+- **Trou dans les anciennes bougies** après un aller-retour rapide entre deux paires.
+- **Nombres négatifs** : « −0,5 » arrondi à l'unité s'écrivait « 1 », sans son signe ; un résultat de « 0,0 % » pouvait être vert ou rouge.
+- **Absorptions** : le prix situé pile à la limite du quart de bougie était compté ou non au hasard des arrondis.
+
+### Combien ça pèse
+- **Mémoire** : un peu moins que la V71. Mesuré côte à côte avec tes trois paires : 235 Mo au repos, 295 Mo après un tour de toutes les pages, 311 Mo après dix-huit changements de paire (V71 : 253, 293 et 364 Mo). Sur un serveur Linux ou un Raspberry Pi, il prend même une centaine de Mo de moins qu'avant.
+- **Téléchargement** : environ 3 Mo au premier démarrage pour lire les 31 cryptos, puis quelques dizaines de Ko par jour.
+- **Disque** : 1 à 2 Mo.
+
+### Limites
+- **Vérifié avec les archives officielles de Binance rejouées comme en direct** et un faux Telegram, pas avec les bourses ni avec ton Telegram.
+- **Pas d'idée tous les jours.** Fin décembre 2026, presque aucune crypto ne donne de signal depuis trois semaines : au premier démarrage, tu recevras sans doute seulement le mot de démarrage.
+- **59 gagnants sur 100, c'est aussi 41 perdants** : des séries de pertes arriveront. La mesure décrit le passé, elle ne promet rien.
+- **Les murs montrent où est l'argent, pas un rebond** : sur trois jours de vrais carnets, 17 ont tenu sur les 32 que le prix a touchés, et 19 autres ont disparu avant qu'il n'arrive. Un ordre en attente se retire à tout moment.
+- **Le terminal fermé ne t'envoie rien** : il rattrape au démarrage. Pour recevoir les idées à l'heure, il doit tourner en continu, sur un petit serveur ou un Raspberry Pi (voir `serveur/GUIDE.md`).
+- **Les anciens VWAP** (jour, semaine, ancrés, avec bandes) sont cachés à la première ouverture, pas supprimés : un clic sur leur nom dans la légende les remet.
 
 ## Ce qui est nouveau en V71 : le flux d'options, lu échange par échange
 
@@ -155,7 +259,6 @@ On voit partout combien d'options sont ouvertes, plus rarement qui les a acheté
 - **Indicateurs, modèle « Options »** : les niveaux (plafond, plancher, bascule, accélérateur), l'éventail des prix attendus à droite du prix, les gros paris en losanges à l'heure où ils sont tombés, et le flux bougie par bougie sous le graphique.
 - **Vue Gamma** : elle utilise la mesure dès qu'elle est prête ; le menu « Source » permet de revenir au calcul habituel.
 - **Page Quant et panneau Marché** : le penchant des paris et la fourchette attendue d'ici demain.
-- **Claude** (discussion et Telegram) lit tout ça avec un outil à lui : « qui a misé gros aujourd'hui ? », « quelles chances de toucher 60 000 avant vendredi ? ».
 - **Telegram** : deux messages rares, **coupés au départ**. Réglages, « Telegram, ce que je reçois », case « Options du Bitcoin » : un pari d'un million de dollars ou plus (deux par jour au maximum), et la veille d'une échéance de plus de 3 milliards.
 - **Contrôle des données** : la lecture des échanges, celle des archives et l'ETF ont chacune leur ligne, et le volume lu est recoupé avec celui que Deribit annonce.
 - **Une panne reste chez elle** : si la lecture des options ne démarre pas ou s'arrête, la page Options dit pourquoi et tout le reste marche comme avant.
@@ -196,12 +299,12 @@ La V70 change les données, pas la stratégie : les règles des idées de trade,
 - Deux trous connus, vides aussi dans la réalité : du 20 au 25 juin 2011 (piratage de Mt. Gox) et du 6 au 8 janvier 2015 (piratage de Bitstamp).
 
 ### Un seul volume profile, le même partout
-- **Un seul POC par période** : le trait sur le graphique, le profil dessiné, les niveaux du panneau de droite, les confluences et la discussion avec Claude donnent le même prix. Avant, deux calculs vivaient côte à côte et pouvaient se contredire.
+- **Un seul POC par période** : le trait sur le graphique, le profil dessiné, les niveaux du panneau de droite, les confluences donnent le même prix. Avant, deux calculs vivaient côte à côte et pouvaient se contredire.
 - **La méthode de TradingView** : des lignes de même hauteur en dollars, avec un pas rond. Les profils longs (90 jours, 1 an, 2 ans, année passée) changent donc de valeur par rapport à la V69, parfois de plusieurs pour cent.
 - Le POC vierge d'avant-hier s'appelle « J-2 » : il était confondu avec celui d'hier.
 
 ### Des données contrôlées en permanence
-- **Contrôle des données**, dans la pastille d'état en haut à droite : chaque source avec son âge, et une dizaine de recoupements toutes les 5 minutes (bougies sans trou, 5 minutes contre 1 heure, historique livré contre Binance, profils contre volume, prix, intérêt ouvert…). Claude le lit aussi si tu lui demandes si les chiffres sont bons.
+- **Contrôle des données**, dans la pastille d'état en haut à droite : chaque source avec son âge, et une dizaine de recoupements toutes les 5 minutes (bougies sans trou, 5 minutes contre 1 heure, historique livré contre Binance, profils contre volume, prix, intérêt ouvert…).
 - **Le terminal se répare** : une bougie manquante ou différente de celle de Binance est relue, et tout ce qui en dépend est recalculé.
 - **Bougies fermées relues** : les trois dernières sont redemandées à Binance après leur clôture. Avant, une mèche mal vue en direct pouvait rester.
 
@@ -275,7 +378,7 @@ La V69 change ce que tu vois, pas la stratégie : les règles des idées de trad
 ### Limites
 - Vérifié avec des données simulées, des réponses réalistes préparées à l'avance et un faux Telegram, sur ordinateur et en taille téléphone. Pas vérifié en direct sur les bourses ni sur ton Telegram.
 - Le vent macro et ses suites décrivent un décor sur plusieurs semaines, pas un signal d'achat.
-- **Les sections ci-dessous décrivent l'interface de leur époque.** Les réglages y sont numérotés : 1 Données, 2 Telegram, 3 Ce que tu reçois, 4 Idées de trade, 5 Avis sur X, 6 Mises à jour, 7 Discussion Claude, 8 Mes ordinateurs, 9 Flux des ETF.
+- **Les sections ci-dessous décrivent l'interface de leur époque.** Les réglages y sont numérotés : 1 Données, 2 Telegram, 3 Ce que tu reçois, 4 Idées de trade, 5 Avis sur X, 6 Mises à jour, 7 Discussion Claude, 8 Mes ordinateurs, 9 Flux des ETF. Depuis la V72, ils n'ont plus de numéro : Données, Telegram, Ce que tu reçois, Idées de trade, Flux des ETF, Mes ordinateurs, Mises à jour.
 
 ## Ce qui est nouveau en V68 : six défauts corrigés
 
@@ -799,7 +902,7 @@ Une bande « Derniers signaux » montre les 4 dernières divergences et absorpti
 - Nouveau bouton « 3m », entre « 1m » et « 5m », aussi dans la grille multi-unités.
 - Les bougies de 3 minutes sont faites avec les bougies d'une minute, gardées désormais sur 3 jours (1 500 bougies de 3 minutes). La « 1m » montre toujours les 25 dernières heures.
 
-**Onglet Assistant retiré.** Il disparaît de la barre du Desk. Les questions à Claude par Telegram marchent toujours (réglages, rubrique 7).
+**Onglet Assistant retiré.** Il disparaît de la barre du Desk. Les questions à Claude par Telegram ont été retirées à leur tour en V72.
 
 **Vérifié dans un navigateur, en données de test** (et instantané réel des données Quant) : la nouvelle page Quant, ses rubriques ouvertes, la vue téléphone, les têtes de fenêtre, la 3 minutes (1 500 bougies espacées de 180 secondes). Aucune erreur dans la page. Pas vérifié avec les données réelles de Binance.
 
@@ -882,6 +985,8 @@ Dans les trois cas, les bougies ont chargé, la boucle de dessin a continué et 
 - Pas encore vérifié avec les données réelles de Binance.
 
 ## Ce qui est nouveau en V52 : l'assistant lit tout le terminal, dans l'onglet Assistant
+
+> **Retiré en V72** : la discussion avec Claude n'existe plus dans le terminal.
 
 **Où il est.** Un onglet « Assistant » à côté de Quant, dans la barre du Desk. La discussion quitte le panneau de droite : elle ne reste plus en permanence à côté des graphiques.
 
@@ -1233,7 +1338,7 @@ Limites : la couleur « qui ouvre / ferme » est une lecture, pas une mesure de 
 - **Tout est gardé à chaque changement** : onglets et leur ordre, éléments de chaque graphique et leurs options, unité de temps de chaque vue, instrument ouvert, TPO fusionnés et dépliés, grille multi-unités, style nuit ou classique, sections ouvertes de la page Macro, et les réglages de la fenêtre Réglages. Une copie est écrite sur le disque (dossier des données) : vider le navigateur ou en changer ne perd plus rien.
 - **Pour retrouver le même terminal sur l'autre ordinateur** : Réglages, partie 8 « Mêmes réglages sur tous tes ordinateurs », choisis un **dossier synchronisé par ton cloud**, puis « Utiliser ce dossier ». Le terminal trouve tout seul iCloud Drive, Google Drive, OneDrive et Dropbox (sinon « Autre dossier… »). Fais la même chose sur l'autre ordinateur, avec le même service : par exemple iCloud Drive sur le Mac et l'application iCloud pour Windows sur le PC, ou Google Drive sur les deux.
 - Le terminal écrit dans `LiqTerminal/reglages.json` de ce dossier. Au démarrage, quand tu reviens sur la fenêtre, et toutes les 30 secondes si tu ne touches à rien, chaque ordinateur reprend **la version la plus récente** et la page se recharge toute seule.
-- **Les secrets ne partent jamais dans le cloud** : token et chat Telegram, clé Claude, jeton GitHub, jeton X. Chaque ordinateur garde les siens dans son `.env`, de même que le dossier des données et le port.
+- **Les secrets ne partent jamais dans le cloud** : token et chat Telegram, jeton GitHub, clé SoSoValue. Chaque ordinateur garde les siens dans son `.env`, de même que le dossier des données et le port.
 - **Sans cloud** : « Exporter mes réglages » télécharge un fichier (sans les secrets) ; sur l'autre ordinateur, « Importer un fichier » le reprend.
 
 ### Unités de temps 1 minute, semaine et mois
@@ -1301,6 +1406,8 @@ Dans la vue **TPO** (bouton « TPO » du Desk) :
 
 ## Ce qui est nouveau en V32 : seulement les divergences, en journalier, 4 heures et 1 heure
 
+> **Règle remplacée en V72** (idées de 3 jours à 2 semaines). Les idées envoyées avant gardent leur ancienne règle dans le journal.
+
 Les idées de trade ne regardent plus que les **divergences** entre le prix, l'intérêt ouvert et le CVD, sur trois unités de temps : **1 jour,
 4 heures et 1 heure** (rien en dessous : trop de bruit). Les VWAP ne fabriquent plus d'idées.
 
@@ -1330,6 +1437,8 @@ actifs ensemble) : c'est le prix d'un signal moins bruité.
 réaction, ce que la mesure en dit et la prochaine clôture ; les 8 combinaisons avec leurs résultats par unité de temps ; les divergences récentes.
 
 ## Ce qui est nouveau en V31 : une nouvelle stratégie, prix + intérêt ouvert + CVD sur la liquidité et les VWAP
+
+> **Règle remplacée en V32, puis en V72.**
 
 L'ancienne analyse (note de confluence sur sept piliers, ancien rejeu historique) donnait des résultats peu concluants avec trop de
 variables. Elle ne fabrique plus les idées de trade. La nouvelle stratégie (`engine/flowstrat.py`) n'a que trois ingrédients :
@@ -1507,6 +1616,8 @@ La tendance de fond (moyennes 50 / 200 jours) et l'attente des annonces ne filtr
 
 ## Ce qui est nouveau en V25.2 : une idée dans l'autre sens arrive en couverture, sans annuler la première
 
+> **Remplacé en V72** : les idées ouvertes vont toutes dans le même sens.
+
 **Ta demande** : pouvoir recevoir deux idées différentes quand le marché s'y prête, par exemple une vente pour **couvrir** un achat en cours, sans que l'achat soit annulé ; et plus de règle de « l'idée exceptionnelle », qui aurait bloqué de bonnes idées dans l'autre sens.
 
 ### La règle
@@ -1563,7 +1674,7 @@ Deux pages dans le menu de gauche (ANALYSE) : **Macro de la semaine** (la vision
 - **Vision à moyen terme (3 à 12 mois)** : probabilité de récession (pente des taux, modèle de la Fed de New York, avec son graphique sur 2 ans), règle de Sahm (et le chômage qu'il faudrait le mois prochain pour la déclencher), écarts de crédit, conditions financières, tendance de l'inflation, inflation anticipée à long terme, pente de la courbe (pentification ou aplatissement, par le haut ou par le bas), prime de terme, taux réel, liquidité nette, bilan de la Fed, masse monétaire, dollar ; et le régime sur 12 mois.
 - **Scénarios et déclencheurs** : le scénario central (ce que le marché anticipe), le scénario favorable (désinflation sans récession), et deux scénarios défavorables (l'inflation repart ; peur de récession), chacun avec des seuils chiffrés et la date où ils se vérifient (prochain chiffre, réunion de la Fed).
 - **Le mois en chiffres** : annonces face au consensus, tableau de bord avec la variation depuis le début du mois, marchés sur le mois.
-- **Rapports des banques et discussion de la Fed** (bouton, avec ta clé API Claude) : Claude cherche sur le web les perspectives récentes des grandes banques (Goldman Sachs, JPMorgan, Morgan Stanley, Bank of America, Citi, UBS…) et la discussion au sein de la Fed, puis range un **tableau par banque** (baisses de taux attendues, taux visé, taux à 10 ans, probabilité de récession, objectif du S&P 500, dollar, cryptos, source). Compte quelques dizaines de centimes par recherche ; le résultat est gardé avec le mois.
+- **Rapports des banques et discussion de la Fed** (retiré en V72 ; bouton, avec ta clé API Claude) : Claude cherche sur le web les perspectives récentes des grandes banques (Goldman Sachs, JPMorgan, Morgan Stanley, Bank of America, Citi, UBS…) et la discussion au sein de la Fed, puis range un **tableau par banque** (baisses de taux attendues, taux visé, taux à 10 ans, probabilité de récession, objectif du S&P 500, dollar, cryptos, source). Compte quelques dizaines de centimes par recherche ; le résultat est gardé avec le mois.
 - **Une version archivée par mois** (trois ans), comme les semaines.
 - **Telegram** : Réglages → 3 → « Analyse macro du mois, le 1er du mois suivant ». **Désactivé par défaut** : Telegram reste réservé aux idées de trade.
 
@@ -1608,6 +1719,7 @@ Il vérifie chaque maillon et dit quoi faire :
 Les erreurs de Telegram sont traduites en clair : token refusé, chat id inconnu (tu n'as pas appuyé sur « Démarrer » dans le bot), bot bloqué, bot absent du groupe ou du canal, deux programmes qui lisent le même bot, trop de messages, Telegram injoignable (connexion, pare-feu, antivirus ou VPN).
 
 ### Le bot répond, même sans clé Claude
+> Depuis la V72, le bot répond seulement aux commandes `/etat`, `/idees` et `/aide`.
 - **/etat** : prix, tendance de fond, idées de la semaine (5 au maximum) et biais du terminal.
 - **/idees** : les idées en cours (entrée, stop, objectif 1, statut).
 - **/aide** ou **/start** : ce que fait le bot.
@@ -1617,6 +1729,8 @@ Les erreurs de Telegram sont traduites en clair : token refusé, chat id inconnu
 Telegram reste réservé aux idées de trade (5 par semaine au maximum). Le bot ne fait que répondre quand tu lui écris.
 
 ## V24.1 : gros ordres agressifs et absorptions lisibles sur le graphique
+
+> **Refait en V72** : une seule marque par endroit, gros ordres comptés en entier, vrais murs du carnet.
 
 Avant, les gros ordres étaient des losanges **bleus et blancs, les couleurs mêmes des bougies du style « nuit »**, posés au centre de la bougie avec leur montant écrit dedans ; plusieurs ordres sur une même bougie s'empilaient avec les cercles des absorptions et on ne voyait plus la bougie.
 
@@ -1743,6 +1857,8 @@ Jusqu'ici, SOL utilisait les rapports du BTC. Résultats sur le perpétuel SOL (
 
 ## Ce qui est nouveau en V21 : les absorptions, avec le delta
 
+> **Règle refaite en V72.** Les absorptions « en direct » sont retirées : trois sur quatre étaient traversées juste après.
+
 Une **absorption**, c'est beaucoup d'ordres **agressifs** d'un côté (des ventes au marché, par exemple), et pourtant le prix ne va pas dans leur sens : en face, des ordres **passifs** (souvent cachés et rechargés au fur et à mesure) ont tout encaissé. Le terminal les repère de deux façons.
 
 ### Sur les bougies (case **Absorptions** du graphique principal, cochée par défaut)
@@ -1866,7 +1982,7 @@ Menu **Analyse → Bilan macro de la semaine** (depuis la V27 : page **Macro**, 
 - **Marchés sur la semaine** (bitcoin, ether, solana, indices américains, or, dollar, taux à 10 ans, volatilité) et **crypto** (dominance du bitcoin, capitalisation, sentiment, stablecoins, où va l'argent).
 - **Ce qui a vraiment compté pour le bitcoin** : pour chaque moteur (liquidité, dollar, taux réel, crédit, taux à 10 ans), le rendement moyen du bitcoin la semaine suivante (et les 4 semaines suivantes) selon que le moteur était favorable ou non, avec un verdict honnête (« écart net » ou « ≈ hasard »). Calculé sur ton PC avec les vraies données.
 - **Semaine prochaine** : les annonces à surveiller et les deux scénarios.
-- **Commentaire de Claude** (bouton, facultatif, avec ta clé API de la V12) : rapports de la Fed et du reste du monde, géopolitique, fonds indiciels cotés (ETF), institutionnels, avec ses sources. Quelques centimes par commentaire, gardé avec la semaine.
+- **Commentaire de Claude** (retiré en V72 ; bouton, facultatif, avec ta clé API de la V12) : rapports de la Fed et du reste du monde, géopolitique, fonds indiciels cotés (ETF), institutionnels, avec ses sources. Quelques centimes par commentaire, gardé avec la semaine.
 - Une ligne **« Bilan macro de la semaine »** apparaît aussi dans le panneau Lecture du Desk.
 - **Telegram** : Réglages → 3, case « Bilan macro de la semaine, le samedi matin ». **Désactivé par défaut** (Telegram reste réservé aux idées de trade tant que tu ne la coches pas).
 
@@ -1991,6 +2107,8 @@ BTC au comptant 2014 → octobre 2026, bougies 1 heure, uniquement avec ce qui �
 - Le graphique des parts du capital (page Backtest → « où va l'argent ») ne s'affichait pas : corrigé.
 
 ## Ce qui est nouveau en V12 : discuter avec Claude, comme sur Telegram
+
+> **Retiré en V72** : la discussion avec Claude n'existe plus dans le terminal. Le bot Telegram répond à `/etat`, `/idees` et `/aide`.
 
 ### Ce que ça fait
 - Tu écris au **bot Telegram** (le même que pour les idées de trade) ou dans l'onglet **Discussion** du terminal : « pourquoi le BTC a perdu 2 % cet après-midi ? », « les shorts s'accumulent sur SOL ? », « qu'est-ce qui arrive cette semaine en macro ? ».
@@ -2185,6 +2303,8 @@ Les poches estimées par l'Open Interest (29 jours d'historique seulement), le c
 
 ## Ce qui est nouveau en V5 : des idées de trade, pas du bruit
 
+> **Règle et réglages remplacés** en V31, puis en V72.
+
 ### Ce que c'est
 Une **idée de trade** est un achat ou une vente préparé à l'avance : où entrer, où sortir si l'idée est fausse (le **stop**), où prendre les gains (deux **objectifs**), pourquoi, et avec quelles probabilités. Le terminal t'en envoie sur Telegram **au plus 5 par semaine** (réglable) (du lundi 00 h UTC au dimanche), et seulement si leur qualité dépasse un seuil. Il vaut mieux recevoir zéro idée qu'une idée moyenne.
 
@@ -2212,6 +2332,7 @@ Une **idée de trade** est un achat ou une vente préparé à l'avance : où ent
 - **Fréquence réelle** : le rejeu donne environ 2 idées par semaine (structure seule). En direct, le score (poches, flux, annonces, tendance) ne laisse passer qu'une partie d'entre elles ; la fréquence réelle ne se connaît qu'à l'usage. Peu d'idées ? Baisse la qualité minimale dans ⚙ (55 par exemple). Trop ? Monte-la.
 
 ### Avis d'influenceurs sur X (facultatif, indicatif, hors score)
+> **Retiré en V72.**
 À la fin de chaque idée, le terminal peut dire si quelques comptes X que **tu** choisis vont **dans ton sens** (✅ d'accord), **à l'opposé** (❌ en désaccord), sans avis net (➖) ou sans post récent sur la paire (…). C'est un message séparé envoyé juste après l'idée, avec un extrait du post le plus parlant de chaque compte pour que tu vérifies toi-même.
 - **N'entre jamais dans le score ni dans aucune décision** : l'idée est calculée et envoyée sans lui, il vient seulement après (test automatique : le score, l'entrée, le stop et les objectifs sont identiques avec ou sans cet avis).
 - **Lecture automatique par mots-clés** (français et anglais : haussier / baissier, long / short, breakout / breakdown, négations et doutes simples) des posts de moins de 48 h qui parlent de la paire, les plus récents pesant davantage. Elle peut se tromper : lis le post.
@@ -2322,8 +2443,7 @@ Lancer-Terminal-*   lanceurs à double-cliquer
 config.py           configuration (.env) et écriture des réglages
 engine/             calculs : profils de volume (auto et choisis), séries VWAP / AVWAP, périodes, POC nus, poches de
                     liquidation, confluences, ATR, statistiques (rebond / cassure, atteinte, balayages, Wilson), macro,
-                    dominance, biais validé en avançant, synthèse ; stance.py (lecture des avis X) ; signals.py (idées de trade : poids, zones, stop,
-                    objectifs, score, textes), sigtest.py (rejeu historique face au hasard) ; V6 : fine.py (séries 1 min à 1 h avec sommes cumulées),
+                    dominance, biais validé en avançant, synthèse ; signals.py (zones, niveaux et textes communs des idées), sigtest.py (rejeu historique face au hasard) ; V6 : fine.py (séries 1 min à 1 h avec sommes cumulées),
                     liqsweep.py (poches visibles dans le prix, balayages), cvd.py (déséquilibre, divergences, absorption), trend.py (tendance de fond),
                     backtest.py (génération des idées, exécution 1 min, frais, métriques, témoins), study.py (rapport complet), history.py (archives Binance) ;
                     V7 : vwapstrat.py (signaux de ta stratégie, 48 sorties, simulation 5 min), hedge.py (corrélation et portefeuille de couverture), stratstudy.py (protocole, variantes, verdict) ;
@@ -2332,16 +2452,18 @@ engine/             calculs : profils de volume (auto et choisis), séries VWAP 
                     V12 : explain.py (mouvements récents et faits qui les accompagnent) ;
                     V10 : rotation.py et rotationstudy.py (carte du capital, rotation, or), goldbtc.py (asymétrie bitcoin / or), squeeze.py (delta, divergences, squeezes), squeezestudy.py (mesure) ;
                     V14 : pocketrank.py (importance d'une poche : taille, confluences, fraîcheur), pocketstudy.py (mesure sur l'historique) ;
-                    V15 : sessionvp.py (profil de volume de la séance avec part acheteuse)
-data/               sources : simulée et Binance ; V15 : orderflow.py (carnet Binance synchronisé, nombre d'ordres OKX, ruban, gros ordres) ; historique en mémoire et contexte (funding, L/S, spot, Coinbase) ; social.py (posts X, facultatif) ; V9 : derivs.py (options, DVOL, base, financement multi-bourses), opendata.py (jeux libres GitHub)
-alerts/             règles d'alerte, envoi Telegram ; trades.py (quota hebdomadaire, suivi et journal des idées) ; journal.py (récit de chaque idée, statistiques par catégorie, trajet du prix, V24) ; assistant.py (discussion avec Claude, V12) ; readings.py (lecture quotidienne et ce que le prix a fait ensuite, V13) ; dessin.py et macrocard.py (images du bilan macro, sans bibliothèque à installer, V69)
+                    V15 : sessionvp.py (le volume profile, le même partout ; refait en V72) ;
+                    V72 : swing.py (la règle des idées de 3 jours à 2 semaines), piege.py (« Qui est piégé ? »), gros.py (gros ordres, comptés en entier), absorption.py (refait), vwapx.py (VWAP et leurs étoiles)
+data/               sources : simulée et Binance ; V15 : orderflow.py (carnet Binance synchronisé, nombre d'ordres OKX, ruban, gros ordres) ; historique en mémoire et contexte (funding, L/S, spot, Coinbase) ; V9 : derivs.py (options, DVOL, base, financement multi-bourses), opendata.py (jeux libres GitHub) ; V72 : murs.py (murs d'achat et de vente)
+ingest/             lecture continue des bourses : transactions, carnet, options, ETF ; V72 : radar.py (31 cryptos à chaque clôture de 4 heures, avec rattrapage au démarrage)
+alerts/             règles d'alerte, envoi Telegram ; ideas.py, trades.py et ideacard.py (V72 : idées trouvées, envoyées et suivies ; image et textes du message) ; bot.py (commandes du bot) ; journal.py (récit de chaque idée, statistiques par catégorie, trajet du prix, V24) ; readings.py (lecture quotidienne et ce que le prix a fait ensuite, V13) ; dessin.py et macrocard.py (images du bilan macro, sans bibliothèque à installer, V69)
 service.py          relie les données et les moteurs, fabrique l'état JSON
 server.py           serveur local : API, réglages, sécurité
 web/                interface : index.html + style.css ; app.js (pages, prix en direct, réglages), viz.js (diagrammes communs), panels.js, panes.js et desk.js
                     (graphiques, fenêtres du dessous, menu Indicateurs), dessins.js et formes.js (outils de dessin), rail.js (panneau de droite), mtf.js, tpo.js et gex.js (vues),
-                    qtab.js (Quant), macro.js, ideas.js, backtest.js ; TradingView Lightweight Charts et police Inter (vendor/)
-tools/              run_pocket_study.py (V14), run_rotation.py, run_squeeze_study.py (V10), run_indicators.py, run_derivs_study.py (V9), fetch_history.py (historique 1 min Binance), run_study.py (rapport de backtest des idées du terminal), run_strategy.py (rapport de ta stratégie VWAP / profil de volume) et run_avwap_swing.py (VWAP ancrés sur un mouvement de 5 % ou plus)
-reports/            rapports livrés (BTC) : backtest_BTC.json (idées du terminal), strategy_BTC.json (ta stratégie) et avwap_BTC.json (VWAP ancrés sur un mouvement) indicators_BTC.json (indicateurs en chaîne et macro), rotation_BTC.json (où va l'argent, or) et squeeze_BTC.json (delta, CVD, squeezes) ; les tiens vont dans data_local/reports/
+                    qtab.js (Quant), macro.js, ideas.js, backtest.js, options.js ; V72 : carnet.js (murs, gros ordres, absorptions, carnet), vwaps.js (VWAP et étoiles), profil.js (volume profile, jumeau de sessionvp.py) ; TradingView Lightweight Charts et police Inter (vendor/)
+tools/              V72 : mesure_swing.py (la règle des idées, sans tricher), mesure_piege.py (« Qui est piégé ? »), mesure_vwap.py (étoiles), run_absorption_study.py ; run_pocket_study.py (V14), run_rotation.py, run_squeeze_study.py (V10), run_indicators.py, run_derivs_study.py (V9), fetch_history.py (historique 1 min Binance), run_study.py (rapport de backtest des idées du terminal), run_strategy.py (rapport de ta stratégie VWAP / profil de volume) et run_avwap_swing.py (VWAP ancrés sur un mouvement de 5 % ou plus)
+reports/            rapports livrés : swing_ALL.json (la règle des idées), piege_ALL.json, vwap_ALL.json, absorption_BTC.json et absorption_SOL.json (V72) ; backtest_BTC.json (idées d'avant la V31), strategy_BTC.json (ta stratégie) et avwap_BTC.json (VWAP ancrés sur un mouvement) indicators_BTC.json (indicateurs en chaîne et macro), rotation_BTC.json (où va l'argent, or) et squeeze_BTC.json (delta, CVD, squeezes) ; les tiens vont dans data_local/reports/
 serveur/            installation sur un serveur 24 h/24 (script et guide)
 tests/              tests automatiques (plus de mille)
 ```
@@ -2349,18 +2471,12 @@ tests/              tests automatiques (plus de mille)
 ## Limites connues
 
 - **Binance et Telegram.** L'adaptateur Binance et l'envoi Telegram ont été écrits d'après la documentation. Ils ont été testés contre des **faux serveurs** qui imitent Binance et Telegram. Leur premier essai réel se fait sur ton PC, avec les boutons de test des Réglages.
-- **Poches de liquidation.** Elles reposent sur des hypothèses :
-  - poids de levier : 10 % à 100x, 20 % à 50x, 30 % à 25x, 40 % à 10x ;
-  - marge de maintenance : 0,4 % ;
-  - répartition entre longs et shorts selon le volume acheteur agressif.
-
-  Elles ne sont pas calibrées sur de vraies liquidations.
+- **Poches et carte des liquidations.** Leur place repose sur des hypothèses (poids de levier : 10 % à 100x, 20 % à 50x, 30 % à 25x, 40 % à 10x ; marge de maintenance 0,4 % ; acheteurs et vendeurs partagés selon le volume pressé). Depuis la V72, leurs montants et la carte « Qui est piégé ? » sont mis à l'échelle de 192 000 vraies liquidations publiées par Binance : un ordre de grandeur, à un facteur deux près.
 - **Probabilités.** Ce sont des fréquences passées sur la même paire. Elles ne garantissent rien pour l'avenir. Le nombre de tests (`n`) et l'intervalle de confiance indiquent leur fiabilité. Sur les données simulées, tout est proche du hasard : c'est normal, le marché simulé n'a pas de mémoire.
 - **Calendrier et macro.** Le flux gratuit ne contient pas le chiffre publié (seulement consensus et précédent) : la surprise est lue dans les taux et le dollar, ce qui est plus fiable mais ne remplace pas le chiffre. Yahoo Finance peut limiter les requêtes ; le terminal le signale et réessaie.
 - **Biais.** Un biais « neutre » ou de « faible confiance » est un résultat, pas un défaut. Sur BTC et SOL en 1h, les variables classiques n'offrent le plus souvent qu'un avantage minuscule ou nul.
 - **Flux temps réel.** Les adresses WebSocket de Binance (`/market`) et de Coinbase ont été vérifiées dans leur documentation mais pas testées en conditions réelles depuis cet environnement. Si le prix en direct ne se connecte pas, il est redemandé chaque seconde et le terminal reste utilisable.
 - **Historique long.** Il est téléchargé au premier lancement (quelques minutes) puis mis en cache. L'Open Interest et les bougies 5 min restent limités à ~29 jours par Binance : les poches de liquidation et la carte de chaleur ne peuvent pas être calculées plus loin. Les profils de volume, les VWAP et les statistiques, eux, utilisent tout l'historique 1h.
-- **Volume profiles.** Ceux du jour, de la semaine et du mois (courants et précédents) sont construits à partir des bougies 5 min (volume réparti sur la plage haut-bas de chaque bougie), ceux de l'année et les profils choisis longs à partir des bougies 1 h : la résolution reste inférieure à celle d'un profil TradingView calculé sur des bougies 1 minute (voir V6 pour l'écart mesuré).
+- **Volume profiles.** Transactions exactes sur les 15 derniers jours, puis bougies d'une minute, de 5 minutes et d'une heure pour les périodes plus anciennes. La part calculée sur chaque transaction est écrite au survol.
 - **Backtest.** Voir « V6 » : l'avantage mesuré est modeste, dû surtout à la tendance de fond, et absent de la période 2022-2026 pour la règle complète. Données Bitstamp au comptant, flux d'ordres estimé.
-- **Idées de trade.** Ce sont des scénarios construits à partir de niveaux, de liquidité estimée, de flux et de macro, pas des conseils financiers. Le rejeu prouve (ou non) la valeur de la structure seule. Les ordres sont supposés exécutés au prix limite, sans frais ni glissement. Le terminal doit tourner pour envoyer les idées et suivre leurs ordres.
-- **À venir.** Flux ETF et on-chain si tu en as besoin.
+- **Idées de trade.** Une règle mesurée sur le passé, pas un conseil financier : environ quatre idées sur dix perdent. La mesure compte les frais (0,05 % à l'entrée et à la sortie), le funding et un petit écart de prix à l'exécution (0,02 % sur le Bitcoin, 0,04 % ailleurs), à partir du prix de clôture de la bougie de 4 heures. Le terminal rattrape ce qu'il a manqué au démarrage, mais il n'envoie rien tant qu'il est fermé.

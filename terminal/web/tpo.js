@@ -581,10 +581,10 @@ const TPO = (() => {
     const body = root.querySelector('.tpostudybody'), st = data[kindNow()] && data[kindNow()].study;
     if (!st) { body.innerHTML = VIZ.empty('Pas encore de mesure pour cette paire'); return; }
     const R = studyRows(st), gap = R.filter(r => r.mark != null).reduce((a, r) => Math.max(a, Math.abs(r.v - r.mark)), 0), L = st.summary || [];
-    body.innerHTML = `<p class="rd">${gap ? `Au mieux ${num(gap, 0)} point${gap >= 1.5 ? 's' : ''} d'écart avec un prix ordinaire : ces repères aident à lire la séance, ils ne donnent pas d'entrée à eux seuls.` : 'Ces repères aident à lire la séance, ils ne donnent pas d\'entrée à eux seuls.'}</p>` +
+    VIZ.swap(body, `<p class="rd">${gap ? `Au mieux ${num(gap, 0)} point${gap >= 1.5 ? 's' : ''} d'écart avec un prix ordinaire : ces repères aident à lire la séance, ils ne donnent pas d'entrée à eux seuls.` : 'Ces repères aident à lire la séance, ils ne donnent pas d\'entrée à eux seuls.'}</p>` +
       `${VIZ.hbars(R, {max: 100, markText: 'un prix ordinaire', cls: 'slim'})}<div class="lg"><span><i style="background:${VIZ.C.acc}"></i>le repère</span><span><i class="wm"></i>un prix ordinaire au même endroit</span></div>` +
       `<p class="muted small">Mesuré sur ${esc(st.symbol)}${st.proxy ? ' (pas encore de mesure propre à cette paire)' : ''}, du ${esc(frDay(st.from))} au ${esc(frDay(st.to))}, ${VIZ.num(st.n)} séances.</p>` +
-      (L.length ? VIZ.more('Chaque mesure en détail', `<ul>${L.map(x => { const v = VERD[x.verdict] || VERD.insuffisant; return `<li><span class="pill ${v[0]}">${v[1]}</span> ${esc(x.text)}</li>`; }).join('')}</ul>`) : '');
+      (L.length ? VIZ.more('Chaque mesure en détail', `<ul>${L.map(x => { const v = VERD[x.verdict] || VERD.insuffisant; return `<li><span class="pill ${v[0]}">${v[1]}</span> ${esc(x.text)}</li>`; }).join('')}</ul>`) : ''));
   }
   // ---------- donnees ----------
   function message(html) {
@@ -602,13 +602,14 @@ const TPO = (() => {
     }
     const fine = opts().fine, rowsOf = {M: 120, W: 120, D: 120, '4h': 72, '1h': 40};
     try {
-      const d = await LT.api(`/api/tpo?symbol=${sym}&kind=${k}&n=${N[k]}${fine ? '&rows=' + rowsOf[k] : ''}`);
+      const d = await LT.once('tpo', [sym, k, !!fine].join('|'), `/api/tpo?symbol=${sym}&kind=${k}&n=${N[k]}${fine ? '&rows=' + rowsOf[k] : ''}`);
       if (sym !== LT.st.symbol || k !== kindNow() || !on) return;
       if (!d.ready) { message('Données en cours de chargement…'); return; }
       message(!(d.sessions || []).length ? 'Pas encore de séance à afficher pour cette paire.' : '');
       data[k] = d;
       tc.setData(d, k); renderAct(); renderCtx(k); renderStudy();
     } catch (e) {
+      if (LT.quiet(e)) return;                                          // V72 : lecture d'une autre paire, abandonnée
       message(/^HTTP 404$/.test(e.message) ? `Le programme du terminal ne connaît pas encore le TPO : ferme la fenêtre noire « Liq Terminal » puis relance <b>${esc(LT.LAUNCHER)}</b>.`
         : `TPO indisponible pour le moment : ${esc(e.message)}`);
     }

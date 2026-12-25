@@ -1,7 +1,6 @@
 """V54 : onglet Quant allégé (« L'essentiel » en grandes cases avec une phrase de lecture, détail rangé dessous), têtes courtes des
 fenêtres sous le graphique, unité de temps 3 minutes, onglet Assistant retiré de la page."""
 from __future__ import annotations
-import re
 import shutil
 import subprocess
 import unittest
@@ -45,8 +44,9 @@ class AssistantRemovedTest(unittest.TestCase):
         for s in ("loadChat", "chatView", "renderSugg", "CHAT_SUGG"):
             self.assertNotIn(s, app, s)
         self.assertNotIn("#desk.lchat", css)
-        self.assertIn("$('#chatInstall').onclick", app)                   # réglages de Claude pour Telegram : gardés
-        self.assertIn("Pose tes questions sur Telegram, au même bot que les idées :", html)
+        for s in ("chatInstall", "chatKey", "xAccounts", "xToken"):         # V72 : la discussion et les avis sur X sont retirés aussi des réglages
+            self.assertNotIn(s, app, s)
+            self.assertNotIn(s, html, s)
 
 
 class QuantPageTest(unittest.TestCase):
@@ -59,7 +59,7 @@ class QuantPageTest(unittest.TestCase):
             self.assertNotIn(s, js, s)
         for gone in ("function venuesCard", "function profileCard", "function derivsCard", "function regimeCard", "function lastSignals", "data-qgo", "data-qtab"):
             self.assertNotIn(gone, js, gone)
-        self.assertEqual(js.count("data-part="), 14 + 2)                                                                                        # quatorze emplacements fixes : la page ne saute pas pendant les lectures
+        self.assertEqual(js.count("data-part="), 16 + 2)                                                                                        # emplacements fixes (V72 : deux de plus, « Qui est piégé ? ») : la page ne saute pas pendant les lectures
 
     @unittest.skipUnless(shutil.which("node"), "node absent")
     def test_syntax(self):

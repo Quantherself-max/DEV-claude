@@ -167,7 +167,7 @@ class PageTest(unittest.TestCase):
     def test_migration_once(self):
         desk = read("desk.js")
         for s in ("function migrate55(s)", "if (!s || s.v55) return s;", "s.paneOrder = ['delta', 'dspot', 'cvd', 'oi', 'liq'];",
-                  "if (e.fund === true) e.fund = false;", "return migrate55(u.set);"):
+                  "if (e.fund === true) e.fund = false;", "return migrate72(migrate55(u.set));"):
             self.assertIn(s, desk, s)
 
     def test_tradingview_look(self):

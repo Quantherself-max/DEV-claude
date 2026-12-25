@@ -23,7 +23,9 @@ from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 
+from engine import calme
 from engine import footprint as fpm
+from engine import gros as gsm
 from engine import sizeflow as sfm
 from . import listing, net
 from .files import write_text
@@ -72,10 +74,11 @@ def archive_tick(raw: bytes):
     return (float(px[0]), fpm.finest(px)) if px else None
 
 
-def parse_day(raw: bytes, step: float | None = None, tick: float | None = None, flow=None):
+def parse_day(raw: bytes, step: float | None = None, tick: float | None = None, flow=None, big=None):
     """Archive aggTrades d'un jour -> (empreinte fermee, premier numero, dernier numero, temps du dernier, nombre). Lecture en flux (memoire
     faible meme pour les jours les plus charges du BTC). Le pas de cotation est deduit de l'ecriture des prix si `tick` est None (archive_tick).
-    V39 : `flow` (engine/sizeflow.SizeFlow) recoit aussi chaque transaction ; les archives spot donnent le temps en microsecondes depuis 2025."""
+    V39 : `flow` (engine/sizeflow.SizeFlow) recoit aussi chaque transaction ; les archives spot donnent le temps en microsecondes depuis 2025.
+    V72 : `big` (engine/gros.Gros) aussi, pour les gros ordres."""
     if tick is None:
         head = archive_tick(raw)
         if head is None:
@@ -85,6 +88,7 @@ def parse_day(raw: bytes, step: float | None = None, tick: float | None = None, 
     name = z.namelist()[0]
     fp = None
     fadd = flow.add_unlocked if flow is not None else None
+    badd = big.add if big is not None else None
     first = last = last_t = None
     n = 0
     with z.open(name) as fh:
@@ -103,15 +107,21 @@ def parse_day(raw: bytes, step: float | None = None, tick: float | None = None, 
             add(p, q, m, t)
             if fadd is not None:
                 fadd(p, q, m, t)
+            if badd is not None:
+                badd(p, q, m, t)
             if first is None:
                 first = i
             last, last_t = i, t
             n += 1
+            if not n & 2047:
+                calme.souffle()                                      # V72 : un à deux millions de lignes : la page passe devant
     if fp is None:
         return None
     fp.seal(2 ** 62)
     if flow is not None:
         flow.flush()
+    if big is not None:
+        big.flush()
     return fp, first, last, last_t, n
 
 
@@ -145,6 +155,7 @@ class TradeSync:
         self.vision_base = vision_base or (VISION_SPOT if self.market == "spot" else VISION)
         self.rest_path = REST_PATH[self.market]
         self.flow = sfm.SizeFlow()                                   # V39 : delta par taille d'ordre, nourri en meme temps que l'empreinte
+        self.big = gsm.Gros(gsm.floor_of(self.symbol)) if self.market == "perp" else None      # V72 : gros ordres au marche, nourris de meme
         self.flow_days = self.days if flow_days is None else max(0, min(self.days, int(flow_days)))   # jours recents ou il doit exister
         self.rest_pause = rest_pause
         self.gate, self._slot = gate, None                           # V70 : file commune aux paires, et notre place dans cette file
@@ -244,19 +255,24 @@ class TradeSync:
 
     def _drain(self) -> int:
         n = 0
-        fp = self.fp
         d0 = day_of(self.head_t) if self.head_t is not None else None
         while self.q and self.q[0][0] <= self.head_id + 1:
             a, p, qty, m, t = self.q.popleft()
             if a == self.head_id + 1:
-                fp.add(p, qty, m, t)
-                self.flow.add(p, qty, m, t)
+                self._take(p, qty, m, t)
                 self.head_id, self.head_t = a, t
                 self.day_last[t - t % DAY] = (a, t)
                 n += 1
         if n:
             self._cover_tail(d0)
         return n
+
+    def _take(self, p: float, qty: float, m: bool, t: int) -> None:
+        """Une transaction de plus, a la suite : empreinte, flux par taille, gros ordres."""
+        self.fp.add(p, qty, m, t)
+        self.flow.add(p, qty, m, t)
+        if self.big is not None:
+            self.big.add(p, qty, m, t)
 
     def _cover_tail(self, d0=None):
         """Couverture de la queue jusqu'a la derniere transaction integree ; jours touches depuis `d0` marques a sauvegarder."""
@@ -309,8 +325,7 @@ class TradeSync:
             t = int(r["T"])
             if t > 100_000_000_000_000:                              # microsecondes (API spot si demande)
                 t //= 1000
-            self.fp.add(float(r["p"]), float(r["q"]), bool(r["m"]), t)
-            self.flow.add(float(r["p"]), float(r["q"]), bool(r["m"]), t)
+            self._take(float(r["p"]), float(r["q"]), bool(r["m"]), t)
             self.head_id, self.head_t = a, t
             self.day_last[t - t % DAY] = (a, t)
             n += 1
@@ -342,6 +357,8 @@ class TradeSync:
         for s in (self.done, self.missing, self.dirty, self.day_last):
             s.clear()
         self.flow.reset()
+        if self.big is not None:
+            self.big.reset()
         self.head_id = self.head_t = self.tail_start = None
         self.catching_up, self.rest_at, self.state = True, 0.0, "relecture au bon pas de prix"
         self.fp = fpm.Footprint(step, tick) if step else None
@@ -395,11 +412,12 @@ class TradeSync:
         return d < day_of(self.now_ms()) - self.flow_days * DAY or self.flow.complete(d, d + DAY)
 
     def _load_day(self, d: int, raw: bytes):
-        dflow = sfm.SizeFlow()
+        dflow, dbig = sfm.SizeFlow(), gsm.Gros(self.big.floor) if self.big is not None else None
         head = archive_tick(raw) if self.fp is not None else None
         if head is not None:
             self._finer(*head)
-        res = parse_day(raw, self.fp.step if self.fp else None, self.fp.tick if self.fp else None, dflow)
+        with calme.tour:                                             # V72 : un seul gros calcul de fond à la fois, toutes paires confondues
+            res = parse_day(raw, self.fp.step if self.fp else None, self.fp.tick if self.fp else None, dflow, dbig)
         if res is None:
             self.missing[d] = time.time() + RETRY_404
             return
@@ -417,6 +435,8 @@ class TradeSync:
         if vals is not None:
             self.flow.put_day(d, vals)
         self.flow.cover(d, d + DAY)
+        if dbig is not None:
+            self.big.put_day(d, dbig.days.get(d))
         self.done.add(d)
         self.missing.pop(d, None)
         self.dirty.discard(d)
@@ -467,6 +487,9 @@ class TradeSync:
             fl = self.flow.day_values(d)
             if fl is not None and self.flow.covered_ms(d, d + DAY) >= self.fp.covered_ms(d, d + DAY):
                 extra = {**extra, "flow": fl}                        # V39 : flux par taille, couvert comme l'empreinte de ce jour
+            gros = self.big.pack(d) if self.big is not None else None
+            if gros is not None:
+                extra = {**extra, "big": gros}                       # V72 : gros ordres du jour
             tmp.write_bytes(gzip.compress(self.fp.day_blob(d, extra), compresslevel=5))
             tmp.replace(self._path(d))
         except OSError as e:
@@ -507,6 +530,8 @@ class TradeSync:
                 self.flow.put_day(d, head["flow"])
                 for a, b in head.get("cov", []):
                     self.flow.cover(int(a), int(b))
+            if self.big is not None and isinstance(head.get("big"), dict):
+                self.big.unpack(d, head["big"])                       # V72 ; un jour garde par une version d'avant n'en a pas : rien n'est relu pour ca
             if self._day_ok(d):
                 self.done.add(d)
             if head.get("lastId") is not None:
@@ -541,6 +566,8 @@ class TradeSync:
         if self.fp.first_covered() is not None and self.fp.first_covered() < oldest - DAY:
             self.fp.drop_before(oldest)
             self.flow.drop_before(oldest)
+            if self.big is not None:
+                self.big.drop_before(oldest)
             for d in [x for x in self.done if x < oldest]:
                 self.done.discard(d)
             for d in [x for x in self.day_last if x < oldest]:

@@ -6,8 +6,10 @@
 - Nombre d'ordres par prix : Binance ne publie pas le detail ordre par ordre (« L3 »). Le carnet OKX du meme perpetuel USDT donne, pour
   chaque prix, la taille ET le NOMBRE d'ordres ; continuite controlee par seqId et somme de controle (CRC32 des 25 premiers niveaux).
 - Ruban (transactions agregees Binance, recues par LiveFeed) : vitesse (transactions par seconde), part acheteuse, gros ordres executes
-  (au-dessus du 99,7e centile des 5 000 dernieres transactions et d'un plancher par paire), volume echange par prix depuis la derniere
-  remise a zero, latence (heure de l'evenement chez Binance -> reception ici).
+  (engine/gros.py), volume echange par prix de la derniere heure, latence (heure de l'evenement chez Binance -> reception ici).
+V72 : plus d'absorptions « en direct » (une minute d'echanges a un prix). Mesurees sur 48 journees de 2026 (BTC et SOL, chaque transaction) : le prix
+passait au travers dans les minutes suivantes trois fois sur quatre, et parmi celles d'ou il repartait, une sur trois seulement tenait une heure. Il reste une
+seule definition, celle des bougies (engine/absorption.py), mesuree sur sept ans.
 SimFlow fabrique les memes donnees en mode simule (prix fictifs) pour que l'ecran fonctionne hors ligne."""
 from __future__ import annotations
 import json
@@ -16,15 +18,14 @@ import random
 import threading
 import time
 import zlib
-from bisect import insort
 from collections import deque
 
+from engine import gros
+from .heatbook import CTVAL
 from .ws import WSClient, port_fallbacks
 
-MIN_BIG_USD = {"BTC": 250_000.0, "ETH": 100_000.0, "SOL": 50_000.0, "PUMP": 25_000.0}
-DEFAULT_MIN_BIG = 25_000.0
-BIG_PCT = 0.997
 OKX_DEPTH_CHECK = 25
+FOOT_MIN = 60                                            # V72 : volume echange affiche a cote du carnet : la derniere heure
 
 
 def base_of(sym: str) -> str:
@@ -223,175 +224,17 @@ def _nice(raw: float) -> float:
     return 10 * e
 
 
-class AbsorbWatch:
-    """Absorptions en direct (V21), au prix pres : sur les WINDOW dernieres secondes, beaucoup de volume agressif d'un seul cote a une meme
-    tranche de prix (au moins deux fois plus que l'autre cote), sans que le prix passe au travers (jamais plus d'une tranche au-dela depuis
-    le premier echange a ce prix). Ensuite : CONFIRMEE (le prix s'eloigne de 6 tranches dans le sens de l'absorption), CASSEE (il traverse
-    de 2 tranches) ou TENUE (ni l'un ni l'autre en CONFIRM secondes). Une seule absorption signalee par episode a un prix. « Reapprovisionnee » : il s'est execute a ce prix au moins deux fois
-    la taille encore affichee dans le carnet Binance : un gros ordre passif se recharge (souvent un ordre cache, « iceberg »).
-    Seuil : 95e centile des plus gros volumes d'un cote par tranche (releve toutes les 5 s sur la derniere heure), avec un plancher en
-    dollars par paire. Tranche : environ 0,02 % du prix. Rien n'est mesure sur l'historique (il faudrait chaque transaction et le carnet)."""
-    WINDOW = 60.0
-    CONFIRM = 300.0
-    SAMPLE = 5.0
-    MIN_SAMPLES = 60
-    AWAY = 6                                             # confirmee : le prix s'eloigne de 6 tranches (environ 0,12 %)
-    FLOOR = {"BTC": 1_500_000.0, "ETH": 600_000.0, "SOL": 300_000.0, "PUMP": 100_000.0}
-    DEFAULT_FLOOR = 150_000.0
-
-    def __init__(self, sym: str, book_size=None):
-        self.sym = sym
-        self.floor = self.FLOOR.get(base_of(sym.upper()), self.DEFAULT_FLOOR)
-        self.book_size = book_size                       # (bas, haut, "bid" | "ask") -> taille affichee, ou None
-        self.step = None
-        self.trades: deque = deque()                     # (t_s, tranche, quantite, cote)
-        self.agg: dict = {}                              # tranche -> [achat, vente agressifs, debut vendeurs dominants, debut acheteurs dominants, deja signale (vendeurs, acheteurs)]
-        self.kmin: deque = deque()                       # minimum / maximum glissants des tranches echangees : (t_s, tranche)
-        self.kmax: deque = deque()
-        self.samples: deque = deque(maxlen=720)
-        self.thr = None
-        self.next_sample = 0.0
-        self.events: deque = deque(maxlen=400)
-        self.open: dict = {}
-        self.seq = 0
-
-    def _since(self, dq, t0):
-        """Minimum (ou maximum) des tranches echangees depuis t0 : premier element de la file monotone a partir de t0."""
-        for t, k in dq:
-            if t >= t0:
-                return k
-        return None
-
-    def on_trade(self, t_s: float, price: float, qty: float, side: str):
-        if self.step is None:
-            self.step = _nice(price * 0.0002)
-        k = math.floor(price / self.step + 1e-9)
-        self.trades.append((t_s, k, qty, side))
-        a = self.agg.get(k)
-        if a is None:
-            a = self.agg[k] = [0.0, 0.0, None, None, False, False]
-        a[0 if side == "buy" else 1] += qty
-        self._mark(a, t_s, price)
-        while self.kmin and self.kmin[-1][1] >= k:
-            self.kmin.pop()
-        self.kmin.append((t_s, k))
-        while self.kmax and self.kmax[-1][1] <= k:
-            self.kmax.pop()
-        self.kmax.append((t_s, k))
-        cut = t_s - self.WINDOW
-        while self.trades and self.trades[0][0] < cut:
-            _t, k0, q0, s0 = self.trades.popleft()
-            b = self.agg.get(k0)
-            if b is not None:
-                b[0 if s0 == "buy" else 1] -= q0
-                if b[0] <= 1e-12 and b[1] <= 1e-12:
-                    del self.agg[k0]
-                else:
-                    self._mark(b, t_s, price)
-        while self.kmin and self.kmin[0][0] < cut:
-            self.kmin.popleft()
-        while self.kmax and self.kmax[0][0] < cut:
-            self.kmax.popleft()
-        if t_s >= self.next_sample:
-            self.next_sample = t_s + self.SAMPLE
-            if self.agg:
-                self.samples.append(max(max(b[0], b[1]) for b in self.agg.values()) * price)
-                if len(self.samples) >= self.MIN_SAMPLES:
-                    srt = sorted(self.samples)
-                    self.thr = max(self.floor, srt[int(0.95 * (len(srt) - 1))])
-        self._resolve(k, t_s)
-        self._check(k, t_s, price)
-
-    def _mark(self, b, t_s, price):
-        """Debut de la domination d'un cote a une tranche (au moins 30 % du seuil et deux fois l'autre cote) ; oublie sous 20 % ou 1,5 fois."""
-        if self.thr is None:
-            return
-        for i, (mine, other) in ((2, (b[1], b[0])), (3, (b[0], b[1]))):
-            usd = mine * price
-            if b[i] is None:
-                if usd >= 0.3 * self.thr and mine >= 2 * other:
-                    b[i] = t_s
-            elif usd < 0.2 * self.thr or mine < 1.5 * other:
-                b[i], b[i + 2] = None, False                     # fin de l'episode : une nouvelle absorption pourra etre signalee ici
-
-    def _resolve(self, k, t_s):
-        for key, ev in list(self.open.items()):
-            k0, side = key
-            if side == "bull":
-                st = "cassée" if k <= k0 - 2 else "confirmée" if k >= k0 + self.AWAY else None
-            else:
-                st = "cassée" if k >= k0 + 2 else "confirmée" if k <= k0 - self.AWAY else None
-            if st is None and t_s - ev["t"] / 1000.0 > self.CONFIRM:
-                st = "tenue"
-            if st:
-                ev["status"], ev["end"] = st, int(t_s * 1000)
-                del self.open[key]
-            else:
-                b = self.agg.get(k0)
-                if b:                                            # le volume absorbe continue de grossir tant que l'absorption dure
-                    ev["buy"], ev["sell"] = max(ev["buy"], b[0]), max(ev["sell"], b[1])
-                    ev["delta"] = ev["buy"] - ev["sell"]
-                    done = ev["sell"] if side == "bull" else ev["buy"]
-                    px = (k0 + 0.5) * self.step
-                    ev["usd"] = max(ev["usd"], round(done * px))
-                    if self.thr:
-                        ev["ratio"] = max(ev.get("ratio") or 0, round(done * px / self.thr, 2))
-
-    def _check(self, k, t_s, price):
-        if self.thr is None:
-            return
-        b = self.agg.get(k)
-        if not b:
-            return
-        buy, sell, t_bull, t_bear, done_bull, done_bear = b
-        if t_bull is not None and not done_bull and sell * price >= self.thr and sell >= 2 * buy:
-            lo = self._since(self.kmin, t_bull)                  # depuis que les vendeurs dominent ici, le prix n'est pas passe au travers
-            if lo is not None and lo >= k - 1 and self._open(k, "bull", t_s, price, buy, sell):
-                b[4] = True                                      # une seule absorption par episode a ce prix
-        if t_bear is not None and not done_bear and buy * price >= self.thr and buy >= 2 * sell:
-            hi = self._since(self.kmax, t_bear)
-            if hi is not None and hi <= k + 1 and self._open(k, "bear", t_s, price, buy, sell):
-                b[5] = True
-
-    def _open(self, k, side, t_s, price, buy, sell):
-        for kk in (k, k - 1, k + 1):                             # une seule absorption en cours par prix (et par tranche voisine)
-            if (kk, side) in self.open:
-                return False
-        size = None
-        if self.book_size:
-            try:
-                size = self.book_size(k * self.step, (k + 1) * self.step, "bid" if side == "bull" else "ask")
-            except Exception:
-                size = None
-        done = sell if side == "bull" else buy
-        self.seq += 1
-        ev = {"id": self.seq, "t": int(t_s * 1000), "price": round(k * self.step, 10), "step": self.step, "side": side,
-              "buy": buy, "sell": sell, "delta": buy - sell, "usd": round(done * price), "status": "en cours", "end": None,
-              "shown": size, "refill": (bool(size) and done >= 2 * size) if size is not None else None,
-              "ratio": round(done * price / self.thr, 2)}               # V21.1 : taille par rapport au seuil du moment (forte : au moins 1,5)
-        self.open[(k, side)] = ev
-        self.events.append(ev)
-        return True
-
-    def recent(self, since_ms: int = 0, limit: int = 200):
-        return [dict(e) for e in self.events if e["t"] >= since_ms][-limit:]
-
-
 class Tape:
     """Ruban d'une paire (transactions agregees Binance)."""
 
-    def __init__(self, sym: str, now=time.time, book_size=None):
+    def __init__(self, sym: str, now=time.time):
         self.sym, self.now = sym, now
-        self.absorb = AbsorbWatch(sym, book_size)
         self.lock = threading.Lock()
         self.recent: deque = deque()                     # (t_reception_s, cote) des 60 dernieres secondes
-        self.notional: deque = deque(maxlen=5000)
-        self.sorted_n: list = []
-        self.n_seen = 0
-        self.thr = MIN_BIG_USD.get(base_of(sym), DEFAULT_MIN_BIG)
-        self.floor = self.thr
-        self.big: deque = deque(maxlen=3000)
-        self.foot: dict = {}                             # prix -> [achat agressif, vente agressive] depuis la remise a zero
+        self.big = gros.Gros(gros.floor_of(sym), keep=2)  # V72 : gros ordres recus en direct (data/trades.py a tous ceux des 15 derniers jours)
+        self.foot: dict = {}                             # V72 : prix -> [achat agressif, vente agressive, transactions] de la derniere heure
+        self.foot_step = None                            # finesse des prix : environ 0,001 % (1 $ sur le BTC)
+        self.mins: deque = deque()                       # (minute, {prix: [achat, vente, transactions]}) : ce qui sortira de l'heure
         self.since = int(self.now() * 1000)
         self.lat = deque(maxlen=200)
         self.last = None
@@ -399,7 +242,6 @@ class Tape:
     def on_trade(self, price: float, qty: float, buyer_maker: bool, t_ms: int, e_ms: int | None = None, recv_s: float | None = None):
         recv_s = recv_s or self.now()
         side = "sell" if buyer_maker else "buy"             # acheteur « maker » = c'est le vendeur qui a frappe le carnet
-        usd = price * qty
         with self.lock:
             self.last = (price, t_ms)
             self.recent.append((recv_s, side))
@@ -407,17 +249,41 @@ class Tape:
                 self.recent.popleft()
             if e_ms:
                 self.lat.append(recv_s * 1000 - e_ms)
-            f = self.foot.setdefault(price, [0.0, 0.0])
-            f[0 if side == "buy" else 1] += qty
-            self.absorb.on_trade(t_ms / 1000.0, price, qty, side)
-            self.notional.append(usd)
-            self.n_seen += 1
-            if self.n_seen % 250 == 0:
-                srt = sorted(self.notional)
-                q = srt[min(len(srt) - 1, int(BIG_PCT * len(srt)))]
-                self.thr = max(self.floor if self.n_seen < 1000 else self.floor / 2, q)
-            if usd >= self.thr:
-                self.big.append({"t": int(t_ms), "price": price, "qty": qty, "usd": round(usd), "side": side})
+            self._foot_add(recv_s, price, side, qty)
+            self.big.add(price, qty, buyer_maker, int(t_ms))
+
+    def _foot_add(self, t_s: float, price: float, side: str, qty: float):
+        """V72 : volume echange par prix sur une heure glissante. Avant, tout s'accumulait depuis le demarrage : illisible au bout d'une
+        journee, et une memoire qui grossissait sans fin."""
+        if self.foot_step is None:
+            self.foot_step = _nice(price * 1e-5)
+        st, m = self.foot_step, int(t_s // 60)
+        p = round(math.floor(price / st + 1e-9) * st, 10)
+        self._foot_cut(m)
+        if not self.mins or self.mins[-1][0] < m:
+            self.mins.append((m, {}))
+        i = 0 if side == "buy" else 1
+        for d in (self.foot, self.mins[-1][1]):
+            f = d.setdefault(p, [0.0, 0.0, 0])
+            f[i] += qty
+            f[2] += 1
+
+    def _foot_cut(self, m: int):
+        while self.mins and self.mins[0][0] <= m - FOOT_MIN:
+            for p, (b, s, n) in self.mins.popleft()[1].items():
+                f = self.foot.get(p)
+                if f is None:
+                    continue
+                f[0], f[1], f[2] = f[0] - b, f[1] - s, f[2] - n
+                if f[2] <= 0:                                # plus aucune transaction de l'heure a ce prix : pas de residu d'arrondi
+                    del self.foot[p]
+
+    def hour(self) -> tuple:
+        """({prix: (achats, ventes)}, debut de la fenetre en ms) : la derniere heure, ou depuis le demarrage s'il est plus recent."""
+        now = self.now()
+        with self.lock:
+            self._foot_cut(int(now // 60))
+            return {p: (f[0], f[1]) for p, f in self.foot.items()}, max(self.since, int((now - FOOT_MIN * 60) * 1000))
 
     def speed(self, window: float = 5.0):
         now = self.now()
@@ -425,14 +291,6 @@ class Tape:
             sel = [s for t, s in self.recent if t >= now - window]
         n = len(sel)
         return {"perSec": round(n / window, 1), "buyShare": (sum(1 for s in sel if s == "buy") / n) if n else None, "n60": len(self.recent)}
-
-    def reset(self):
-        with self.lock:
-            self.foot, self.since = {}, int(self.now() * 1000)
-
-    def absorptions(self, since_ms: int = 0):
-        with self.lock:
-            return self.absorb.recent(since_ms)
 
     def latency(self):
         return _median(self.lat)
@@ -473,6 +331,23 @@ def ladder_rows(step: float, center: float, rows: int, bids, asks, okx_bids=(), 
     return [[round(k * step, 10), *v] for k, v in sorted(acc.items(), reverse=True)]
 
 
+def more_levels(step: float, okx_bids, okx_asks, ct: float, deep: dict | None):
+    """V72 : ce qui s'ajoute au carnet Binance en direct, en pieces : OKX en direct (tailles en contrats de `ct` pieces), puis les carnets
+    photographies (deep["rows"] : (bourse, cote, prix, dollars)). Une photo d'OKX ne compte que la ou le direct ne va pas. Tranches plus
+    fines que les photos : le direct seulement. -> (achats, ventes, noms des bourses)."""
+    bids, asks = [(p, s * ct) for p, s, _ in okx_bids], [(p, s * ct) for p, s, _ in okx_asks]
+    names = ["OKX"] if bids or asks else []
+    if deep and deep.get("rows") and step >= 0.9 * deep["step"]:
+        lo, hi = min((p for p, _ in bids), default=math.inf), max((p for p, _ in asks), default=-math.inf)
+        for ex, side, p, usd in deep["rows"]:
+            if ex == "OKX" and lo <= p <= hi:
+                continue
+            (bids if side == "bid" else asks).append((p, usd / p))
+            if ex not in names:
+                names.append(ex)
+    return bids, asks, names
+
+
 class OrderFlow:
     """Coordonne les carnets et le ruban de toutes les paires. LiveFeed lui transmet les transactions (on_trade)."""
 
@@ -481,20 +356,10 @@ class OrderFlow:
         self.ws_public, self.okx_ws, self.ctx, self.now = ws_public.rstrip("/"), okx_ws, ssl_context, now
         self.books = {s: BinanceBook(s, fetch_snapshot, threaded, now) for s in self.symbols}
         self.okx = {okx_inst(s): OkxBook(okx_inst(s)) for s in self.symbols}
-        self.tapes = {s: Tape(s, now, self._book_size(s)) for s in self.symbols}
+        self.tapes = {s: Tape(s, now) for s in self.symbols}
         self.clients: dict = {}
         self._ping = 0.0
         self.okx_error = ""
-
-    def _book_size(self, sym):
-        """Taille affichee dans le carnet Binance entre deux prix, cote acheteur (bid) ou vendeur (ask) ; None si le carnet n'est pas synchronise."""
-        def size(lo, hi, side):
-            bk = self.books[sym]
-            if not bk.synced:
-                return None
-            bids, asks = bk.levels()
-            return sum(q for p, q in (bids if side == "bid" else asks) if lo <= p < hi)
-        return size
 
     # --- messages ---
     def on_depth(self, text: str):
@@ -546,7 +411,9 @@ class OrderFlow:
             tp.on_trade(float(x["p"]), float(x["q"]), bool(x.get("m")), int(x["T"]), int(x["E"]) if x.get("E") else None, recv_s)
 
     # --- lecture ---
-    def ladder(self, sym: str, step: float, rows: int = 60, center: float | None = None, big_since: int = 0) -> dict:
+    def ladder(self, sym: str, step: float, rows: int = 60, center: float | None = None, deep: dict | None = None, traded=None) -> dict:
+        """V72 : tailles de Binance et d'OKX en direct, plus ce que les autres carnets photographies montrent (deep : data/murs.py) ; volumes
+        echanges : `traded` ({prix: (achats, ventes)}, debut) d'apres chaque transaction, sinon le direct de la derniere heure."""
         sym = sym.upper()
         bk, ok, tp = self.books[sym], self.okx[okx_inst(sym)], self.tapes[sym]
         bids, asks = bk.levels()
@@ -554,24 +421,18 @@ class OrderFlow:
         bb = max((p for p, _ in bids), default=None)
         ba = min((p for p, _ in asks), default=None)
         mid = center or ((bb + ba) / 2 if bb and ba else (tp.last[0] if tp.last else None))
-        out = {"symbol": sym, "ready": mid is not None, "step": step, "mid": mid, "bestBid": bb, "bestAsk": ba, "since": tp.since,
+        foot, since = traded or tp.hour()
+        out = {"symbol": sym, "ready": mid is not None, "step": step, "mid": mid, "bestBid": bb, "bestAsk": ba, "since": since,
                "book": {"source": "Binance", "synced": bk.synced, "error": bk.error, "resyncs": bk.resyncs},
                "orders": {"source": "OKX", "synced": ok.synced, "check": ok.check, "error": ok.error or self.okx_error},
-               "tape": tp.speed(), "latency": {"trades": tp.latency(), "book": bk.latency()}, "threshold": round(tp.thr),
-               "big": [b for b in list(tp.big) if b["t"] >= big_since][-500:], "absorb": tp.absorptions(big_since),
-               "absorbThr": tp.absorb.thr}
+               "tape": tp.speed(), "latency": {"trades": tp.latency(), "book": bk.latency()}}
         if mid is None or step <= 0:
             out["rows"] = []
             return out
-        with tp.lock:
-            foot = dict(tp.foot)
-        out["rows"] = ladder_rows(step, mid, max(4, min(int(rows), 400)), bids, asks, obids, oasks, foot)
+        b2, a2, names = more_levels(step, obids, oasks, CTVAL.get(base_of(sym), 1.0), deep)
+        out["book"]["names"] = [n for n, on in (("Binance", bool(bids)),) if on] + names
+        out["rows"] = ladder_rows(step, mid, max(4, min(int(rows), 400)), bids + b2, asks + a2, obids, oasks, foot)
         return out
-
-    def reset(self, sym: str):
-        t = self.tapes.get(sym.upper())
-        if t:
-            t.reset()
 
     def status(self):
         return {k: {"connected": c.connected, "lastMsg": c.last_msg, "error": c.last_error, "connects": c.connects} for k, c in self.clients.items()}
@@ -608,7 +469,6 @@ class SimFlow:
         self.tapes = {s: Tape(s, now) for s in self.symbols}
         self.lock = threading.Lock()
         self._last = {s: now() for s in self.symbols}
-        self._episode = {s: (now() + 330.0, None) for s in self.symbols}  # V21 : episodes d'absorption fabriques (debut, (fin, cote, prix)) ; le premier apres la mise en route du seuil
 
     def _pump(self, sym):
         """Ajoute les transactions fictives ecoulees depuis le dernier appel (environ 20 par seconde)."""
@@ -622,37 +482,26 @@ class SimFlow:
         if not px:
             return
         tp = self.tapes[sym]
-        nxt, ep = self._episode[sym]
         dec = max(2, 6 - math.floor(math.log10(px)))                 # V42 : decimales selon le prix (PUMP a 0,004 : arrondi a 2 decimales = 0)
         for i in range(n):
             t = last + (i + 1) * (now - last) / n
-            if ep is None and t >= nxt:                     # de temps en temps, un gros ordre passif absorbe les agressifs pendant 25 s
-                side = "bull" if self.rnd.random() < 0.5 else "bear"
-                ep = (t + 25.0, side, round(px * (1 - 0.0003 if side == "bull" else 1 + 0.0003), dec))
-            if ep is not None and t > ep[0]:
-                nxt, ep = t + self.rnd.uniform(600, 1500), None
             p = round(px * (1 + self.rnd.gauss(0, 0.0004)), dec)
             usd = math.exp(self.rnd.gauss(8.0, 1.6))
-            maker = self.rnd.random() < 0.5
-            if ep is not None:
-                lvl = ep[2]
-                p = max(p, lvl) if ep[1] == "bull" else min(p, lvl)          # le prix ne passe pas au travers
-                if self.rnd.random() < 0.5:
-                    p, usd, maker = lvl, math.exp(self.rnd.gauss(11.2, 0.5)), ep[1] == "bull"   # vendeurs (acheteurs) agressifs absorbes
-            tp.on_trade(p, usd / p, maker, int(t * 1000), int(t * 1000) - 40, t)
-        self._episode[sym] = (nxt, ep)
+            if self.rnd.random() < 0.002:                            # de temps en temps, un gros ordre
+                usd = tp.big.floor * math.exp(self.rnd.gauss(1.0, 0.8))
+            tp.on_trade(p, usd / p, self.rnd.random() < 0.5, int(t * 1000), int(t * 1000) - 40, t)
 
-    def ladder(self, sym: str, step: float, rows: int = 60, center: float | None = None, big_since: int = 0) -> dict:
+    def ladder(self, sym: str, step: float, rows: int = 60, center: float | None = None, deep: dict | None = None, traded=None) -> dict:
         sym = sym.upper()
         with self.lock:
             self._pump(sym)
         px = self.price_of(sym)
         tp = self.tapes[sym]
-        out = {"symbol": sym, "ready": bool(px), "simulated": True, "step": step, "mid": px, "since": tp.since,
+        foot, since = traded or tp.hour()
+        out = {"symbol": sym, "ready": bool(px), "simulated": True, "step": step, "mid": px, "since": since,
                "book": {"source": "simulé", "synced": True, "error": "", "resyncs": 0},
                "orders": {"source": "simulé", "synced": True, "check": True, "error": ""},
-               "tape": tp.speed(), "latency": {"trades": 40, "book": 60}, "threshold": round(tp.thr),
-               "big": [b for b in list(tp.big) if b["t"] >= big_since][-500:], "absorb": tp.absorptions(big_since), "absorbThr": tp.absorb.thr}
+               "tape": tp.speed(), "latency": {"trades": 40, "book": 60}}
         if not px or step <= 0:
             out["rows"] = []
             return out
@@ -664,16 +513,11 @@ class SimFlow:
                 q = rnd.expovariate(1.0) * 40000 / px * (3 if rnd.random() < 0.04 else 1)
                 book.append((p, q))
                 okx.append((p, q, max(1, int(q * px / 4000) + rnd.randint(0, 3))))
-        with tp.lock:
-            foot = dict(tp.foot)
-        out["rows"] = ladder_rows(step, center or px, max(4, min(int(rows), 400)), bids, asks, ob, oa, foot)
+        b2, a2, names = more_levels(step, (), (), 1.0, deep)
+        out["book"]["names"] = ["Binance", "OKX"] + [n for n in names if n != "OKX"]
+        out["rows"] = ladder_rows(step, center or px, max(4, min(int(rows), 400)), bids + b2, asks + a2, ob, oa, foot)
         out["bestBid"], out["bestAsk"] = px - tick, px + tick
         return out
-
-    def reset(self, sym: str):
-        t = self.tapes.get(sym.upper())
-        if t:
-            t.reset()
 
     def status(self):
         return {"simulé": {"connected": True, "lastMsg": self.now(), "error": "", "connects": 1}}

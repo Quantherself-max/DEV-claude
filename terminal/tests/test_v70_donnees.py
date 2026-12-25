@@ -11,11 +11,9 @@ import math
 import os
 import random
 import re
-import sys
 import tempfile
 import threading
 import time
-import types
 import unittest
 import zipfile
 from decimal import Decimal
@@ -26,8 +24,6 @@ from unittest import mock
 import config as config_mod
 import prefsync
 import server
-from alerts import assistant as A
-from alerts.terminaltools import TerminalTools, _profile_summary
 from config import Config
 from data import cexflow, derivs, external, heatbook, oiarchive, opendata, spotprof
 from data import longhist as lh
@@ -35,7 +31,6 @@ from data import trades as tr
 from data.files import write_text
 from data.store import DataStore, REREAD, merge
 from engine import bias, fine, indicators, lecture, liqsweep, macro, sessionvp, subcharts, tpo, vpx, vwapx
-from engine import signals as sg
 from engine import footprint as fpm
 from engine.atr import Candle, avg_price, resample
 from engine.liqmap import LiqMap, Totals
@@ -47,10 +42,8 @@ from quant import drivers
 from quant.flow import TickCvd
 from quant.whales import Grouper
 from service import Service
-from tests.test_assistant import FakeService, cfg as chat_cfg, fake_sdk, resp
 from tests.test_bias import synth as bias_synth
-from tests.test_v68 import DeskCase
-from tests.test_v70 import DAY, H1, M1, M5, World, hand_rows, make_pack, ms, old_days
+from tests.test_v70 import DAY, H1, M1, M5, World, hand_levels, hand_rows, make_pack, ms, old_days
 
 ROOT = Path(__file__).resolve().parent.parent
 K = lambda t, o, h, lo, c, v=1.0, tb=0.5: Candle(t, o, h, lo, c, v, tb, v * (h + lo + c) / 3, tb * (h + lo + c) / 3)
@@ -293,12 +286,12 @@ class RecountTest(unittest.TestCase):
         self.assertAlmostEqual(m.context()["oi"]["d24h"], want, places=9)
         self.assertAlmostEqual(oi["chg24h"] * 100, want, places=9)
         self.assertIsNone(m.oi_change(3_000 * DAY))                                       # avant le premier relevé
-        # le prix vient de traverser la poche de vendeurs la plus proche : plus nulle part « menacée »
+        # le prix vient de traverser la poche de vendeurs la plus proche : elle n'est plus « menacée »
         short = min((p for p in m.liq.pools(m.price(), m.price() * 0.1, keep_pct=0.0, per_side=99)["pools"] if p["side"] == "short"), key=lambda p: p["price"])
         k = st.m5[-1]
         st.m5[-1] = Candle(k.t, k.o, short["hi"] * 1.0001, k.l, k.c, k.v, k.tb)
-        seen = m.state("1h")["liquidity"]["pools"], app.lever_view("BTCUSDT")["stops"]["shorts"]["top"]
-        self.assertTrue(all(p["price"] > short["hi"] for ps in seen for p in ps if p.get("side", "short") == "short"), seen)
+        seen = m.state("1h")["liquidity"]["pools"]
+        self.assertTrue(all(p["price"] > short["hi"] for p in seen if p["side"] == "short"), seen)
 
 
 class VwapTest(unittest.TestCase):
@@ -395,20 +388,20 @@ class FilesAndSettingsTest(unittest.TestCase):
         self.assertEqual([config_mod.day_text(x, "2024-01-01") for x in ("2025-03-04", "04/03/2025", "mars")], ["2025-03-04", "2025-03-04", "2024-01-01"])
 
     def test_a_typo_no_longer_stops_the_terminal(self):
-        self.env.write_text('TERMINAL_PORT=8770   # mon port\nTERMINAL_REFRESH_SECONDS=10,5\nTERMINAL_CHAT_BUDGET="25 $"\nTERMINAL_ANCHOR_DATE=01/02/2025\n'
+        self.env.write_text('TERMINAL_PORT=8770   # mon port\nTERMINAL_REFRESH_SECONDS=10,5\nTERMINAL_SIGNAL_LEVERAGE="25 x"\nTERMINAL_ANCHOR_DATE=01/02/2025\n'
                             f"TERMINAL_DATA_DIR={self.dir}/mes données #2\nTERMINAL_WHALE_USD=deux millions\n", encoding="utf-8")
         c = config_mod.load_config(self.env)
-        self.assertEqual((c.port, c.refresh_seconds, c.chat_budget, c.anchor_date), (8770, 10, 25.0, "2025-02-01"))
+        self.assertEqual((c.port, c.refresh_seconds, c.signal_leverage, c.anchor_date), (8770, 10, 25.0, "2025-02-01"))
         self.assertTrue(str(c.data_dir).endswith("#2"))                                 # un nom de dossier peut contenir #
         self.assertEqual(c.whale_usd, Config().whale_usd)
-        self.env.write_text("TERMINAL_ALERT_TF=4h   # plus calme\nTERMINAL_CHAT_MODEL='a # b'  \nTERMINAL_SIGNALS=0 # en pause\n", encoding="utf-8")
+        self.env.write_text("TERMINAL_ALERT_TF=4h   # plus calme\nTERMINAL_UPDATE_REPO='a # b'  \nTERMINAL_SIGNALS=0 # en pause\n", encoding="utf-8")
         c = config_mod.load_config(self.env)
-        self.assertEqual((c.alert_tf, c.chat_model, c.signal_on), ("4h", "a # b", False))      # le commentaire n'est pas dans la valeur, sauf entre guillemets
+        self.assertEqual((c.alert_tf, c.update_repo, c.signal_on), ("4h", "a # b", False))      # le commentaire n'est pas dans la valeur, sauf entre guillemets
 
     def test_every_number_can_be_mistyped(self):
         """Chaque réglage chiffré, un par un : « abc » garde la valeur d'usine, et un nombre avec son unité est compris."""
         names = sorted(set(re.findall(r'num\("(TERMINAL_\w+)"', (Path(config_mod.__file__)).read_text(encoding="utf-8"))))
-        self.assertGreater(len(names), 20)
+        self.assertGreater(len(names), 14)                                         # V72 : les réglages de l'ancienne note sont partis
         first = config_mod.load_config(self.env)
         for n in names:
             self.env.write_text(f"{n}=abc\n", encoding="utf-8")
@@ -1132,146 +1125,6 @@ class BiasTest(unittest.TestCase):
         self.assertEqual(bias.repredict(res, one_more)["bars"], 4_101)
 
 
-class ChatTest(unittest.TestCase):
-    """Discussion avec Claude : une question n'est jamais facturée trois fois."""
-
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.tmp, self.calls, self.responses = tmp.name, [], []
-        p = mock.patch.dict(sys.modules, {"anthropic": fake_sdk(self.responses, self.calls)})
-        p.start()
-        self.addCleanup(p.stop)
-        s = mock.patch.object(A.time, "sleep", lambda x: self.slept.append(x))
-        self.slept = []
-        s.start()
-        self.addCleanup(s.stop)
-        self.mod = sys.modules["anthropic"]
-        self.mod.APITimeoutError = type("APITimeoutError", (self.mod.APIConnectionError,), {})
-        self.a = A.Assistant(chat_cfg(), FakeService, self.tmp)
-
-    def sent(self):
-        return sum("model" in c for c in self.calls)
-
-    def test_profile_rows_told_to_the_chat(self):
-        """Le profil de tout l'historique a des lignes de 1 %, les autres un pas en dollars : la bonne ligne est lue dans les deux cas, avec son unité."""
-        rows = [[100.0, 5.0, 4.0], [101.0, 9.0, 3.0], [102.01, 2.0, 1.0]]                 # bas de la ligne, volume, achats
-        r = _profile_summary({"rows": rows, "ratio": 1.01, "count": "rel", "poc": 101.5}, 101.9)
-        self.assertEqual([x["de"] for x in r["vendeurs_dominants"]], [101.0])
-        self.assertAlmostEqual(r["vendeurs_dominants"][0]["a"], 102.01, places=9)
-        self.assertEqual([(x["de"], round(x["a"], 9), x["delta"]) for x in r["acheteurs_dominants"]], [(100.0, 101.0, 3.0)])
-        self.assertEqual((r["au_prix_actuel"]["de"], r["au_prix_actuel"]["part_du_volume_max"]), (101.0, 1.0))
-        self.assertIn("activité relative", r["unite_volume"])
-        r = _profile_summary({"rows": [[100.0, 5.0, 4.0], [105.0, 9.0, 3.0]], "step": 5.0}, 104.9)
-        self.assertEqual((r["au_prix_actuel"]["de"], r["au_prix_actuel"]["a"], r["unite_volume"]), (100.0, 105.0, "pièces"))
-        self.assertEqual(_profile_summary({"rows": rows, "ratio": 1.01, "count": "usd"}, None)["unite_volume"], "dollars")
-        old = [[100.0, 5.0, None], [101.0, 9.0, None], [102.01, 2.0, 1.5]]                   # avant 2020, le sens des échanges est inconnu
-        r = _profile_summary({"rows": old, "ratio": 1.01, "count": "rel", "poc": 101.5}, 101.9)
-        self.assertIsNone(r["au_prix_actuel"]["delta"])
-        self.assertEqual([x["de"] for x in r["acheteurs_dominants"]], [102.01])
-
-    def test_overload_is_retried_but_a_long_wait_is_not(self):
-        self.responses[:] = [self.mod.APIStatusError("surcharge", 529), self.mod.APIConnectionError("coupure"), resp("Voilà.")]
-        self.assertEqual(self.a.ask("x")["answer"], "Voilà.")
-        self.assertEqual((self.sent(), self.slept), (3, [1.0, 2.0]))
-        self.calls.clear()
-        self.responses[:] = [self.mod.APITimeoutError("trop long"), resp("jamais lue")]
-        r = self.a.ask("x")
-        self.assertFalse(r["ok"])
-        self.assertIn("10 minutes", r["answer"])
-        self.assertEqual(self.sent(), 1)                                                   # envoyée une seule fois
-        self.calls.clear()
-        self.responses[:] = [self.mod.BadRequestError("mauvaise demande", 400), resp("jamais lue")]
-        self.assertFalse(self.a.ask("x")["ok"])
-        self.assertEqual(self.sent(), 1)
-
-    def test_no_text_beside_the_results_of_a_web_search(self):
-        """Dernier tour d'outils : la consigne « réponds maintenant » est ajoutée, sauf si Claude a aussi cherché sur le web dans le même tour
-        (l'API refuse alors tout ce qui n'est pas un résultat d'outil)."""
-        self.a.tools = SimpleNamespace(defs=lambda: [{"name": "quant"}], label=lambda n, a: n, run=lambda n, a: "{}")
-        for web in (False, True):
-            use = [types.SimpleNamespace(type="tool_use", id="u", name="quant", input={})] + ([types.SimpleNamespace(type="server_tool_use", id="w", name="web_search", input={})] if web else [])
-            turns = [resp("", stop="tool_use") for _ in range(A.MAX_TOOL_ROUNDS)]
-            for t in turns:
-                t.content = use
-            self.calls.clear()
-            self.responses[:] = turns + [resp("Voilà.")]
-            self.assertEqual(self.a.ask("x")["answer"], "Voilà.")
-            last = [c for c in self.calls if "model" in c][-1]["messages"][-1]["content"]
-            self.assertEqual([b["type"] for b in last], ["tool_result"] if web else ["tool_result", "text"])
-
-    def test_money_already_spent_is_counted(self):
-        """Première réponse reçue (facturée), panne ensuite : le budget du mois en tient compte."""
-        before = self.a.spent()
-        self.responses[:] = [resp("", stop="pause_turn"), self.mod.BadRequestError("mauvaise demande", 400)]
-        r = self.a.ask("x")
-        self.assertFalse(r["ok"])
-        self.assertAlmostEqual(self.a.spent() - before, 10_000 * 4 / 1e6 + 800 * 20 / 1e6, places=6)
-
-    def test_an_old_module_still_works(self):
-        """Module « anthropic » installé il y a longtemps : il ne connaît pas les nouveaux réglages, qui partent alors tels quels."""
-        real = self.mod.Anthropic
-
-        class Old(real):
-            def __init__(s, **kw):
-                super().__init__(**kw)
-                new = s.beta.messages.create
-
-                def create(**kw):
-                    if "output_config" in kw or "fallbacks" in kw:
-                        raise TypeError("create() got an unexpected keyword argument 'output_config'")
-                    return new(**kw)
-                s.beta = types.SimpleNamespace(messages=types.SimpleNamespace(create=create))
-        self.mod.Anthropic = Old
-        self.responses[:] = [resp("ok")]
-        self.assertEqual(self.a.ask("x")["answer"], "ok")
-        self.assertEqual(self.calls[-1]["extra_body"], {"output_config": {"effort": "medium"}, "fallbacks": "default"})
-
-    def test_monthly_report_comments_stay_out_of_the_conversation(self):
-        self.a.state["history"] = [{"role": "user", "content": "bilan", "src": "mois"}, {"role": "assistant", "content": "long bilan", "src": "mois"}]
-        self.responses[:] = [resp("ok")]
-        self.a.ask("bonjour")
-        self.assertEqual(len(self.calls[-1]["messages"]), 1)
-
-    def test_candles_of_another_time(self):
-        """« Que faisait le bitcoin en mars 2026 ? » : le chat lit l'historique long, avec le nom de la bourse."""
-        w = World(ms(2026, 3, 2), ms(2026, 3, 20, 5), seed=13)
-        with tempfile.TemporaryDirectory() as d:
-            make_pack(d, w, ms(2026, 3, 19) // DAY)
-            svc = Service(w, Config(symbols=("BTCUSDT",), source="simulated", data_dir=d))
-            m = svc.markets["BTCUSDT"]
-            m.store.history_start = w.start
-            m.update()
-            m.ready, m.long = True, lh.LongHistory("BTCUSDT", None, packs=d)
-            t = TerminalTools.__new__(TerminalTools)
-            t.app = SimpleNamespace(source=w, service=svc)
-            r = t.t_bougies("BTCUSDT", "1d", 5, jusqu_au="2026-03-10")
-            r = json.loads(r) if isinstance(r, str) else r
-            self.assertEqual((r["bourse"], len(r["bougies"])), ("Binance perpétuel", 5))
-            self.assertTrue(r["bougies"][-1][0].startswith("10/03"))
-            self.assertAlmostEqual(r["bougies"][-1][4], w.minutes(ms(2026, 3, 11) - M1, ms(2026, 3, 11))[0].c, delta=5)
-
-
-class DeskTest(DeskCase):
-    def test_measured_ideas_are_not_filtered_by_the_old_grade(self):
-        """Les divergences ont une note fixe : un seuil de qualité réglé trop haut les bloquait toutes, sans rien dire."""
-        self.cfg.signal_min_score = 95.0
-        tr_, i = self.send()
-        self.assertLess(i["score"], 95.0)
-        self.assertIsNotNone(tr_)
-        self.assertEqual(len(self.n.sent), len(sg.split_message(tr_["text"])))
-
-    def test_a_warning_is_sent_in_time_or_not_at_all(self):
-        """Tu ne prends que les achats : une divergence de vente devient une alerte de prudence. Elle part même si sa note est sous le seuil, mais
-        plus rien si le prix a déjà dépassé son stop."""
-        self.cfg.signal_direction, self.cfg.signal_min_score = "long", 95.0
-        late, _ = self.send("short", late=2 * H1, price=150.0)
-        self.assertIsNone(late)
-        self.assertEqual(self.n.sent, [])
-        tr_, _ = self.send("short")
-        self.assertTrue(tr_ is not None and self.n.sent)
-
-
 class WiringTest(unittest.TestCase):
     """Ce que le programme branche au démarrage, avec les vraies sources (sans rien demander au réseau)."""
 
@@ -1366,7 +1219,7 @@ class ShownFiguresTest(unittest.TestCase):
 
     def hand(self, a, b, step):
         r = hand_rows(self.w.trades(a, b), step)
-        return (max(r, key=r.get) + 0.5) * step, sum(r.values())
+        return hand_levels(r, step)["poc"], sum(r.values())
 
     def test_the_31st_of_the_month(self):
         """Profil du mois : bougies de 5 minutes du premier au dernier jour, et transactions exactes même pour les jours sortis de l'empreinte."""
@@ -1425,8 +1278,11 @@ class ShownFiguresTest(unittest.TestCase):
         from engine import absorption
         seen, first = [], self.m.store.h1[0].t
         self.assertLess(self.m.chart_candles("1d")[0].t, first)
-        with mock.patch.object(absorption, "detect", side_effect=lambda cs, last=0: seen.append(cs[0].t) or []):
+        self.m._absorb.clear()
+        with mock.patch.object(absorption, "detect", side_effect=lambda bars, flow, **k: seen.append(bars.t[0]) or []):
             self.m.absorptions("1d")
+        self.m._absorb.clear()
+        self.assertEqual(len(seen), 1)
         self.assertGreaterEqual(seen[0], first - first % DAY)
 
     def test_open_interest_of_the_whole_life(self):

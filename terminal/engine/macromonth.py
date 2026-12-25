@@ -1,9 +1,6 @@
 """Analyse macro du mois (V25) : le mois en chiffres, la Fed (projections de ses membres, communiques et ce qui a change, votes, discours),
 les projections a prendre en compte (Fed, Fonds monetaire international, marche, menages), la vision a moyen terme (cycle, inflation,
-courbe des taux, liquidite, dollar), et des scenarios avec leurs declencheurs chiffres. Module PUR (aucun acces reseau).
-
-Les rapports des banques (Goldman Sachs, JPMorgan...) ne sont pas publics en donnees : ils sont cherches sur le web par Claude, a la demande
-(service + alerts/assistant.py), et ranges a cote de cette analyse."""
+courbe des taux, liquidite, dollar), et des scenarios avec leurs declencheurs chiffres. Module PUR (aucun acces reseau)."""
 from __future__ import annotations
 import math
 from datetime import datetime, timezone
@@ -443,7 +440,7 @@ def narrative(r: dict) -> list:
 
 
 def summary_text(r: dict) -> str:
-    """Version texte (Telegram, contexte de Claude)."""
+    """Version texte (Telegram)."""
     L = [f"Analyse macro du mois : {r['label']}" + (" (en cours)" if r["current"] else "")]
     for p in r["lines"]:
         L += ["", f"{p['title']} : {p['text']}"]
@@ -467,34 +464,5 @@ def summary_text(r: dict) -> str:
     if r.get("markets"):
         L += ["", "Marchés sur le mois : " + " ; ".join(f"{m['name']} {fr(m['chg'], 0 if m['unit'] == 'pb' else 1, True)} {'points de base' if m['unit'] == 'pb' else '%'}"
                                                        for m in r["markets"] if m.get("chg") is not None)]
-    if r.get("banks", {}).get("rows"):
-        L += ["", "Rapports des banques (recherche de Claude) :"]
-        L += [f"• {b.get('bank')} ({b.get('date', '')}) : " + "; ".join(f"{k} {v}" for k, v in b.items() if k not in ("bank", "date", "source") and v) for b in r["banks"]["rows"]]
     L += ["", "Lectures par règles classiques reliées aux chiffres, non validées par le backtest du terminal : ce ne sont pas des prévisions."]
     return "\n".join(L)
-
-
-# ---------- rapports des banques (reponse de Claude) ----------
-BANK_KEYS = ("bank", "date", "cuts", "fedEnd", "us10y", "recession", "spx", "dollar", "crypto", "source")
-BANK_LABELS = {"cuts": "baisses de la Fed d'ici 12 mois", "fedEnd": "taux de la Fed fin de l'année prochaine", "us10y": "taux à 10 ans en fin d'année",
-               "recession": "probabilité de récession", "spx": "objectif S&P 500", "dollar": "dollar", "crypto": "bitcoin et cryptos"}
-
-
-def parse_banks(text: str):
-    """Reponse de Claude -> (texte sans le tableau, lignes du tableau <banques>). Lignes incompletes ou sans nom ignorees ;
-    une source qui n'est pas une adresse web est retiree."""
-    import re
-    m = re.search(r"<banques>(.*?)</banques>", text or "", re.S | re.I)
-    if not m:
-        return (text or "").strip(), []
-    rows = []
-    for line in m.group(1).splitlines():
-        cells = [c.strip().strip("*").strip() for c in line.strip().strip("|").split("|")]
-        if len(cells) < 4 or not cells[0] or cells[0].lower().startswith(("banque", "---", ":--")) or set(cells[0]) <= set("-: "):
-            continue
-        row = {k: (cells[i] if i < len(cells) and cells[i] not in ("?", "") else "") for i, k in enumerate(BANK_KEYS)}
-        if row["source"] and not re.match(r"https?://", row["source"]):
-            row["source"] = ""
-        rows.append(row)
-    clean = (text[:m.start()] + text[m.end():]).strip()
-    return clean, rows[:15]

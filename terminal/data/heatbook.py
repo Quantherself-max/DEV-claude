@@ -36,6 +36,7 @@ from . import listing
 
 RANGE = 0.04
 KEEP_MS = 24 * 3_600_000
+THIN_AFTER, THIN_EVERY = 3_600_000, 300_000                             # V72 : photos espacées au-delà d'une heure (paires sans heatmap)
 CTVAL = {"BTC": 0.01, "ETH": 0.1, "SOL": 1.0, "PUMP": 1000.0}             # pièces par contrat OKX
 EXCHANGES = ("binance", "okx", "bybit", "coinbase")
 EX_NAMES = {"binance": "Binance", "okx": "OKX", "bybit": "Bybit", "coinbase": "Coinbase"}
@@ -128,11 +129,13 @@ class HeatBook:
     """Photos rangées par tranche de prix, par série ; query() rend une image temps x prix prête à dessiner. long : mémoire longue (V29),
     qui prend le relais là où il n'y a pas de photo détaillée."""
 
-    def __init__(self, symbol: str, step: float | None = None, keep_ms: int = KEEP_MS):
+    def __init__(self, symbol: str, step: float | None = None, keep_ms: int = KEEP_MS, thin: bool = False):
         self.symbol, self.keep = symbol, keep_ms
+        self.thin = thin                                        # V72 : au-delà d'une heure, une photo toutes les 5 minutes suffit (murs sans heatmap)
         self.step = step or STEP.get(symbol.upper()[:-4] if symbol.upper().endswith("USDT") else symbol.upper())   # sinon : au premier prix
         self.lock = threading.Lock()
         self.series = {name: [] for name in SERIES}          # [(t_ms, k0, array('f'))] par ordre chronologique
+        self.mids: dict = {}                                    # V72 : série -> milieu de son carnet à la dernière photo (de quel côté attend un ordre)
         self.long: HeatLong | None = None
 
     def add(self, name: str, t_ms: int, bids, asks, mid: float | None = None) -> bool:
@@ -146,6 +149,8 @@ class HeatBook:
             return False
         with self.lock:
             s = self.series[name]
+            if not s or s[-1][0] < t_ms:
+                self.mids[name] = mid
             if s and s[-1][0] >= t_ms:                         # photo plus ancienne que la dernière (reprise d'historique) : rangée à sa place
                 i = bisect.bisect_left([x[0] for x in s], t_ms)
                 if i < len(s) and s[i][0] == t_ms:
@@ -153,6 +158,13 @@ class HeatBook:
                 s.insert(i, (int(t_ms), b[0], b[1]))
                 return True
             s.append((int(t_ms), b[0], b[1]))
+            if self.thin and len(s) % 64 == 0:
+                keep, last = [], None
+                for x in s:
+                    if x[0] >= t_ms - THIN_AFTER or last is None or x[0] - last >= THIN_EVERY - 10_000:
+                        keep.append(x)
+                        last = x[0]
+                s[:] = keep
             if len(s) > 64 and s[0][0] < t_ms - self.keep - 600_000:      # coupe par paquets : pas de copie à chaque photo
                 cut = next((i for i, x in enumerate(s) if x[0] >= t_ms - self.keep), len(s))
                 del s[:cut]
@@ -236,6 +248,7 @@ class HeatBook:
         dt = (t1 - t0) / cols
         mat = [0.0] * (cols * m)
         cov = bytearray(cols)                             # V57 : colonnes qui ont des données (sinon : pas de photo, terminal éteint)
+        soft = bytearray(cols)                            # V72 : colonnes venues des archives (tranches de 1 % : l'épaisseur du carnet, aucun mur)
         k_lo, k_hi = math.floor(lo / step), math.floor(hi / step)
         with self.lock:
             snaps = {k: list(v) for k, v in self.series.items()}
@@ -282,6 +295,8 @@ class HeatBook:
                     continue
                 cov[ci] = 1
                 used.add(src)
+                if src == "archive":
+                    soft[ci] = 1
                 if len(got) > 4:                                  # colonne large (graphique 4 heures) : 4 quarts d'heure répartis suffisent
                     got = got[::math.ceil(len(got) / 4)]
                 inv = 1.0 / len(got)
@@ -292,8 +307,11 @@ class HeatBook:
                             for j, f in rows_of(b0 + i):
                                 mat[j * cols + ci] += v * f * inv
         nz = sorted(v for v in mat if v > 0)
+        if any(soft):                                     # V72 : l'échelle des couleurs vient des vraies photos : un mur ne se compare pas à une moyenne d'archives
+            own = sorted(v for i, v in enumerate(mat) if v > 0 and not soft[i % cols])
+            nz = own if len(own) >= 50 else nz
         base = {"ready": True, "t0": t0, "t1": t1, "cols": cols, "rows": m, "lo": r0 * rowsz, "rowsz": rowsz, "longUsed": sorted(used),
-                "cover": "".join("1" if c else "0" for c in cov)}
+                "cover": "".join("1" if c else "0" for c in cov), "soft": "".join("1" if c else "0" for c in soft)}
         if not nz:
             return {**base, "empty": True, "ref": 0.0, "data": ""}
         ref = nz[min(len(nz) - 1, int(len(nz) * 0.99))] or nz[-1]

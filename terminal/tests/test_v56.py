@@ -105,25 +105,11 @@ class LeverTest(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, True)
 
-    def test_stops_and_leverage(self):
+    def test_leverage(self):
         r = self.app.quant_page("BTCUSDT")                                                  # simulé : moteur exact absent, le levier est là quand même
         self.assertFalse(r["ok"])
         L = r["lever"]
-        S = L["stops"]
-        self.assertGreater(S["price"], 0)
-        for side in ("longs", "shorts"):
-            self.assertEqual(len(S[side]["bands"]), 6)
-            self.assertAlmostEqual(sum(b["usd"] for b in S[side]["bands"]), S[side]["usd"], delta=max(1.0, S[side]["usd"] * 1e-9))
-            tops = S[side]["top"]
-            for i, a in enumerate(tops):                                                     # des zones distinctes : à plus de 1 % l'une de l'autre
-                for b in tops[i + 1:]:
-                    self.assertGreater(abs(a["price"] / b["price"] - 1), 0.01)
-            self.assertEqual(tops, sorted(tops, key=lambda p: -p["usd"]))
-        self.assertTrue(all(p["dist"] < 0 for p in S["longs"]["top"]))                       # stops des longs sous le prix
-        self.assertTrue(all(p["dist"] > 0 for p in S["shorts"]["top"]))
-        self.assertEqual([t["lev"] for t in S["tiers"]], [100, 50, 25, 10])
-        self.assertAlmostEqual(S["tiers"][0]["dist"], 0.006)
-        self.assertAlmostEqual(sum(t["weight"] for t in S["tiers"]), 1.0)
+        self.assertNotIn("stops", L)                                                         # V72 : remplacé par « Qui est piégé ? » (engine/piege.py, test_v72_piege.py)
         o = L["oi"]
         self.assertGreater(o["coins"], 0)
         self.assertTrue(o["rank30"] is None or 0 <= o["rank30"] <= 100)
@@ -146,7 +132,7 @@ class PageTest(unittest.TestCase):
         # V69 : les sept sous-onglets sont devenus trois questions sur une seule page
         js = read("qtab.js")
         for s in ("Qui achète, où est le levier, que font les gros", '<h2 class="sec">Le levier <small>', '<h2 class="sec">Les gros acteurs <small>', "Pression du marché", "Prix et achats nets",
-                  "Positions ouvertes", "De quel côté est la foule ?", "Qui ouvre, qui ferme ?", "Positions fermées de force", "Positions menacées",
+                  "Positions ouvertes", "De quel côté est la foule ?", "Qui ouvre, qui ferme ?", "Positions fermées de force", "À quel prix ils doivent fermer", "Le prix face à l\\'entrée moyenne",
                   "Funding maintenant"):
             self.assertIn(s, js, s)
         opt = read("options.js")                                          # V71 : les quatre familles d'options sur leur page

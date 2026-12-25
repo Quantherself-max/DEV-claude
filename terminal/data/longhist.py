@@ -426,11 +426,6 @@ class LongHistory:
             d += 1
         return d
 
-    def source_at(self, ms: int):
-        """Nom de la bourse d'où vient ce jour."""
-        i = self.days.at(day_no(ms))
-        return SOURCES.get(self.days.src[i]) if i < len(self.days) else None
-
     def spans(self) -> list:
         """[(début en ms, bourse)] : qui a donné les bougies de chaque époque, de la plus ancienne à la plus récente."""
         return [(self.days.d[i] * DAY, SOURCES[s]) for s, i, _ in self._spans()]

@@ -1,21 +1,22 @@
-"""V24.1 : gros ordres agressifs et absorptions lisibles. Logique de regroupement des bulles (web/panels.js), executee avec Node
-quand il est installe (sinon ces tests sont sautes : le reste du terminal n'a pas besoin de Node)."""
+"""V24.1, refait pour la V72 : bulles des gros ordres (web/carnet.js), exécutées avec Node quand il est installé (sinon ces tests sont sautés : le reste
+du terminal n'a pas besoin de Node). Une bulle par bougie, jamais deux l'une sur l'autre, dessinées SOUS les bougies."""
 from __future__ import annotations
 import json
+import math
 import shutil
 import subprocess
 import unittest
 from pathlib import Path
 
-PANELS = Path(__file__).resolve().parent.parent / "web" / "panels.js"
+WEB = Path(__file__).resolve().parent.parent / "web"
 
 
 def run_js(body: str):
-    """Charge panels.js (classes seulement) et execute `body`, qui renvoie une valeur JSON."""
-    script = ("const fs = require('fs'); const src = fs.readFileSync(process.argv[1], 'utf8');\n"
-              "const {Panel, FlowUnder} = new Function(src + '\\nreturn {Panel, FlowUnder};')();\n"
+    """Charge panels.js et carnet.js (sans page) et execute `body`, qui renvoie une valeur JSON."""
+    script = ("const fs = require('fs'), src = ['panels.js', 'carnet.js'].map(f => fs.readFileSync(process.argv[1] + '/' + f, 'utf8')).join('\\n');\n"
+              "const {Panel, FlowUnder, Carnet} = new Function(src + '\\nreturn {Panel, FlowUnder, Carnet};')();\n"
               f"const out = (() => {{ {body} }})();\nprocess.stdout.write(JSON.stringify(out));")
-    r = subprocess.run(["node", "-e", script, str(PANELS)], capture_output=True, text=True, timeout=60)
+    r = subprocess.run(["node", "-e", script, str(WEB)], capture_output=True, text=True, timeout=60)
     if r.returncode:
         raise AssertionError(r.stderr)
     return json.loads(r.stdout)
@@ -23,39 +24,40 @@ def run_js(body: str):
 
 @unittest.skipUnless(shutil.which("node"), "Node n'est pas installé")
 class BubbleTests(unittest.TestCase):
-    def test_orders_of_a_candle_side_and_price_are_added_with_their_price_range(self):
+    def test_bubbles_that_would_touch_become_one(self):
         out = run_js("""
-            const big = [{t: 1000, price: 100.00, qty: 1, usd: 600, side: 'sell'}, {t: 2000, price: 100.004, qty: 2, usd: 900, side: 'sell'},
-                         {t: 1500, price: 100.01, qty: 1, usd: 700, side: 'buy'}, {t: 400000, price: 100.0, qty: 1, usd: 800, side: 'sell'},
-                         {t: 3000, price: 101.0, qty: 1, usd: 100, side: 'sell'}];
-            return Panel.clusterBig(big, 300000, 500).sort((a, b) => a.side.localeCompare(b.side) || a.bt - b.bt);""")
-        self.assertEqual([(g["side"], g["bt"], g["n"]) for g in out], [("buy", 0, 1), ("sell", 0, 2), ("sell", 300000, 1)])
-        s = out[1]
-        self.assertEqual((s["usd"], s["lo"], s["hi"], s["t"], s["t1"]), (1500, 100.0, 100.004, 1000, 2000))   # meme case de 0,05 % (grille fixe)
-        self.assertAlmostEqual(s["price"], (100.0 * 600 + 100.004 * 900) / 1500)
+            const p = (x, y, buy, sell, n, lo, hi, top) => ({x, y, buy, sell, n, lo, hi, top, t: x, t1: x + 5});
+            const pts = [p(100, 50, 4e6, 1e6, 7, 84990, 85000, 2e6), p(106, 54, 0, 2e6, 2, 84970, 84980, 1.5e6), p(100, 200, 3e6, 0, 1, 84800, 84800, 3e6)];
+            return Carnet.spread(pts, 1e6).map(b => [b.x, b.y, b.buy, b.sell, b.n, b.lo, b.hi, b.top, b.t, b.t1, !!b.merged]);""")
+        self.assertEqual(out, [[100, 50, 4e6, 3e6, 9, 84970, 85000, 2e6, 100, 111, True], [100, 200, 3e6, 0, 1, 84800, 84800, 3e6, 100, 105, False]])
 
-    def test_overlapping_bubbles_merge_only_within_the_same_candle_and_side(self):
+    def test_never_one_on_another_and_nothing_lost(self):
+        """Deux cents ordres au hasard sur un petit écran : aucune bulle n'en touche une autre, et la somme est la même qu'au départ."""
         out = run_js("""
-            const r = u => Panel.bubbleR(u, 1e6);
-            const p = (side, bt, y, usd, price) => ({side, bt, y, usd, price, qty: usd / price, n: 1, t: bt, t1: bt, lo: price, hi: price, r: r(usd)});
-            const pts = [p('sell', 0, 100, 4e6, 85000), p('sell', 0, 104, 2e6, 84990), p('sell', 0, 160, 3e6, 84800),
-                         p('buy', 0, 102, 5e6, 84995), p('sell', 300, 101, 2e6, 84997)];
-            return Panel.mergeBubbles(pts, 1e6).map(b => [b.side, b.bt, b.n, b.usd, Math.round(b.y), b.lo, b.hi, !!b.merged]).sort();""")
-        self.assertEqual(out, sorted([["sell", 0, 2, 6e6, 101, 84990, 85000, True], ["sell", 0, 1, 3e6, 160, 84800, 84800, False],
-                                      ["buy", 0, 1, 5e6, 102, 84995, 84995, False], ["sell", 300, 1, 2e6, 101, 84997, 84997, False]]))
+            let s = 7; const r = () => (s = (s * 16807) % 2147483647) / 2147483647, pts = [];
+            for (let i = 0; i < 200; i++) pts.push({x: r() * 600, y: r() * 300, buy: r() * 3e6, sell: r() * 3e6, n: 1, lo: 1, hi: 1, top: 1, t: 0, t1: 0});
+            const sum = L => L.reduce((a, b) => a + b.buy + b.sell, 0), out = Carnet.spread(pts, 1e6);
+            return {a: sum(pts), b: sum(out), n: out.reduce((a, b) => a + b.n, 0), pts: out.map(b => [b.x, b.y, b.r])};""")
+        self.assertAlmostEqual(out["a"], out["b"], delta=1)
+        self.assertEqual(out["n"], 200)
+        P = out["pts"]
+        self.assertGreater(len(P), 20)
+        for i, a in enumerate(P):
+            for b in P[:i]:
+                self.assertGreaterEqual(math.hypot(a[0] - b[0], a[1] - b[1]), a[2] + b[2])
 
     def test_bubble_size_grows_with_the_amount_and_stays_bounded(self):
-        rs = run_js("return [0.5e6, 1e6, 2e6, 4e6, 8e6, 1e9].map(u => Panel.bubbleR(u, 1e6));")
+        rs = run_js("return [0.5e6, 1e6, 2e6, 4e6, 8e6, 1e9].map(u => Carnet.bubbleR(u, 1e6));")
         self.assertEqual(rs[0], rs[1])                                         # jamais plus petit que le minimum
         self.assertTrue(all(a < b for a, b in zip(rs[1:5], rs[2:5])))
-        self.assertEqual(rs[-1], 10)                                           # plafond : une bulle ne mange pas le graphique
-        self.assertEqual(run_js("return Panel.LABELS;"), {"top": 3, "all": 1e9, "none": 0})
+        self.assertEqual(rs[-1], 12)                                           # plafond : une bulle ne mange pas le graphique
+        self.assertEqual(run_js("return Carnet.LABELS;"), {"top": 3, "all": 1e9, "none": 0})
 
     def test_under_layer_only_redraws_when_bubbles_change(self):
         out = run_js("""
             const u = new FlowUnder(); let n = 0;
             u.attached({chart: {}, series: {}, requestUpdate: () => { n += 1; }});
-            const b = [{time: 1, price: 100, r: 4, dx: 3, c: [0, 0, 0], fa: 0.6, sa: 1, lw: 1.5}];
+            const b = [{time: 1, price: 100, r: 4, dx: 3, c: [0, 0, 0], c2: [1, 1, 1], mix: 0.2, fa: 0.6, sa: 1, lw: 1.5}];
             u.set(b); u.set(b.map(x => ({...x}))); u.set([]);
             return {n, zOrder: u.paneViews()[0].zOrder(), items: u.items.length};""")
         self.assertEqual(out, {"n": 2, "zOrder": "bottom", "items": 0})       # dessinee SOUS les bougies

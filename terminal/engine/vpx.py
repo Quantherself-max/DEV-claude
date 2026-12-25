@@ -151,14 +151,14 @@ def resolve(specs, tf: str, now_ms: int):
 FINE_DAYS = 45             # V70 : jusque-là, chaque bougie est rangée au prix près ; au-delà, on additionne des journées sur la grille de 0,03 %
 
 
-def build(candles, start: int, end: int, rows_cap: int = 100, hvn_n: int = 2, fp=None, span: int | None = None, past: dict | None = None):
+def build(candles, start: int, end: int, hvn_n: int = 2, fp=None, span: int | None = None, past: dict | None = None, unit: float | None = None):
     """Profil des bougies dont l'ouverture est dans [start, end). Renvoie None si trop peu de donnees.
     V23 : `fp` (empreinte des transactions) remplace la repartition uniforme de chaque bougie qu'elle couvre entierement (volume au prix pres) ;
     « exact » = part du volume qui en vient. V70 : `past` {numéro du jour : engine/vap.Day} : journées entières dont le volume à chaque prix est
     déjà connu (résumé de la journée), à la place de leurs bougies.
     V70 : lignes de même hauteur en DOLLARS, au pas rond, comme TradingView et comme les profils de séance du terminal. Avant, elles étaient égales
     en pourcentage : une ligne à 90 000 $ était deux fois plus haute qu'à 45 000 $ et ramassait deux fois plus de volume, donc le POC de 90 jours
-    pouvait tomber à 83 700 $ quand TradingView donne 47 500 $."""
+    pouvait tomber à 83 700 $ quand TradingView donne 47 500 $. V72 : lignes fines (la page les regroupe), `unit` : pas de cotation."""
     times = [k.t for k in candles]
     i0, i1 = bisect_left(times, start), bisect_left(times, end)
     sel = [k for k in candles[i0:i1] if k.v > 0]
@@ -167,9 +167,8 @@ def build(candles, start: int, end: int, rows_cap: int = 100, hvn_n: int = 2, fp
     if span is None:
         span = min((b.t - a.t for a, b in zip(sel, sel[1:]) if b.t > a.t), default=3_600_000)
     n = len(sel)
-    target = min(vp.auto_rows(n), rows_cap)
     if sel[-1].t - sel[0].t <= FINE_DAYS * DAY:
-        r = sessionvp.build(sel, target, developing=False, fp=fp, span=span, past=past)
+        r = sessionvp.build(sel, developing=False, fp=fp, span=span, past=past, unit=unit)
         exact = r["exact"]
     else:
         p = vp.Profile()
@@ -186,8 +185,8 @@ def build(candles, start: int, end: int, rows_cap: int = 100, hvn_n: int = 2, fp
                 ex_v += k.v
             else:
                 p.add(k.l, k.h, k.v)
-        r = vap.profile(vap.of_profile(p), target)
+        r = vap.profile(vap.of_profile(p), unit=unit)
         exact = round(ex_v / max(1e-12, sum(k.v for k in sel)), 4)
     step = r["step"]
-    return {**sessionvp.levels_of(r, hvn_n), "rows": [[x[0], x[0] + step, x[1]] for x in r["rows"]], "step": step, "bars": n, "volume": r["volume"],
+    return {**sessionvp.levels_of(r, hvn_n), "pocZone": r["pocZone"], "rows": r["rows"], "step": step, "bars": n, "volume": r["volume"], "buyShare": r["buyShare"],
             "t0": sel[0].t, "t1": sel[-1].t + 1, "exact": exact}

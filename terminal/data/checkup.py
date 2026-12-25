@@ -5,7 +5,7 @@ JUSTE ? Le même chiffre obtenu par deux chemins différents doit être le même
 des transactions et celui des bougies, le profil dessiné et le volume de la période, l'historique livré et les bougies de Binance...
 
 Rien n'est demandé au réseau ni au disque : tout vient de ce que le terminal a déjà en mémoire (quelques millisecondes par paire). Le résultat est
-montré dans le menu d'état, en haut à droite de la page, et lu par l'assistant et la commande /etat de Telegram. Les fonctions du haut sont pures
+montré dans le menu d'état, en haut à droite de la page, et lu par la commande /etat de Telegram. Les fonctions du haut sont pures
 (testées seules) ; gather() lit l'application."""
 from __future__ import annotations
 import time

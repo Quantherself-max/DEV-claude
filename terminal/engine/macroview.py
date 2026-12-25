@@ -747,8 +747,7 @@ def narrative(v: dict, study: dict | None = None) -> list:
         if sp:
             who = sorted({x["speaker"] for x in sp if x["speaker"]})
             bits.append(f"{len(sp)} discours" + (f" ({', '.join(who[:5])})" if who else ""))
-        L.append({"title": "Ce que la Fed a publié cette semaine", "text": "La Fed a publié : " + " ; ".join(bits) + ". Le détail et les liens sont plus bas ; "
-                 "le commentaire de Claude peut les résumer."})
+        L.append({"title": "Ce que la Fed a publié cette semaine", "text": "La Fed a publié : " + " ; ".join(bits) + ". Le détail et les liens sont plus bas."})
     tone = v.get("label")
     if tone:
         txt = f"Lecture d'ensemble {tone} pour les actifs à risque et les cryptos"
@@ -777,7 +776,7 @@ def narrative(v: dict, study: dict | None = None) -> list:
 
 
 def summary_lines(v: dict) -> list:
-    """Version texte (Telegram, contexte de Claude)."""
+    """Version texte (Telegram)."""
     if not v:
         return []
     L = ["Vision de la semaine" + (f" : {v['label']} pour les actifs à risque" if v.get("label") else "")]

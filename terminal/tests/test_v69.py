@@ -67,11 +67,11 @@ def node(script: str, timeout: int = 60) -> dict:
 
 # Faux graphique : 200 bougies d'une heure de 6 pixels, prix = 100 + (300 - y) / 10. Le prix ondule, avec du volume.
 CHART = r"""
-load('formes.js', 'dessins.js');
+load('profil.js', 'formes.js', 'dessins.js');
 const D = get('Dessins'), F = get('Formes'), H = 3600, N = 200, LAST = 1000 * H, candles = [];
 for (let i = 0; i < N; i++) { const c = 100 + 8 * Math.sin(i / 14) + i * 0.02, o = c - 0.4 * Math.cos(i); candles.push([LAST - (N - 1 - i) * H, o, Math.max(o, c) + 0.6, Math.min(o, c) - 0.5, c, 50 + (i * 37) % 41]); }
 vm.runInContext('var LT;', ctx);
-ctx.LT = {st: {symbol: 'BTCUSDT', tf: '1h', data: {symbol: 'BTCUSDT', candles}, lastBarObj: null}, TF_SEC: {'1h': H, '4h': 4 * H, '1d': 24 * H}, fmtP: p => p.toFixed(2), fmtQty: q => q.toFixed(1)};
+ctx.LT = {st: {symbol: 'BTCUSDT', tf: '1h', data: {symbol: 'BTCUSDT', candles}, lastBarObj: null}, TF_SEC: {'1h': H, '4h': 4 * H, '1d': 24 * H}, barEnd: t => t + H, serverNow: () => LAST * 1000, api: async () => ({}), fmtP: p => p.toFixed(2), fmtQty: q => q.toFixed(1)};
 const XR = 1100, ts = {
   timeToCoordinate: t => (t - LAST) % H === 0 && t <= LAST && t >= candles[0][0] ? XR + (t - LAST) / H * 6 : null,
   coordinateToLogical: x => (x - XR) / 6 + N - 1, logicalToCoordinate: i => (i - N + 1) * 6 + XR,
@@ -449,7 +449,7 @@ class IdeasAndBacktestTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        rep = json.loads((ROOT / "reports" / "div_ALL.json").read_text(encoding="utf-8"))
+        rep = json.loads((ROOT / "reports" / "swing_ALL.json").read_text(encoding="utf-8"))      # V72 : la règle des idées a changé, son rapport aussi
         cls.rep = rep
         cls.r = node(PAGE + r"""
 load('viz.js', 'ideas.js', 'backtest.js'); const I = get('Ideas')._, B = get('Backtest')._;
@@ -458,11 +458,13 @@ const a = I.agg([t('stop', -1, 30), t('tp', 3, 10), t('timeout', 0.4, 20), t('la
 out.agg = {n: a.n, w: a.w, l: a.l, r: a.r, dd: a.dd, curve: a.curve, tp: a.tp, stop: a.stop, end: a.end, rate: a.rate}; out.empty = (e => [e.n, e.rate, e.r, e.avgW])(I.agg([]));
 const T = [[3, 5], [-1, 9], [-1, 12], [2, 40]].map(([r, d]) => ({r, end: NOW + d * D1}));
 out.m = B.measure(T, NOW); out.m.days = out.m.dry / D1; out.m.ddAt = (out.m.ddAt - NOW) / D1; delete out.m.x;
-out.hold = B.hold({assets: ['A', 'B'], hold: {A: [1, 2, 1], B: [1, 1, 0.5]}}); out.nohold = B.hold({assets: ['A']});
-const R = JSON.parse(fs.readFileSync(process.argv[1] + '/../reports/div_ALL.json', 'utf8'));
-out.tf = Object.fromEntries(['1d', '4h', '1h'].map(k => { const L = B.trades(R, k), m = B.measure(L, L[0].t); return [k, {n: L.length, sum: L.reduce((s, x) => s + x.r, 0), w: L.filter(x => x.r > 0).length, total: m.total, dd: m.dd, order: L.every((x, i) => !i || L[i - 1].end <= x.end), streak: m.streak}]; }));
-out.gone = B.trades({tfs: {}}, '1d');
-B.set({list: [{kind: 'tpo', label: 'BTC', badge: {state: 'ok', short: 'x'}}, {kind: 'tpo', label: 'SOL', badge: {state: 'no', short: 'y'}}, {kind: 'pockets', label: 'BTC', badge: {state: 'no', short: 'z'}}, {kind: 'div', label: 'ALL', badge: {state: 'mid', short: ''}}, {kind: 'avwap', label: 'BTC'}]});
+const per = s => ({period: {start: NOW}, views: {strict: {start: NOW + s * 7 * D1}}});
+out.hold = B.hold({assets: ['A', 'B'], hold: {stepDays: 7, A: [1, 2, 1], B: [1, 1, 0.5]}, ...per(0)}, 'strict'); out.nohold = B.hold({assets: ['A'], ...per(0)}, 'strict');
+out.later = B.hold({assets: ['A', 'B'], hold: {stepDays: 7, A: [9, 1, 2, 1], B: [9, 2, 2, 1]}, ...per(1)}, 'strict');
+const R = JSON.parse(fs.readFileSync(process.argv[1] + '/../reports/swing_ALL.json', 'utf8')), cnt = (L, k) => L.filter(x => x.res === k).length;
+out.tf = Object.fromEntries(['strict', 'finale'].map(k => { const L = B.trades(R, k), m = B.measure(L, L[0].t); return [k, {n: L.length, sum: L.reduce((s, x) => s + x.r, 0), w: L.filter(x => x.r > 0).length, total: m.total, dd: m.dd, order: L.every((x, i) => !i || L[i - 1].end <= x.end), streak: m.streak, ends: ['tp2', 'tp1', 'time', 'stop'].map(x => cnt(L, x))}]; }));
+out.gone = B.trades({views: {}}, 'strict'); B.set({rep: R, view: 'strict'}); out.say = clean(B.part('verdict')()); B.set({view: 'finale'}); out.say2 = clean(B.part('verdict')());
+B.set({list: [{kind: 'tpo', label: 'BTC', badge: {state: 'ok', short: 'x'}}, {kind: 'tpo', label: 'SOL', badge: {state: 'no', short: 'y'}}, {kind: 'pockets', label: 'BTC', badge: {state: 'no', short: 'z'}}, {kind: 'swing', label: 'ALL', badge: {state: 'ok', short: ''}}, {kind: 'avwap', label: 'BTC'}]});
 out.merged = B.merged().map(x => [x.k, x.state, x.short]);
 """)
 
@@ -485,21 +487,27 @@ out.merged = B.merged().map(x => [x.k, x.state, x.short]);
         h = self.r["hold"]
         self.assertAlmostEqual(h["total"], -25)                                  # moyenne des deux : 1 → 1,5 → 0,75
         self.assertAlmostEqual(h["dd"], -50)
+        self.assertAlmostEqual(self.r["later"]["total"], -25)                    # la vue commence une semaine plus tard : achetées ce jour-là, pas avant (1 → 1,5 → 0,75)
         self.assertIsNone(self.r["nohold"])
         self.assertIsNone(self.r["gone"])
 
     def test_page_shows_the_report(self):
         for k, g in self.r["tf"].items():
-            s = self.rep["tfs"][k]["strategy"]
+            s = self.rep["views"][k]
             self.assertEqual(g["n"], s["all"]["n"], k)                           # tous les trades de l'étude, aucun en plus
             self.assertAlmostEqual(g["sum"] / g["n"], s["all"]["expR"], 2, k)    # même gain moyen que l'étude
+            self.assertAlmostEqual(g["w"] / g["n"], s["all"]["win"], 3, k)
+            e = s["results"]
+            self.assertEqual(g["ends"], [e["tp2"], e["tp1"] + e["tp1temps"], e["temps"], e["stop"]], k)
             self.assertTrue(g["order"])
             self.assertLess(g["dd"], 0)
-        self.assertGreater(self.r["tf"]["1d"]["total"], 0)
-        self.assertEqual(self.rep["tfs"]["1d"]["level"], "prometteur")
+            self.assertGreater(g["total"], 0)
+        c = self.rep["chance"]
+        self.assertIn(f"{c['win']} trades gagnants sur 100", self.r["say"])      # le chiffre à attendre est celui « sans tricher »
+        self.assertIn("ces années ont servi à la choisir. Compte plutôt sur " + str(c["win"]), self.r["say2"])
 
     def test_a_study_true_on_one_coin_only_is_not_called_useful(self):
-        self.assertEqual(self.r["merged"], [["tpo", "mid", "Marche sur BTC seulement."], ["pockets", "no", "z"]])      # la règle des idées a sa propre place ; sans pastille : pas montrée
+        self.assertEqual(self.r["merged"], [["tpo", "mid", "Marche sur BTC seulement."], ["pockets", "no", "z"]])      # sans pastille : pas montrée
 
 
 class GammaAndTpoTest(unittest.TestCase):
@@ -583,10 +591,13 @@ const see = () => [S.symbol.slice(0, 3), S.layout, S.tf].join(' ') + (button ===
 setTf('4h');
 out.steps = [see(), view('heat'), pair('SOLUSDT'), pair('BTCUSDT'), view('heat'), view('main'), view('tpo'), pair('PUMPUSDT')];      // la Heatmap du BTC a ses 5 minutes, le graphique garde ses 4 heures
 D.setTab('BTCUSDT'); D.restoreTab('gex'); out.gamma = see(); out.leave = pair('SOLUSDT');
+// « BTC + SOL » (V72) : suit le graphique tant qu'on n'y choisit rien, puis garde son unité de temps, même après une réouverture
+D.setTab('BTCUSDT'); view('main'); setTf('1h'); out.both = [view('pair'), view('main')]; setTf('4h'); out.both.push(view('pair')); setTf('5m'); out.both.push(see(), D.viewTf(), view('main'), view('pair'), view('tpo'), D.viewTf(), view('pair')); setTf('4h'); view('main'); setTf('1h'); out.both.push(view('pair'), JSON.stringify(D.wsOf('BTCUSDT')).includes('pairTf'), pair('SOLUSDT'), view('pair'));
 """)
         self.assertEqual(r["steps"], ["BTC main 4h", "BTC heat 5m", "SOL main 4h", "BTC main 4h", "BTC heat 5m", "BTC main 4h", "BTC tpo 4h", "PUM tpo 4h"])
         self.assertEqual((r["gamma"], r["leave"]), ("BTC gex 4h", "SOL main 4h"))
-        self.assertEqual(r["asked"], ["SOL 4h", "BTC 4h", "PUM 4h", "BTC 4h", "SOL 4h"])           # jamais les bougies de 5 minutes pour rien
+        self.assertEqual(r["both"], ["BTC pair 1h", "BTC main 1h", "BTC pair 4h", "BTC pair 5m", "5m", "BTC main 4h", "BTC pair 5m", "BTC tpo 4h", "4h", "BTC pair 5m", "BTC pair 1h", False, "SOL main 1h", "SOL pair 1h"])
+        self.assertEqual(r["asked"], ["SOL 4h", "BTC 4h", "PUM 4h", "BTC 4h", "SOL 4h", "BTC 4h", "SOL 1h"])           # jamais les bougies de 5 minutes pour rien
 
     def test_links_lead_to_a_pair_or_a_view(self):
         views, seen = set(re.findall(r'data-layout="(\w+)"', read("index.html"))), []
@@ -633,7 +644,7 @@ class WiringTest(unittest.TestCase):
             self.assertRegex(rail, rf"\b{k}\b", k)
         menu, secs = re.findall(r'data-setnav="(\w+)"', html), re.findall(r'<section data-set="(\w+)"', html)
         self.assertEqual(sorted(menu), sorted(secs))                             # réglages : une rubrique par bouton
-        self.assertGreaterEqual(len(secs), 9)
+        self.assertGreaterEqual(len(secs), 7)                                    # V72 : discussion et avis sur X retirés
         for js in WEB.glob("*.js"):                                              # les raccourcis des pages mènent à une rubrique qui existe
             for k in re.findall(r"openSettings\('(\w+)'\)|data-set=\"(\w+)\"", js.read_text(encoding="utf-8")):
                 self.assertIn(k[0] or k[1], secs, js.name)
@@ -1175,7 +1186,7 @@ class BacktestReportsTest(unittest.TestCase):
             self.assertLess(len(json.dumps(b)), 12_000)                          # avant : jusqu'à 1 Mo pour lire une conclusion
             f = b["figure"]
             if f:
-                self.assertIn(f["form"], ("gain", "share", "dots"))
+                self.assertIn(f["form"], ("gain", "share", "dots", "move", "side"))       # V72 : move, mouvement moyen du prix (« Qui est piégé ? ») ; side, au-dessus ou en dessous (VWAP)
                 for row in f.get("rows") or []:
                     self.assertTrue(all(isinstance(v, (int, float)) for v in row[1:]), (x["kind"], row))
         self.assertIsNone(reports_mod.brief(self.DIRS, "XYZ", "tpo"))

@@ -66,9 +66,9 @@ class PaneStack {
       crosshair: {mode: LightweightCharts.CrosshairMode.Normal},
       localization: typeof Panel !== 'undefined' && Panel.LOCAL ? Panel.LOCAL : undefined,
     });
-    // porteuse invisible : les mêmes heures que les bougies, pour que la bougie n° i soit au même endroit dans chaque graphique
-    const carrier = chart.addLineSeries({color: 'rgba(0,0,0,0)', lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false,
-      priceFormat: {type: 'custom', minMove: 0.0001, formatter: v => Panel.subFmt(k, v)}});
+    // porteuse invisible : les mêmes heures que les bougies, pour que la bougie n° i soit au même endroit dans chaque graphique (voir PaneStack.carry)
+    const carrier = chart.addLineSeries({color: 'rgba(0,0,0,0)', lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null,
+      priceFormat: {type: 'custom', minMove: 0.0001, formatter: v => (this.win[k] && this.win[k].vals && this.win[k].vals.size ? Panel.subFmt(k, v) : '')}});      // V72 : une fenêtre vide n'a pas de chiffres
     const w = {k, el, sep, chart, carrier, head: el.querySelector('.phl'), html: '', scales: new Set(['right']), anchor: null, vals: null, h: 0, mk: '', zones: {}};
     // une fenêtre ne mène le graphique des prix que quand on la manipule (molette, glisser, pincer) : une fenêtre qui naît ou reçoit ses
     // données a sa propre vue par défaut, qui ne doit pas remplacer celle des bougies
@@ -78,7 +78,7 @@ class PaneStack {
     chart.timeScale().subscribeVisibleLogicalRangeChange(r => this.lead(w, r));
     chart.subscribeCrosshairMove(p => this.crossFromPane(w, p));
     this.theme(w);
-    if (this.times) carrier.setData(this.times.map(t => ({time: t})));
+    if (this.times) carrier.setData(PaneStack.carry(this.times));
     return w;
   }
   theme(w) {
@@ -92,6 +92,9 @@ class PaneStack {
   zones(k, z) { const w = this.win[k]; if (w && JSON.stringify(w.zones) !== JSON.stringify(z)) { w.zones = z; w.mk = ''; this.margins(w); } }
   scale(k, id) { const w = this.win[k]; if (w && !w.scales.has(id)) { w.scales.add(id); w.mk = ''; this.margins(w); } }
   anchor(k, series, vals) { const w = this.win[k]; if (w) { w.anchor = series; w.vals = vals; } }
+  // V72 : la dernière heure porte une valeur (hors de l'échelle). Sans aucune valeur, la bibliothèque cale la fenêtre sur la première bougie :
+  // une fenêtre vide (flux d'options pas encore lu, coupé ou indisponible) écrivait alors sous le graphique des dates vieilles de plusieurs mois.
+  static carry(times) { const n = times.length - 1; return times.map((t, i) => (i < n ? {time: t} : {time: t, value: 0})); }
   // heures des bougies du graphique des prix (et la bougie en direct si elle est plus récente)
   carriers() {
     const d = LT.st.data;
@@ -103,7 +106,7 @@ class PaneStack {
     const times = cs.map(c => c[0]);
     if (last > times[times.length - 1]) times.push(last);
     this.times = times; this.tset = new Set(times);
-    Object.values(this.win).forEach(w => w.carrier.setData(times.map(t => ({time: t}))));
+    Object.values(this.win).forEach(w => w.carrier.setData(PaneStack.carry(times)));
     this.follow(this.p.chart.timeScale().getVisibleLogicalRange());
   }
   // ---- temps et zoom : le graphique des prix mène ; une fenêtre qu'on déplace ou zoome le fait suivre ----

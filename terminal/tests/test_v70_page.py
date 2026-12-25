@@ -9,12 +9,12 @@ from tests.test_v69 import BROWSER, WEB, node, read
 # Le morceau de app.js qui reçoit les bougies (pushBars, apply, mergeTail, poll), avec un vrai panneau (panels.js) sur une bibliothèque
 # graphique inventée qui garde les bougies reçues, et refuse comme la vraie de modifier une bougie plus ancienne que la dernière.
 PAGE = BROWSER + r"""
-load('viz.js', 'panes.js', 'panels.js', 'passe.js');
+load('viz.js', 'profil.js', 'panes.js', 'panels.js', 'passe.js');
 const Panel = get('Panel'), app = fs.readFileSync(process.argv[1] + '/app.js', 'utf8');
 const cut = (a, b) => { const i = app.indexOf(a), j = app.indexOf(b, i); if (i < 0 || j < 0) throw new Error('introuvable : ' + a); return app.slice(i, j); };
 const H = 3600, NOW = 1772000000 - 1772000000 % (24 * H), SECS = {'1m': 60, '3m': 180, '5m': 300, '15m': 900, '1h': H, '4h': 4 * H, '1d': 24 * H, '1w': 168 * H, '1M': 720 * H};
 Object.assign(ctx, {st: {symbol: 'BTCUSDT', tf: '1h', mainOpts: {}, cfg: {tfs: Object.keys(SECS)}, version: 0, lastBar: 0, okBar: 0, key: null, data: null}, live: {bar: null, price: null, t: 0, sym: 'BTCUSDT'},
-  liveFresh: () => false, panels: [], header: () => {}, banner: () => {}, updateBanner: () => {}, esc: s => String(s), hasMod: () => false, Rail: {}, Desk: {renderLegend() {}, renderTabs() {}}, $: () => ctx.label,
+  liveFresh: () => false, needsSeries: () => false, panels: [], header: () => {}, banner: () => {}, updateBanner: () => {}, esc: s => String(s), hasMod: () => false, Rail: {}, Desk: {renderLegend() {}, renderTabs() {}}, $: () => ctx.label,
   label: {textContent: '', className: ''}, errors: []});
 ctx.console = {log: console.log, error: e => ctx.errors.push(String(e && e.message || e))};
 const S = ctx.st;
@@ -30,6 +30,7 @@ const toasts = [], asked = [];
 ctx.LT = {st: S, serverNow: () => NOW * 1000, TF_SEC: SECS, TF_LABEL: {}, panels: () => ctx.panels, toast: t => toasts.push(t), savePrefs() {}, pxFormat: () => ({}), barEnd: (t, tf) => t + SECS[tf],
   setTf: tf => { S.tf = tf; S.data = null; ctx.newTf = tf; }, api: async u => { asked.push(u); return ctx.serve(u); }};
 get('Passe').init(ctx.LT);
+vm.runInContext(cut('const going = {}', '// ---------- etat partage'), ctx);                                       // V72 : une seule lecture en route par sujet
 vm.runInContext(cut('const liveFresh', '\n') .replace('const liveFresh', 'liveFresh') + '\n' + cut('function pushBars(d) {', '// unité de temps du graphique') + '\nvar timer;'.replace('\nvar timer;', ''), ctx);
 const bar = (t, c, x = {}) => [t, c - 1, c + 2, c - 3, c, 10].map((v, i) => x[i] ?? v);
 const state = (cs, x = {}) => Object.assign({ready: true, symbol: S.symbol, tf: S.tf, candles: cs, now: NOW * 1000, lastUpdate: NOW, history: {from: cs[0][0], first: cs[0][0]}}, x);
@@ -171,7 +172,7 @@ const LT = {st: {symbol: 'BTCUSDT'}, fmtP: String, change24: () => 6.28}, lever 
 const say = (win, lev, c24) => { LT.change24 = () => c24; Q.set({LT, win, q: {symbol: 'BTCUSDT', _sym: 'BTCUSDT', lever: lev}, ind: {'BTCUSDT|15m': S, 'BTCUSDT|1h': S}});
   return [Q.flowCard(), Q.oiCard()].map(h => [...h.matchAll(/[+−-]\d+(?:,\d+)?\s?%/g)].map(m => m[0].replace(/\s/g, ' '))[0]); };
 out.day = say('d', lever, 6.28); out.week = say('w', lever, 6.28); out.none = say('d', {}, null);
-const M = get('QUANTV'), badge = {}, box = {addEventListener() {}, querySelector: s => s === '[data-c24]' ? badge : el}; LT.api = () => new Promise(() => {});      // la page est ouverte, les prix arrivent
+const M = get('QUANTV'), badge = {}, box = {addEventListener() {}, querySelector: s => s === '[data-c24]' ? badge : el}; LT.api = LT.once = () => new Promise(() => {}); LT.quiet = () => false;      // la page est ouverte, les prix arrivent
 M.init(LT, box); M.show(); LT.change24 = () => -6.87; M.prices(); out.badge = [badge.textContent.replace(/\s/g, ' '), badge.className]; LT.change24 = () => null; M.prices(); out.kept = badge.textContent.replace(/\s/g, ' ');
 """)
         self.assertEqual(r["day"], ["+6,3 %", "+1,2 %"])                                                      # donnés par le terminal
@@ -274,6 +275,30 @@ out.n = P.n; out.clean = same(shown(), want(a.slice(-1500)));
 """)
         self.assertEqual((r["a"], r["err"], r["once"]), (False, "site en panne", 1))
         self.assertEqual((r["whole"], r["clear"], r["mixed"], r["errors"]), (True, "", [False, 100], []))
+
+    def test_a_late_page_never_leaves_a_hole(self):
+        """V72 : BTC remonté de deux pages, la troisième en route, SOL puis de nouveau BTC : la réponse tardive était collée devant, avec un trou jamais comblé."""
+        r = node(SERVE + r"""
+(async () => {
+  const ok = ctx.serve, held = [], holes = () => S.data.candles.filter((c, i, a) => i && c[0] - a[i - 1][0] !== H).length, breath = () => new Promise(r => setTimeout(r, 10));
+  const away = () => { S.symbol = 'SOLUSDT'; ctx.apply(state(all('1h').slice(-300), {tf: '1h', symbol: 'SOLUSDT', history: {from: all('1h')[0][0], first: BORN}})); }, back = () => { S.symbol = 'BTCUSDT'; ctx.apply(first('1h')); };
+  S.tf = '1h'; ctx.apply(first('1h')); await Pa.load(); await Pa.load(); out.deep = [P.n, holes()];
+  ctx.serve = u => new Promise((yes, no) => held.push({u, yes: () => yes(ok(u)), no: () => no(new Error('coupure'))}));
+  range = {from: 1200, to: 1500}; let p = Pa.load(); away(); back(); held.shift().yes(); out.late = [await p, P.n, holes(), Pa.state.busy];
+  out.quiet = held.length;                                                      // vue loin du bord gauche : rien d'autre n'est demandé
+  p = Pa.load(); held.shift().yes(); out.next = [await p, P.n, holes()];        // la suite se charge normalement
+  // la panne d'un graphique quitté ne bloque pas celui qui est affiché, et s'il est déjà au bord gauche sa page est demandée tout de suite
+  p = Pa.load(); away(); range = {from: 0, to: 200}; held.shift().no(); out.left = [await p, Pa.state.err, Pa.state.wait]; await breath();
+  out.edge = held.map(q => new URL('http://x' + q.u).searchParams).map(q => [q.get('symbol'), +q.get('before') === S.data.candles[0][0]]);
+  ctx.serve = ok; range = {from: 1200, to: 1500}; held.shift().yes(); await breath(); out.sol = [P.n > 300, holes()];
+  done();
+})();
+""")
+        self.assertEqual(r["deep"], [4500, 0])
+        self.assertEqual((r["late"], r["quiet"]), ([False, 1500, 0, False], 0))
+        self.assertEqual(r["next"], [True, 3000, 0])
+        self.assertEqual((r["left"], r["edge"]), ([False, "", 0], [["SOLUSDT", True]]))
+        self.assertEqual((r["sol"], r["errors"]), ([True, 0], []))
 
     def test_memory_of_the_browser_is_bounded(self):
         r = node(SERVE + r"""

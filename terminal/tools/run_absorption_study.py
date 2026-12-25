@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Absorptions (delta fort CONTRE le sens de la bougie) : le prix va-t-il ensuite dans le sens de l'absorption, et le plus bas (plus haut)
-de la bougie tient-il, face a des bougies semblables au flux ordinaire ? Mesure sur l'historique 1 minute de Binance (vrai volume acheteur
-agressif), en bougies de 5 minutes, 15 minutes, 1 heure et 4 heures. Rapport affiche dans la page Backtest (« absorptions ») et utilise
-par le terminal a cote des absorptions du graphique (il remplace la mesure que le terminal fait tout seul sur son historique 1 heure).
+"""Absorptions (V72 : beaucoup d'ordres agressifs encaisses a un bout de la bougie, qui revient quand meme) : le prix va-t-il ensuite dans leur
+sens, et le bout de la bougie tient-il, face a des bougies semblables au flux ordinaire ? Mesure sur l'historique 1 minute de Binance (vrai volume
+acheteur agressif), en bougies de 5 minutes, 15 minutes, 1 heure et 4 heures. Rapport affiche dans la page Backtest (« absorptions ») et cite dans la
+bulle des absorptions du graphique.
 
   python tools/fetch_history.py SOLUSDT          # une fois : historique 1 minute de SOL (Binance Vision, sans cle)
   python tools/run_absorption_study.py SOLUSDT   # une a quelques minutes
@@ -22,12 +22,13 @@ from data.reports import base_of  # noqa: E402
 from engine import absorption, fine  # noqa: E402
 
 TFS = {"5m": 300_000, "15m": 900_000, "1h": 3_600_000, "4h": 14_400_000}
+SUB = {"5m": "b1m", "15m": "b1m", "1h": "b5m", "4h": "b5m"}      # bougies fines qui disent ou, dans la bougie : comme le terminal en 1 h et en 4 h
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("symbol", help="ex. SOLUSDT (dossier data_local/history/<SYMBOLE> cree par tools/fetch_history.py)")
-    ap.add_argument("--folder", help="dossier avec b5m.bin ou b1m.bin et meta.json (defaut : data_local/history/<SYMBOLE>)")
+    ap.add_argument("--folder", help="dossier avec b1m.bin, b5m.bin et meta.json (defaut : data_local/history/<SYMBOLE>)")
     ap.add_argument("--out", default=str(ROOT / "data_local" / "reports"))
     ap.add_argument("--tfs", default="5m,15m,1h,4h", help="unites de temps a mesurer, parmi 5m, 15m, 1h, 4h")
     a = ap.parse_args(argv)
@@ -40,24 +41,25 @@ def main(argv=None):
     if "binance" not in str(meta.get("source", "")).lower():
         raise SystemExit(f"Il faut l'historique Binance (vrai volume acheteur agressif) dans {folder}.\n"
                          f"Lance d'abord :  python tools/fetch_history.py {sym}")
-    src = None
-    for name in ("b5m", "b1m"):
-        f = folder / f"{name}.bin"
-        if f.exists():
-            src = fine.Bars.load(f)
-            break
-    if src is None:
-        raise SystemExit(f"Historique introuvable dans {folder} (b5m.bin ou b1m.bin). Lance :  python tools/fetch_history.py {sym}")
-    t0 = time.time()
-    tfs = {}
-    for tf in [x.strip() for x in a.tfs.split(",") if x.strip()]:
+    have, wanted = {}, [x.strip() for x in a.tfs.split(",") if x.strip()]
+    for tf in wanted:
         if tf not in TFS:
             raise SystemExit(f"Unite de temps inconnue : {tf} (5m, 15m, 1h, 4h)")
+        name = SUB[tf]
+        if name not in have:
+            f = folder / f"{name}.bin"
+            if not f.exists():
+                raise SystemExit(f"Historique introuvable : {f}. Lance :  python tools/fetch_history.py {sym}")
+            have[name] = fine.Bars.load(f)
+    t0 = time.time()
+    tfs = {}
+    for tf in wanted:
         t1 = time.time()
-        bars = src if src.step == TFS[tf] else fine.resample(src, TFS[tf])
-        tfs[tf] = absorption.study(bars)
+        sub = have[SUB[tf]]
+        bars = fine.resample(sub, TFS[tf])
+        tfs[tf] = absorption.study(bars, absorption.ends(bars, sub))
         st = tfs[tf]
-        print(f"  {tf} : {st.get('bars')} bougies, absorptions acheteuses {st.get('bull', {}).get('n')}, vendeuses {st.get('bear', {}).get('n')} "
+        print(f"  {tf} : {st.get('bars')} bougies, ventes absorbees {st.get('bull', {}).get('n')}, achats absorbes {st.get('bear', {}).get('n')} "
               f"({time.time() - t1:.0f} s)", flush=True)
     label = base_of(sym)
     rep = absorption.report(label, tfs, meta.get("source", "Binance"), "outil", int(time.time() * 1000), round(time.time() - t0, 1))

@@ -5,11 +5,26 @@ V19 : le volume d'une bougie n'est plus etale uniformement entre son plus bas et
 (haussiere : ouverture -> plus bas -> plus haut -> cloture ; baissiere : ouverture -> plus haut -> plus bas -> cloture). Les prix traverses deux fois
 recoivent deux fois plus de volume, ce qui rapproche le profil du temps reellement passe a chaque prix. S'y ajoutent les noeuds de volume fort
 (HVN, zones d'acceptation) et faible (LVN, zones de rejet que le prix traverse vite) et le POC / VAH / VAL EVOLUTIFS (leur valeur au fil de la
-seance). Module PUR."""
+seance).
+
+V72 : la précision. Trois choses faisaient bouger les niveaux pour rien.
+1. Le POC était la ligne la plus longue. Or deux prix sont souvent à égalité (un jour sur trois, une autre ligne, loin de là, pèse plus de 90 % de
+   la première) : un rien le faisait sauter ailleurs. C'est maintenant le MILIEU DE LA ZONE la plus échangée, une tranche haute de 4 % du profil.
+   Mesuré sur 175 journées et 17 semaines refaites transaction par transaction (BTC et SOL, 2024 et 2026) : calculé avec les seules bougies d'une
+   minute, il tombe ailleurs 3 jours sur 100 (avant : 9) et aucune semaine (avant : 6 sur 100). Il ne dépend plus de l'endroit où tombent les lignes.
+2. La zone de valeur s'arrêtait à une ligne entière et regardait une seule ligne de chaque côté. Elle s'étend maintenant en comparant les deux
+   tranches voisines de même hauteur et s'arrête à 70 % du volume exactement : deux à dix fois moins d'écart, et plus proche de TradingView.
+3. Les lignes n'étaient pas toujours un nombre entier de pas de cotation : des lignes de 2,5 pas contiennent tantôt 2 prix, tantôt 3 (row_step).
+Les profils ont aussi des lignes quatre fois plus fines (FINE) ; la page regroupe celles qui seraient trop minces pour l'écran. Module PUR."""
 from __future__ import annotations
 import math
+from itertools import accumulate
 
 VA_PCT = 0.70
+ZONE = 0.04                # hauteur de la zone la plus échangée (son milieu est le POC), en part de la hauteur du profil
+FINE = 400                 # lignes calculées par profil
+COARSE = 100               # lignes sur lesquelles on cherche les nœuds de volume, la forme et les plus gros deltas
+PACKS = tuple(m * 10 ** e for e in range(7) for m in (1, 2, 4, 5))       # lignes regroupées par 1, 2, 4, 5, 10, 20, 40…
 
 
 def nice_step(raw: float) -> float:
@@ -21,6 +36,20 @@ def nice_step(raw: float) -> float:
         if m * e >= raw * (1 - 1e-12):
             return m * e
     return 10 * e
+
+
+def row_step(height: float, rows: int = FINE, unit: float | None = None) -> float:
+    """V72 : pas des lignes d'un profil haut de `height` : rond, et toujours un nombre ENTIER de pas de prix (`unit` : pas de cotation, ou pas des
+    transactions gardées). Une ligne plus fine que lui serait vide une fois sur deux ; une ligne de 2,5 pas contiendrait tantôt 2 prix, tantôt 3."""
+    raw = max(height, 1e-12) / max(4, rows)
+    if not unit or unit <= 0:
+        return nice_step(raw)
+    k = raw / unit
+    if k <= 1 + 1e-9:
+        return unit
+    e = 10 ** math.floor(math.log10(k) + 1e-12)
+    n = next(m * e for m in (1, 2, 2.5, 5, 10) if m * e >= k * (1 - 1e-9) and m * e == int(m * e))
+    return float("%.12g" % (n * unit))
 
 
 def path_of(k):
@@ -64,16 +93,18 @@ def spread(k, k0: int, n: int, step: float, vol, buy, path: bool = True) -> None
             buy[j] += tb * f
 
 
-def fill(k, k0: int, n: int, step: float, vol, buy, path: bool = True, fp=None, span: int = 300_000, now=None) -> bool:
+def fill(k, k0: int, n: int, step: float, vol, buy, path: bool = True, fp=None, span: int = 300_000, now=None, mins=None) -> bool:
     """V23 : volume de la bougie k aux lignes. EXACT (chaque transaction, engine/footprint.py) quand l'empreinte couvre toute la bougie
-    (la bougie en cours : jusqu'a 5 s avant `now`), sinon reparti selon le trajet (spread). Renvoie True si le volume est exact."""
+    (la bougie en cours : jusqu'a 5 s avant `now`), sinon reparti selon le trajet (spread). Renvoie True si le volume est exact.
+    V72 : `mins(k, span)` : ses bougies d'une minute (None s'il en manque) ; elles la remplacent en attendant les transactions."""
     if fp is not None:
         end = k.t + span
         upto = end if now is None else max(k.t + 1, min(end, now - 5000))
         if (upto >= end or now is not None) and fp.complete(k.t, upto):
             fp.add_rows(k.t, end, k0, n, step, vol, buy)
             return True
-    spread(k, k0, n, step, vol, buy, path)
+    for x in (mins(k, span) if mins is not None else None) or (k,):
+        spread(x, k0, n, step, vol, buy, path)
     return False
 
 
@@ -98,7 +129,57 @@ def value_area(vol, poc: int):
     return up, dn
 
 
-def nodes(vol, k0: int, step: float, poc: int):
+def zone(vol) -> tuple:
+    """V72 : (a, b) : la tranche de lignes [a, b[, haute de ZONE fois le profil, où il s'est échangé le plus."""
+    n = len(vol)
+    m, c = max(1, min(n, int(ZONE * n + 0.5))), list(accumulate(vol, initial=0.0))
+    w = [c[j + m] - c[j] for j in range(n - m + 1)]
+    top = max(w) - 1e-9 * c[n]
+    a = next(j for j, x in enumerate(w) if x >= top)
+    z = a
+    while z + 1 < len(w) and w[z + 1] >= top:                # plusieurs tranches voisines à égalité : celle du milieu
+        z += 1
+    return (a + z) // 2, (a + z) // 2 + m
+
+
+def limits(vol, a: int, b: int, pct: float = VA_PCT) -> tuple:
+    """V72 : (bas, haut) de la zone de valeur, en lignes, avec des décimales : elle part de la zone [a, b[ du POC et s'étend, ligne par ligne, du côté
+    où la tranche voisine de même hauteur pèse le plus (à égalité, du côté le moins étendu), jusqu'à contenir exactement `pct` du volume."""
+    n, m, c = len(vol), b - a, list(accumulate(vol, initial=0.0))
+    acc, need, lo, hi = c[b] - c[a], c[n] * pct, a, b
+    while acc < need and (hi < n or lo > 0):
+        if hi < n and lo > 0:
+            gap = (c[min(n, hi + m)] - c[hi]) - (c[lo] - c[max(0, lo - m)])
+            up = gap > 0 if abs(gap) > 1e-9 * c[n] else hi - b <= a - lo
+        else:
+            up = hi < n
+        x = vol[hi] if up else vol[lo - 1]
+        part = 1 if acc + x < need or x <= 0 else (need - acc) / x
+        lo, hi, acc = (lo, hi + part, acc + x) if up else (lo - part, hi, acc + x)
+    return lo, hi
+
+
+def points(vol, k0: int, step: float) -> dict:
+    """V72 : POC, zone la plus échangée et zone de valeur d'un profil (lignes de `step`, la première commence au prix k0 x step)."""
+    a, b = zone(vol)
+    lo, hi = limits(vol, a, b)
+    r = lambda x: round((k0 + x) * step, 10)
+    return {"poc": r((a + b) / 2), "vah": r(hi), "val": r(lo), "pocZone": [r(a), r(b)]}
+
+
+def group(vol, k0: int, rows: int = COARSE) -> tuple:
+    """V72 : lignes fines réunies en au plus `rows` lignes, sur des prix ronds : (volumes, numéro de la première, lignes fines par ligne)."""
+    g = next(q for q in PACKS if len(vol) <= q * rows)
+    if g == 1:
+        return vol, k0, 1
+    a = k0 // g
+    out = [0.0] * ((k0 + len(vol) - 1) // g - a + 1)
+    for j, v in enumerate(vol):
+        out[(k0 + j) // g - a] += v
+    return out, a, g
+
+
+def nodes(vol, k0: int, step: float) -> tuple:
     """Noeuds de volume : HVN (pics du profil lisse, zones d'acceptation) et LVN (creux marques entre deux pics, zones de rejet que le prix
     traverse vite). Renvoie (hvn, lvn) : listes de [prix bas, prix haut, part du volume], sans chevauchement."""
     n = len(vol)
@@ -111,20 +192,16 @@ def nodes(vol, k0: int, step: float, poc: int):
     w = max(2, n // 12)                                      # un pic doit dominer ses voisins sur ~8 % du profil
     peaks = []
     for i in range(n):
-        if sm[i] >= 0.45 * mx and all(sm[i] >= sm[j] for j in range(max(0, i - w), min(n, i + w + 1))):
-            if peaks and i - peaks[-1] <= w:                 # plateau : un seul pic
-                if sm[i] > sm[peaks[-1]]:
-                    peaks[-1] = i
-            else:
-                peaks.append(i)
+        if sm[i] >= 0.45 * mx and all(sm[i] >= sm[j] for j in range(max(0, i - w), min(n, i + w + 1))) and (not peaks or i - peaks[-1] > w):
+            peaks.append(i)                                  # plateau (deux maximums voisins sont forcément égaux) : un seul pic
     troughs = []
     for a, b in zip(peaks, peaks[1:]):                      # creux : milieu du plateau le plus bas entre deux pics
-        lowest = min(sm[a + 1:b]) if b - a > 1 else sm[a]
-        flat = [j for j in range(a + 1, b) if sm[j] <= lowest * 1.02 + 1e-12] or [a]
+        lowest = min(sm[a + 1:b])
+        flat = [j for j in range(a + 1, b) if sm[j] <= lowest * 1.02 + 1e-12]
         troughs.append(flat[len(flat) // 2])
     hvn = []
     for k, i in enumerate(peaks):
-        lim_lo = troughs[k - 1] + 1 if 0 < k <= len(troughs) else 0
+        lim_lo = troughs[k - 1] + 1 if k else 0
         lim_hi = troughs[k] - 1 if k < len(troughs) else n - 1
         lo = hi = i
         while lo - 1 >= max(lim_lo, i - 2 * w) and sm[lo - 1] >= 0.7 * sm[i]:
@@ -148,27 +225,29 @@ def nodes(vol, k0: int, step: float, poc: int):
 
 
 def levels_of(p: dict | None, top: int = 1) -> dict | None:
-    """V70 : les traits d'un profil dessiné : POC, zone de valeur, et ses `top` plus gros pics de volume en dehors de celui du POC (milieu de leur
-    ligne la plus échangée). Les traits et le profil donnent ainsi toujours les mêmes prix."""
+    """V70 : les traits d'un profil dessiné : POC, zone de valeur, et ses `top` plus gros pics de volume en dehors de celui du POC (V72 : milieu de leur
+    tranche la plus échangée, comme le POC). Les traits et le profil donnent ainsi toujours les mêmes prix."""
     if not p:
         return None
     step, poc, out = p["step"], p["poc"], []
+    m = max(1, int(ZONE * len(p["rows"]) + 0.5))
     for a, b, *_ in p["hvn"]:
-        if not a <= poc < b:
-            r = max((r for r in p["rows"] if a - step / 2 < r[0] < b - step / 2), key=lambda r: r[1], default=None)
-            if r is not None:
-                out.append((r[1], r[0] + step / 2))
+        r = [r for r in p["rows"] if a - step / 2 < r[0] < b - step / 2]
+        if r and not a <= poc < b:
+            c, h = list(accumulate((x[1] for x in r), initial=0.0)), min(m, len(r))
+            j = max(range(len(r) - h + 1), key=lambda j: c[j + h] - c[j])
+            out.append((c[j + h] - c[j], round((r[j][0] + r[j + h - 1][0] + step) / 2, 10)))
     out.sort(reverse=True)
     return {"poc": poc, "vah": p["vah"], "val": p["val"], "hvn": [x for _, x in out[:top]]}
 
 
-def shape(vol, poc: int):
+def shape(vol, poc: float):
     """Forme du profil : « P » (volume en haut : rachats / achats tardifs), « b » (volume en bas : liquidation), « D » (equilibre)."""
     n, tot = len(vol), sum(vol)
     if n < 6 or tot <= 0:
         return None
-    upper = sum(vol[int(n * 0.6):]) / tot
-    lower = sum(vol[:int(n * 0.4) + 1]) / tot
+    m = n - int(n * 0.6)                                     # les 40 % du haut, et autant de lignes en bas (V72 : il y en avait une de plus en bas)
+    upper, lower = sum(vol[n - m:]) / tot, sum(vol[:m]) / tot
     pos = (poc + 0.5) / n
     if pos >= 0.6 and upper >= 0.5:
         return "P"
@@ -177,17 +256,31 @@ def shape(vol, poc: int):
     return "D"
 
 
-def build(bars, target_rows: int = 100, marks: int = 3, path: bool = True, developing: bool = True, fp=None, span: int = 300_000, now=None,
-          memo: dict | None = None, memo_sig=None, past: dict | None = None):
+def read(vol, k0: int, step: float) -> dict:
+    """V72 : tout ce qui se lit sur un profil : POC, zone de valeur, nœuds de volume, forme ; « coarse » : hauteur des lignes regroupées où l'on
+    cherche les nœuds (les lignes fines ont trop de petits pics)."""
+    at, (gv, g0, g) = points(vol, k0, step), group(vol, k0)
+    hvn, lvn = nodes(gv, g0, step * g)
+    return {**at, "hvn": hvn, "lvn": lvn, "shape": shape(vol, at["poc"] / step - k0 - 0.5), "coarse": step * g}
+
+
+def short(x):
+    """V72 : cinq chiffres suffisent au volume d'une ligne ; les profils, quatre fois plus fins, ne pèsent pas plus lourd à envoyer à la page."""
+    return None if x is None else float("%.5g" % x)
+
+
+def build(bars, target_rows: int = FINE, marks: int = 3, path: bool = True, developing: bool = True, fp=None, span: int = 300_000, now=None,
+          memo: dict | None = None, memo_sig=None, past: dict | None = None, unit: float | None = None, mins=None):
     """bars : bougies (t, o, h, l, c, v, tb) de la seance. Renvoie None s'il n'y a pas de volume. `fp` (V23) : empreinte des transactions,
     utilisee pour chaque bougie qu'elle couvre (volume au prix pres) ; « exact » = part du volume qui en vient. `memo` : cumul des bougies
     FERMEES garde d'un appel a l'autre (seules les nouvelles bougies sont ajoutees) tant que le pas, les lignes et `memo_sig` ne changent pas.
-    `past` (V70) : {numéro du jour : engine/vap.Day}, journées entières au volume déjà connu à chaque prix, ajoutées d'un bloc à leur fin."""
+    `past` (V70) : {numéro du jour : engine/vap.Day}, journées entières au volume déjà connu à chaque prix, ajoutées d'un bloc à leur fin.
+    V72 : `unit` : pas de cotation (sans empreinte) ; `mins` : bougies d'une minute (voir fill) ; « coarse » : pas des lignes regroupées, celles des nœuds."""
     sel = [k for k in bars if k.v > 0]
     if not sel:
         return None
     lo, hi = min(k.l for k in sel), max(k.h for k in sel)
-    step = nice_step(max(hi - lo, 1e-9) / max(4, target_rows))
+    step = row_step(hi - lo, target_rows, fp.step if fp is not None else unit)
     k0 = math.floor(lo / step + 1e-9)
     n = math.floor(hi / step + 1e-9) - k0 + 1
     has_tb = any(k.tb > 0 for k in sel)
@@ -205,25 +298,22 @@ def build(bars, target_rows: int = 100, marks: int = 3, path: bool = True, devel
             if last_of_day(sel, i):
                 x.add_rows(k0, n, step, vol, buy)
             ex_v += k.v if x.x else 0.0
-        elif fill(k, k0, n, step, vol, buy, path, fp, span, now):
+        elif fill(k, k0, n, step, vol, buy, path, fp, span, now, mins):
             ex_v += k.v
         if developing and (i % every == every - 1 or i == len(sel) - 1):
-            pj = max(range(n), key=lambda j: vol[j])
-            up, dn = value_area(vol, pj)
-            dev.append([k.t, (k0 + pj + 0.5) * step, (k0 + up + 1) * step, (k0 + dn) * step])
+            x = points(vol, k0, step)
+            dev.append([k.t, x["poc"], x["vah"], x["val"]])
         if memo is not None and i == len(sel) - 2:            # avant la derniere bougie (souvent en cours) : cumul garde pour le prochain appel
             memo.update(sig=sig, done=len(sel) - 1, last=k.t, vol=vol[:], buy=buy[:], dev=list(dev), ex=ex_v)
     tot = sum(vol)
-    poc = max(range(n), key=lambda j: vol[j])
-    up, dn = value_area(vol, poc)
-    rows = [[round((k0 + j) * step, 10), vol[j], buy[j] if has_tb else None] for j in range(n)]
-    mx = max(vol)
-    cand = [j for j in range(n) if vol[j] >= 0.25 * mx] if has_tb else []
-    top = sorted(cand, key=lambda j: -abs(2 * buy[j] - vol[j]))[:marks]
-    hvn, lvn = nodes(vol, k0, step, poc)
-    return {"step": step, "rows": rows, "poc": (k0 + poc + 0.5) * step, "vah": (k0 + up + 1) * step, "val": (k0 + dn) * step,
+    rows = [[round((k0 + j) * step, 10), short(vol[j]), short(buy[j]) if has_tb else None] for j in range(n)]
+    (gv, g0, g), at = group(vol, k0), read(vol, k0, step)
+    gb, big = group(buy, k0)[0], step * g
+    cand = [j for j in range(len(gv)) if gv[j] >= 0.25 * max(gv)] if has_tb else []
+    top = sorted(cand, key=lambda j: -abs(2 * gb[j] - gv[j]))[:marks]
+    return {"step": step, "rows": rows, **at,
             "high": hi, "low": lo, "volume": tot, "buyShare": (sum(buy) / tot) if has_tb and tot else None,
             "delta": (2 * sum(buy) - tot) if has_tb else None,
-            "marks": [[(k0 + j + 0.5) * step, 2 * buy[j] - vol[j]] for j in sorted(top)], "bars": len(sel),
-            "hvn": hvn, "lvn": lvn, "shape": shape(vol, poc), "developing": dev, "method": "trajet" if path else "uniforme",
+            "marks": [[(g0 + j + 0.5) * big, 2 * gb[j] - gv[j]] for j in sorted(top)], "bars": len(sel),
+            "developing": dev, "method": "trajet" if path else "uniforme",
             "exact": round(ex_v / max(1e-12, sum(k.v for k in sel)), 4)}

@@ -87,7 +87,7 @@ def _px(v):
 
 
 def absorb_chip(d: dict):
-    """V21 : absorption recente (delta fort contre le sens de la bougie, en 4 h ou en 1 h), avec la mesure faite sur ce marche."""
+    """V21, V72 : absorption récente (gros ordres encaissés à un bout de la bougie, en 4 h ou en 1 h), avec la mesure faite sur ce marché."""
     a = d.get("absorb")
     if not a or not a.get("real") or not a.get("event"):
         return None
@@ -95,11 +95,9 @@ def absorb_chip(d: dict):
     bull = e["side"] == "bull"
     tfn = {"1h": "1 heure", "4h": "4 heures"}.get(a["tf"], a["tf"])
     age = (a["now"] - e["t"]) / 3_600_000
-    qty = abs(e["delta"])
-    q = f"{qty:,.0f}".replace(",", " ") if qty >= 100 else f"{qty:.1f}".replace(".", ",")
-    note = (f"Bougie de {tfn} : {q} {a.get('base', '')} {'vendus' if bull else 'achetés'} de plus de façon agressive (delta à {fr(abs(e['z']), 1)} écarts-types), "
-            f"et pourtant la bougie finit en {'hausse' if bull else 'baisse'} : des ordres passifs ont tout absorbé vers {_px(e['price'])}."
-            + (" Au plus bas des 12 dernières bougies." if bull and e.get("extreme") else " Au plus haut des 12 dernières bougies." if e.get("extreme") else ""))
+    part = f" ({fr(e['part'] * 100, 0)} % {'des ventes' if bull else 'des achats'} de la bougie, {fr(abs(e['z']), 1)} fois l'habitude)" if e.get("part") else ""
+    note = (f"Bougie de {tfn} : {usd(e['usd'])} {'vendus tout en bas' if bull else 'achetés tout en haut'}{part}, et le prix est revenu : des ordres posés ont tout "
+            f"encaissé vers {_px(e['at'])}." + (" Ce prix a cassé depuis." if e.get("broken") else " Ce prix tient encore."))
     ev = "contexte"
     s0 = st.get(e["side"]) if st else None
     s = s0.get("strong") if s0 and (s0.get("strong") or {}).get("up") is not None else s0       # V21.1 : mesure des absorptions fortes
@@ -111,8 +109,8 @@ def absorb_chip(d: dict):
         if s["verdict"] == "net" and not a.get("simulated"):
             ev = "indice"
     else:
-        note += " Pas encore mesuré sur ce marché (calcul en tâche de fond après le démarrage)."
-    return chip("absorb", "Positionnement", "Absorption (delta contre le prix)", f"{'acheteuse' if bull else 'vendeuse'} · {tfn} · il y a {fr(age, 0)} h",
+        note += " Pas mesuré sur cette paire."
+    return chip("absorb", "Positionnement", "Absorption (gros ordres encaissés)", f"{'ventes absorbées' if bull else 'achats absorbés'} · {tfn} · il y a {fr(age, 0)} h",
                 note=note, tone="up" if bull else "dn", evidence=ev)
 
 

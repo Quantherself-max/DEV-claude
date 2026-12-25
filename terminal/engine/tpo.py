@@ -22,7 +22,7 @@ import math
 from bisect import bisect_left
 from datetime import datetime, timezone
 
-from .sessionvp import fill, last_of_day, nice_step, nodes
+from .sessionvp import fill, last_of_day, nodes, row_step
 
 MIN = 60_000
 H = 60 * MIN
@@ -396,7 +396,7 @@ def composite(profiles, step):
     poc = max(range(n), key=lambda j: (c[j], -abs(j - mid)))
     up, dn = _va(c, poc)
     base = v if sum(v) > 0 else [float(x) for x in c]
-    hvn, lvn = nodes(base, k0, step, poc)
+    hvn, lvn = nodes(base, k0, step)
     return {"start": profiles[0]["start"], "end": profiles[-1]["end"], "n": len(profiles), "step": step,
             "rows": [[round((k0 + j) * step, 10), c[j], round(v[j], 6)] for j in range(n)],
             "poc": (k0 + poc + 0.5) * step, "vah": (k0 + up + 1) * step, "val": (k0 + dn) * step, "hvn": hvn, "lvn": lvn,
@@ -432,7 +432,7 @@ def sessions(bars, kind: str, now_ms: int, n: int | None = None, rows: int | Non
     if not spans:
         return empty
     rg = sorted(x[4] for x in spans if x[4] > 0) or [1.0]
-    step = nice_step(rg[len(rg) // 2] / max(4, rows))
+    step = row_step(rg[len(rg) // 2], rows, fp.step if fp is not None else None)      # V72 : toujours un nombre entier de pas de prix
     slo, shi = suffix_extremes(bars)
     if cache is not None and len(cache) > 500:
         cache.clear()

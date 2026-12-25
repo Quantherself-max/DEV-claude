@@ -873,7 +873,7 @@ def fr_when(t: int) -> str:
 
 
 def summary_text(r: dict, max_events: int = 12) -> str:
-    """Version texte (Telegram, contexte du commentaire de Claude)."""
+    """Version texte (Telegram)."""
     d0 = datetime.fromtimestamp(r["start"] / 1000, timezone.utc).strftime("%d/%m")
     d1 = datetime.fromtimestamp((r["end"] - DAY) / 1000, timezone.utc).strftime("%d/%m/%Y")
     L = [f"Bilan macro de la semaine du {d0} au {d1}" + (" (en cours)" if r["current"] else "")]

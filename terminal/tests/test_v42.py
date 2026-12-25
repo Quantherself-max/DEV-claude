@@ -13,7 +13,6 @@ from data.binance import BinanceSource
 from data.orderflow import SimFlow
 from data.sizehist import SizeHistory
 from data.trades import DAY, TradeSync
-from engine import stance
 from engine.grid import Grid
 from engine.signals import fmt_price
 from engine.vp import VP_GRID, Profile, agg_rows, stats
@@ -101,11 +100,8 @@ class SmallPrices(unittest.TestCase):
 
 
 class PumpBits(unittest.TestCase):
-    def test_default_pairs_and_cashtag(self):
+    def test_default_pairs(self):
         self.assertIn("PUMPUSDT", Config().symbols)
-        _, names = stance.asset_names("PUMPUSDT")
-        self.assertTrue(stance.mentions("Gros rachat de $PUMP", names))
-        self.assertFalse(stance.mentions("ça va pump fort", names))                # « pump » seul n'est pas le jeton
 
     def test_env_migration_adds_pump_once(self):
         with tempfile.TemporaryDirectory() as tmp:

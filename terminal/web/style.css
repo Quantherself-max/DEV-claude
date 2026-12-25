@@ -757,3 +757,21 @@ a.st{color:inherit;text-decoration:none}a.st:hover{border-color:var(--line2,#334
 
 /* V71 : la valeur des fenêtres dans la même police que le reste */
 .pwin .phr .pv{font-family:var(--f);font-weight:600;font-variant-numeric:tabular-nums}
+
+/* ---------- V72 : radar des idées, plan à deux objectifs ---------- */
+.trk .e.t{background:rgba(255,255,255,.55);width:2px}
+.trl .o1{transform:translateX(-50%);text-align:center}.trl .o1.ok small{color:var(--up-t)}
+.wv{padding:9px 0 10px;border-top:1px solid var(--line)}.wv:first-of-type{border-top:0}
+.wvh{display:flex;align-items:center;justify-content:space-between;font-size:13px;font-variant-numeric:tabular-nums}
+.wvb{display:flex;gap:4px;margin:8px 0}.wvb i{flex:1;height:8px;border-radius:4px;background:#232c3d}.wv.dn .wvb i.on{background:var(--dn)}.wv.up .wvb i.on{background:var(--up)}
+.wv p{display:flex;flex-wrap:wrap;gap:4px;margin:0;font-size:12px;min-height:22px}.wv p span{padding:2px 7px;border-radius:6px;background:var(--raise);color:var(--text2)}.wv p .more{background:none;color:var(--mut)}.wv p em{font-style:normal}
+.fctt{margin-top:4px}.fctt td{padding:6px 4px}.fct{padding:3px 9px;border-radius:7px;font-size:12.5px;color:var(--mut);font-variant-numeric:tabular-nums}.fct b{color:var(--text)}.fct.ok{border-color:var(--acc);color:var(--text2)}
+.idimg{display:block;width:100%;max-width:420px;border-radius:10px;border:1px solid var(--line)}
+.idcol{display:flex;flex-direction:column;gap:12px}.idcol>[data-part=live]{flex:1 0 auto}.idcol>[data-part=paths]{flex:100 0 auto}.idcol>[data-part=paths]:empty{display:none}.idcol .cd{height:100%}
+/* V72 · page Quant, « Qui est piégé ? » */
+.trpt{margin-top:10px}.trpt th:not(:first-child),.trpt td:not(:first-child){text-align:right;white-space:nowrap}.trpt td:first-child{color:var(--text2)}.trpt td .muted{margin-left:5px;font-size:12px}
+@media (max-width:640px){.trpt th{white-space:normal}.trpt td{padding:7px 4px}.trpt td .muted{display:block;margin:0}}
+/* ---------- V72 : VWAP importants, leurs étoiles ---------- */
+.vst{color:#fbb315;font-size:10px;letter-spacing:.5px;white-space:nowrap}.vst i{font-style:normal;opacity:.22}
+.lv.vw{cursor:default;padding-top:7px;padding-bottom:7px}.lv.vw .n{line-height:1.35}.lv.vw .n small{display:block;color:var(--mut);font-size:12px}.lv.vw .d{text-align:right}.lv.vw .d .vst{display:block;margin-top:3px}.vwc{display:inline-block;width:12px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle}
+.std h5{margin:9px 0 2px;font-size:12.5px;font-weight:600;color:var(--text2)}

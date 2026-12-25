@@ -1,16 +1,12 @@
-"""V32 : seulement les divergences prix / intérêt ouvert / CVD, en journalier, 4 heures et 1 heure."""
+"""V32 : les divergences prix / intérêt ouvert / CVD, en journalier, 4 heures et 1 heure. V72 : plus d'idée en direct, la mesure reste dans la page Backtest."""
 from __future__ import annotations
-import json
 import re
-import tempfile
 import unittest
 from pathlib import Path
 
-from config import Config
 from data import reports as reports_mod
 from engine import fine
 from engine import flowstrat as fs
-from server import App
 
 H = 3_600_000
 ROOT = Path(__file__).resolve().parent.parent
@@ -64,54 +60,12 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(rep["kind"], "divergences")
         self.assertEqual(set(rep["assets"]), {"SOL", "BTC", "ETH"})
         self.assertEqual(set(rep["tfs"]), {"1d", "4h", "1h"})
-        lv = {tf: fs.tf_status(rep, tf)["level"] for tf in fs.DIV_TFS}
+        lv = {tf: fs.div_level(r["strategy"]["is"], r["strategy"]["oos"], r["strategy"]["control"]["pctOos"]) for tf, r in rep["tfs"].items()}
         self.assertEqual(lv, {"1d": "prometteur", "4h": "non validé", "1h": "non validé"})
         for tf, r in rep["tfs"].items():
             self.assertEqual(len(r["matrix"]), 8)
             self.assertIn(r["exit"], fs.DIV_EXITS)
         self.assertLess(rep["tfs"]["1h"]["strategy"]["oos"]["expR"], 0)                          # en 1 heure : trop de bruit, perd après frais
-        self.assertEqual(fs.tf_status(None, "1d")["send"], False)
-
-
-class LiveTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.app = App(Config(source="simulated", symbols=("SOLUSDT",), data_dir=tempfile.mkdtemp(), port=0, heatmap_days=40), env_path=None)
-        cls.app.service.refresh_all()
-
-    def test_live_divergences_on_three_timeframes(self):
-        s = self.app.service.signals("SOLUSDT")
-        json.dumps(s)
-        self.assertTrue(s["ready"] and s["warm"])
-        self.assertEqual(set(s["tfs"]), {"1d", "4h", "1h"})
-        for tf, v in s["tfs"].items():
-            step = fs.TF_H[tf] * H
-            self.assertEqual(v["t"] % step, 0)
-            self.assertEqual(v["next"] - v["t"], step)
-        for r in s["recent"]:
-            self.assertIn(r["tf"], fs.DIV_TFS)
-            if r["side"]:
-                self.assertEqual({"long": 1, "short": -1}[r["side"]], fs.reaction(fs.parse_skey(r["state"])))
-        for i in s["ideas"]:
-            self.assertEqual(i["eligible"], s["status"][i["tf"]]["send"])
-
-    def test_idea_text_has_no_abbreviation(self):
-        from engine import signals as sg
-        from tests.test_signals import BANNED
-        e = {"t": 24 * H, "tf": "1d", "place": "div", "st": (-1, 1, -1), "price": 100.0, "atr": 4.0, "h": 103.0, "l": 98.0, "o": 102.0,
-             "up": [110.0], "dn": [90.0], "lvl": 99.0, "src": "creux journalier", "oiChg": 0.05, "cvdImb": -0.03, "ageH": 240}
-        status = {"level": "prometteur", "send": True, "exit": "marché|3R", "text": "Journalier : prometteur."}
-        i = fs.idea(e, "SOLUSDT", 100.2, status, 10.0)
-        self.assertEqual((i["side"], i["eligible"], i["tf"], i["validHours"]), ("short", True, "1d", 24))
-        self.assertAlmostEqual(i["tp1"], 100.0 - 3 * (i["stop"] - 100.0))
-        txt = sg.to_text(i, i["desc"], 1, 5)
-        self.assertIsNone(BANNED.search(txt), BANNED.search(txt))
-        self.assertIn("10 jours", txt)
-        self.assertIn("bougie journalière", txt)
-        self.assertNotIn("VWAP", txt)
-        self.assertIsNone(fs.idea({**e, "st": (-1, -1, -1)}, "SOLUSDT", 100.0, status))               # intérêt ouvert en baisse : pas d'idée
-        off = {**status, "level": "non validé", "send": False}
-        self.assertFalse(fs.idea({**e, "tf": "1h"}, "SOLUSDT", 100.0, off)["eligible"])
 
 
 class PageTests(unittest.TestCase):
@@ -119,7 +73,7 @@ class PageTests(unittest.TestCase):
     APP = (WEB / "app.js").read_text(encoding="utf-8")
 
     def test_pages(self):
-        for k in ("function verdict(T, m)", "function capital(T, m)", "function luck()", "function years(T, m)", "Les autres pistes testées"):      # V69 : page refaite, en images
+        for k in ("function verdict()", "function capital(T, m)", "function luck()", "function years(T, m)", "Les autres pistes testées"):      # V69 : page refaite, en images
             self.assertIn(k, self.BT)
         self.assertGreaterEqual(int(re.search(r"NEED_API = (\d+)", self.APP).group(1)), 33)   # V35 : 34
         self.assertIn("div", reports_mod.KINDS)

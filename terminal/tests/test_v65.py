@@ -201,10 +201,10 @@ class AppTest(unittest.TestCase):
     def setUpClass(cls):
         from data.simulated import SimulatedSource
         from server import App
-        from tests.test_assistant import cfg
+        from config import Config
         from tests.test_data_server import NOW as SNOW
         cls.tmp = tempfile.TemporaryDirectory(**TMP_KW)
-        c = cfg(data_dir=cls.tmp.name, port=0, telegram_token="", telegram_chat_id="")
+        c = Config(source="simulated", symbols=("BTCUSDT",), data_dir=cls.tmp.name, port=0)
         cls.app = App(c, env_path=Path(cls.tmp.name) / ".env", make_source=lambda c: SimulatedSource(now_ms=SNOW), make_hub=lambda c, s: None)
 
     @classmethod

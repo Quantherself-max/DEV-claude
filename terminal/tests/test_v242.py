@@ -1,4 +1,4 @@
-"""V24.2 : Telegram fiable (reglages lus quoi qu'il arrive, diagnostic pas a pas, badge explique, bot qui repond sans Claude)."""
+"""V24.2 : Telegram fiable (reglages lus quoi qu'il arrive, diagnostic pas a pas, badge explique, bot qui repond aux commandes)."""
 from __future__ import annotations
 import sys
 import json
@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 import config as config_mod
-from alerts import assistant as A
+from alerts.bot import TelegramBot
 from alerts import notifier as N
 from config import Config, chat_ok, clean_chat, clean_token, load_config, token_ok
 
@@ -132,23 +132,7 @@ class NotifierTests(unittest.TestCase):
         self.assertIn("autre programme", N.explain("HTTPError: HTTP Error 409: Conflict"))
 
 
-class FakeAssistant:
-    def __init__(self, key=""):
-        self.cfg = Config(chat_key=key, telegram_token=TOKEN, telegram_chat_id="42")
-        self.asked = []
-
-    def ask(self, text, src="web"):
-        self.asked.append(text)
-        return {"answer": "réponse de Claude"}
-
-    def status(self):
-        return {"spent": 0.0, "budget": 20.0, "modelName": "Claude"}
-
-    def reset(self):
-        pass
-
-
-class BotWithoutClaudeTests(unittest.TestCase):
+class BotTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.sent = []
@@ -162,23 +146,20 @@ class BotWithoutClaudeTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def chat(self, key=""):
-        a = FakeAssistant(key)
-        return a, A.TelegramChat(a.cfg, a, self.tmp.name, make_notifier=self.mk, commands={"etat": lambda: "ÉTAT DU TERMINAL", "idees": lambda: "AUCUNE IDÉE"})
+    def bot(self):
+        cfg = Config(telegram_token=TOKEN, telegram_chat_id="42")
+        return TelegramBot(cfg, self.tmp.name, make_notifier=self.mk, commands={"etat": lambda: "ÉTAT DU TERMINAL", "idees": lambda: "AUCUNE IDÉE"})
 
-    def test_the_bot_answers_commands_and_explains_without_a_claude_key(self):
-        a, c = self.chat()
-        self.assertIn("bien relié", c.handle({"chat": {"id": 42}, "text": "/start"}))
+    def test_the_bot_answers_commands(self):
+        c = self.bot()
+        self.assertIn("relié à ton terminal", c.handle({"chat": {"id": 42}, "text": "/start"}))
         self.assertEqual(c.handle({"chat": {"id": 42}, "text": "/etat"}), "ÉTAT DU TERMINAL")
         self.assertEqual(c.handle({"chat": {"id": 42}, "text": "/idées"}), "AUCUNE IDÉE")
-        self.assertIn("clé API Claude", c.handle({"chat": {"id": 42}, "text": "pourquoi le BTC baisse ?"}))
-        self.assertEqual(a.asked, [])                                         # rien n'est envoye a Claude sans cle
-        a2, c2 = self.chat("sk-ant-key")
-        self.assertEqual(c2.handle({"chat": {"id": 42}, "text": "pourquoi ?"}), "réponse de Claude")
-        self.assertIn("/etat", c2.handle({"chat": {"id": 42}, "text": "/aide"}))
+        self.assertIn("Commandes", c.handle({"chat": {"id": 42}, "text": "pourquoi le BTC baisse ?"}))
+        self.assertIn("/etat", c.handle({"chat": {"id": 42}, "text": "/aide"}))
 
     def test_a_stranger_gets_only_its_own_chat_id_once_a_day(self):
-        _, c = self.chat()
+        c = self.bot()
         self.assertIsNone(c.handle({"chat": {"id": 999, "first_name": "Inconnu"}, "text": "bonjour"}))
         msgs = [p for m, p in self.sent if m == "sendMessage"]
         self.assertEqual(len(msgs), 1)
@@ -254,8 +235,8 @@ class AppTelegramTests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertIn("dernier envoi réussi", app.telegram_state()["reason"])
         self.assertIn("Terminal en marche", app.bot_status())
-        self.assertIn("Idées cette semaine", app.bot_status())
-        self.assertIn("Aucune idée en cours", app.bot_ideas())
+        self.assertIn("Idées : 0 reçue en 30 jours (5 au plus), aucune en cours.", app.bot_status())
+        self.assertIn("Aucune idée en cours", app.ideas.lines())
 
 
 if __name__ == "__main__":

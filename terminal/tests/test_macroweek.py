@@ -5,7 +5,6 @@ import random
 import tempfile
 import unittest
 from datetime import datetime, timezone
-from unittest import mock
 
 from data import fred
 from engine import macroweek as mw
@@ -195,12 +194,6 @@ class BuildAndServerTests(unittest.TestCase):
         n = len(sent)
         app.macro_week_tick(force=True)
         self.assertEqual(len(sent), n)                                                              # une seule fois par semaine
-        with mock.patch.object(app.assistant, "ask", return_value={"ok": True, "answer": "Commentaire.", "usd": 0.02, "model": "m"}) as ask:
-            res = app.macro_week_comment(None)
-        self.assertTrue(res["ok"])
-        self.assertEqual(ask.call_args.kwargs["src"], "bilan")
-        self.assertIn("Bilan macro", ask.call_args.kwargs["context"])
-        self.assertEqual(svc.macro_week()["comment"]["text"], "Commentaire.")
         lec = svc.lecture("BTCUSDT") if svc.markets["BTCUSDT"].ready else None
         if lec:
             self.assertTrue(any(c["key"] == "macroweek" for c in lec["chips"]))

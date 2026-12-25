@@ -1,29 +1,22 @@
-"""Suivi des idees de trade : quota hebdomadaire, envoi Telegram, vie de l'idee (ordre en attente, execute, objectifs,
-stop) et journal. Les idees viennent de Service.signals(). Une idee n'est envoyee que si :
-  - son score atteint le seuil (la derniere place de la semaine exige 8 points de plus) ;
-  - la semaine (lundi 00:00 UTC) n'a pas deja `signal_max_week` idees ;
-  - aucune idee n'a ete envoyee pour ce symbole depuis 12 h, et le symbole n'a pas deja 2 idees ouvertes ;
-  - aucune annonce majeure n'est imminente (verrou calcule dans le score).
-Sens de tes trades (V13, reglage « signal_direction ») : en « long » (achat seulement), une configuration de VENTE n'est pas envoyee comme une idee mais comme
-une « alerte pour tes longs » (hors quota, une par paire et par 24 h au plus) ; son resultat est suivi comme celui d'une idee pour savoir si elle avait raison.
-Idees dans l'autre sens (V25.2, a la demande de l'utilisateur) : une idee dans l'autre sens PEUT etre envoyee pendant une idee en cours, sur
-n'importe quelle paire ; elle la COUVRE sans l'annuler (chaque idee garde son stop et ses objectifs, rien n'est ferme dans le journal). Son message
-commence par « 🛡 COUVERTURE » : l'idee en cours (etat, gain ou perte du moment), et sur la meme paire comment les niveaux des deux idees se genent,
-avec le rappel du mode couverture de la plateforme. Reglage « signal_opposite » : hedge (par defaut) | never (une seule direction a la fois : rien
-dans l'autre sens tant qu'une idee est en cours). Plus de delai de 24 h (V13.1) ni d'« idee exceptionnelle » (V25.1).
-Mesure (tools/run_hedge_study.py, BTC et SOL rejoues ensemble, perpetuels 2020-2026, frais compris) : avec le filtre de tendance de fond (defaut),
-ces idees de couverture sont rares (39 en 6 ans, toutes sur l'autre paire) et legerement negatives (-0,10 par trade apres frais) ; sans ce filtre,
-elles ont perdu (422 idees, -0,20 fois le risque par trade apres frais, contre -0,03 pour les idees envoyees seules).
-Le journal est le test le plus honnete : il enregistre ce qui s'est PASSE apres chaque idee envoyee.
-Journal detaille (V24) : pour chaque idee, l'heure de chaque etape (execution, objectif 1, fin), le prix le plus favorable et le plus defavorable
-atteints pendant la position, le point le plus proche de l'entree pour un ordre jamais execute, et les raisons du score au moment de l'envoi.
-Les idees d'avant V24 sont completees en rejouant les memes regles sur les bougies 5 min encore disponibles (sans jamais changer leur resultat).
-Idees a un seul objectif (V68 ; « flux » et « divergence », toutes celles envoyees depuis la V31) : suivies avec EXACTEMENT la regle mesuree
-(engine/vwapstrat.simulate_v, rapport reports/div_ALL.json) : entree au marche, toute la position sort a l'objectif, au stop, ou au prix du marche
-a la fin de la duree mesuree (10 jours apres la cloture du signal pour une idee journaliere). Avant, le journal leur appliquait la gestion des
-anciennes idees a deux objectifs (moitie a l'objectif, stop remonte a l'entree, arret du suivi apres 7 jours) : son resultat n'etait pas celui de
-la mesure. Elles partent au prix du moment (jamais si le stop ou l'objectif a deja ete touche depuis la cloture du signal), et une idee ne compte
-dans la semaine et dans le journal qu'une fois recue sur Telegram ; les autres messages attendent dans outbox.json quand Telegram ne repond pas."""
+"""Bureau des idées de trade : ce qui part sur Telegram, quand, et ce qui est arrivé ensuite (journal).
+
+V72 : les idées viennent du radar (ingest/radar.py), qui applique la règle mesurée (engine/swing.py) à chaque clôture de 4 heures, y compris à
+celles passées pendant que le terminal était éteint. Une idée se tient de 3 jours à 2 semaines : elle garde sa valeur plusieurs jours après sa
+naissance. Au démarrage, puis à chaque passage, le bureau regarde chaque idée pas encore traitée :
+  - le prix est resté près de l'entrée (engine/swing.late) : elle part au prix du moment, avec son stop et ses objectifs d'origine ;
+  - le prix est déjà parti dans le bon sens : elle part en ORDRE EN ATTENTE au prix d'origine, valable 7 jours après sa naissance. Il se pose une
+    fois sur la bourse et marche même terminal éteint ;
+  - le stop ou l'objectif 1 est déjà touché, le prix est presque au stop, ou plus de 3 jours ont passé : trop tard, une ligne dans un récapitulatif.
+Aucune idée ne part deux fois, aucune ne se perd : l'état de chacune est gardé (idees.json) et une idée n'est notée qu'une fois reçue sur Telegram.
+Quand Telegram ne répond pas, les messages attendent (outbox.json, avec leur image) et repartent dans l'ordre.
+
+Suivi, sur les bougies de 5 minutes, avec la règle mesurée : moitié à l'objectif 1 puis stop à l'entrée, reste à l'objectif 2, sinon sortie au prix
+du marché 14 jours après la naissance. Dans une même bougie, le pire compte d'abord. Ce qui s'est passé terminal éteint est retrouvé et daté.
+Sens de tes trades (réglage « signal_direction ») : une idée dans l'autre sens part comme une alerte de prudence, suivie mais jamais comptée.
+
+Idées des versions d'avant (journal) : elles gardent leur règle. « flux » et « divergence » (V31 à V71) : un seul objectif, stop, ou sortie au prix
+du marché à la fin de la durée mesurée (V68, engine/vwapstrat.simulate_v). Plus anciennes : deux objectifs, suivi arrêté après 7 jours. Celles d'avant
+la V24 sont complétées en rejouant leurs règles sur les bougies de 5 minutes encore disponibles, sans jamais changer leur résultat."""
 from __future__ import annotations
 import json
 import re
@@ -33,38 +26,47 @@ import time
 from pathlib import Path
 
 from alerts.notifier import explain
+from data.files import write_text
 from engine import flowstrat
 from engine import signals as sg
+from engine import swing as sw
 from engine.explain import paris
 
 SIDE_WORD = {"long": "achat", "short": "vente"}
-THE_SIDE = {"long": "l'achat", "short": "la vente"}
-YOUR = {"long": "Ton achat", "short": "Ta vente"}
 OPEN = ("pending", "active", "tp1")
 DECIDED = ("stop", "tp", "timeout", "tp1_be", "tp2", "switch")      # resultats comptes (switch, V25.1 : fermee au prix du moment, sur conseil)
 UNCOUNTED = ("expired_active", "late", "nodata")                     # position suivie sans resultat compte
-MAX_HOLD_H = 7 * 24          # anciennes idees (deux objectifs) seulement ; les idees a un seul objectif suivent la duree mesuree (plan_end)
+MAX_HOLD_H = 7 * 24          # anciennes idees (deux objectifs) seulement ; les autres suivent la duree mesuree (plan_end)
 SOLO = ("flux", "divergence")             # V68 : un seul objectif, regle mesuree
-RECORD_V = 3                              # V68 : version des fiches des idees a un seul objectif
+RECORD_V = 3                              # V68 : version des fiches suivies avec une regle mesuree
 M5 = 300_000
 H1 = 3_600_000
+DAY = 86_400_000
 RETRY_S = (15, 30, 60, 120, 300, 600)     # V68 : pauses entre deux essais quand Telegram ne repond pas
-OUT_MAX, OUT_KEEP_MS = 50, 7 * 24 * H1    # messages gardes en attente, au plus
+OUT_MAX, OUT_KEEP_MS = 50, 7 * DAY        # messages gardes en attente, au plus
 LATE_MSG_MS = 2 * 60_000                  # au-dela, un message parti en retard le dit
-STALE_MS = 15 * 60_000                    # derniere bougie 5 min plus vieille : la bourse ne repond pas, rien ne part sur ces prix-la
-COOLDOWN_H = 12
-ALERT_EVERY_H = 24           # une alerte de prudence par paire et par 24 h au plus
+STALE_MS = 15 * 60_000                    # derniere bougie plus vieille (au-dela de sa propre duree) : la bourse ne repond pas, rien ne part sur ces prix-la
+TELL_MS = 30 * DAY                        # V72 : une idee manquee plus vieille n'est meme plus signalee
+PACE_DAYS = 30                            # V72 : le rythme se compte sur 30 jours glissants, comme dans la regle (engine/swing.MONTH_MAX)
+PNG_KEEP = 60                             # V72 : images gardees sur le disque (une centaine de Ko chacune)
 FACT_KEYS = ("best", "worst", "near", "tp1At", "endAt", "exitPx")
-REPLAY_KEEP_MS = 70 * 24 * 3_600_000      # bougies 5 min gardees par le terminal (data/store.py M5_FINE_DAYS)
+REPLAY_KEEP_MS = 70 * DAY                 # bougies 5 min gardees par le terminal (data/store.py M5_FINE_DAYS)
 RESULT_WORD = {"stop": "stop touché", "tp1_be": "objectif 1 atteint puis sortie à l'équilibre", "tp2": "objectif 2 atteint", "missed": "objectif atteint sans exécution",
                "expired": "expirée sans exécution", "expired_active": "suivi arrêté après 7 jours", "tp": "objectif atteint",
                "timeout": "fermée à la fin de la durée prévue", "late": "envoyée trop tard, non comptée", "nodata": "fin non suivie, non comptée",
                "switch": "fermée pour changer de sens",          # (V25.1, quelques heures : resultats encore lus)
                "switch_cancel": "annulée pour changer de sens", None: "en cours"}
+MISSED = {"stop": "le stop avait déjà été touché", "tp1": "l'objectif 1 avait déjà été touché", "contre": "le prix était presque au stop",
+          "vieux": f"elle avait plus de {sw.LATE_H // 24} jours", "ignoree": "elle était dans l'autre sens que tes trades", "ancienne": "elle avait plus de 30 jours"}
 
 
 def is_alert(t: dict) -> bool:
     return t.get("mode") == "alerte"
+
+
+def swing(t: dict) -> bool:
+    """V72 : idée tenue de 3 jours à 2 semaines (moitié à l'objectif 1, reste à l'objectif 2, 14 jours au plus)."""
+    return t.get("kind") == "swing"
 
 
 # --- idees a un seul objectif (V68) : la regle mesuree ---
@@ -87,7 +89,10 @@ def signal_t(t: dict) -> int:
 
 
 def plan_end(t: dict):
-    """Fin prevue du trade (ms) : cloture du signal + duree maximale mesuree. None pour les anciennes idees (suivies 7 jours apres l'entree)."""
+    """Fin prevue du trade (ms) : celle de l'idee (V72), ou cloture du signal + duree maximale mesuree. None pour les anciennes idees a deux
+    objectifs (suivies 7 jours apres l'entree)."""
+    if swing(t):
+        return int(t["until"])
     if not solo(t):
         return None
     return int(t.get("until") or signal_t(t) + flowstrat.HOLD[tf_of(t)] * H1)
@@ -129,7 +134,8 @@ def r_of(t: dict):
     if res == "tp":
         return float(t["rr1"])                                        # toute la position sort a l'objectif (V68)
     if res == "timeout":
-        return r_exit(t)                                              # fermee au prix du marche a la fin de la duree prevue (V68)
+        x = r_exit(t)                                                 # fermee au prix du marche a la fin de la duree prevue (V68)
+        return 0.5 * t["rr1"] + 0.5 * x if x is not None and swing(t) and t.get("tp1At") else x      # V72 : la moitie etait deja sortie a l'objectif 1
     if res == "tp1_be":
         return 0.5 * t["rr1"]
     if res == "tp2":
@@ -151,34 +157,40 @@ def alert_verdict(t: dict):
 
 
 class TradeDesk:
-    def __init__(self, cfg, notifier, now=time.time, log=None, opinions=None, candles=None):
+    def __init__(self, cfg, notifier, now=time.time, log=None, candles=None, compose=None):
+        """candles : f(paire, depuis_ms) -> (bougies [(t, haut, bas, clôture)], durée d'une bougie en ms), celle en cours comprise ;
+        compose : f(fiche, maintenant) -> (image PNG ou None, légende, texte complet) : le message d'une idée (alerts/ideacard.py)."""
         self.cfg, self.notifier, self.now, self.log = cfg, notifier, now, log
-        self.opinions = opinions                 # f(symbole, sens) -> avis d'influenceurs (facultatif, JAMAIS dans le score)
-        self.candles = candles                   # V68 : f(symbole, depuis_ms) -> bougies 5 min [(t, haut, bas, cloture)], celle en cours comprise
-        self.inline = False                      # tests : lire l'avis tout de suite, sans fil d'arriere-plan
+        self.candles, self.compose = candles, compose
         self._lock = threading.Lock()
         self._tg_lock = threading.RLock()        # V68 : un seul envoi a la fois (l'ordre des messages est garde)
         self.dir = Path(cfg.data_dir) / ("simulated" if cfg.source == "simulated" else "")
-        self.file = self.dir / "trades.json"
+        self.file, self.out_file = self.dir / "trades.json", self.dir / "outbox.json"
+        self.seen_file, self.png_dir = self.dir / "idees.json", self.dir / "idees"
         self.trades: list[dict] = []
-        self.waiting: dict = {}                  # raison pour laquelle la meilleure idee n'est pas envoyee (affichage)
+        self.seen: dict = {}                     # V72 : idée du radar -> {"s": envoyee, manquee, prudence, ignoree ou ancienne, "t", "why"} : jamais traitée deux fois
+        self.waiting: dict = {}                  # ce qui retient une idée en ce moment (affichage)
         self._quiet = False                      # rejeu du passe (journal d'avant V24) : aucun message
-        self._last_px: dict = {}                 # derniere cloture 5 min vue par track(), par symbole (gain ou perte d'une idee a fermer, V25.1)
-        self.out_file = self.dir / "outbox.json"
+        self._told = None                        # V72 : étapes d'une idée retrouvées pendant un passage : un seul message pour toutes
+        self._last_px: dict = {}                 # derniere cloture 5 min vue par track(), par symbole
         self.outbox: list[dict] = []             # V68 : messages que Telegram n'a pas encore pris, du plus ancien au plus recent
         self._down = None                        # V68 : Telegram ne repond pas : {"tries", "next" (ms), "why"}
         self._load()
 
     # --- persistance ---
     def _load(self):
-        try:
-            self.trades = json.loads(self.file.read_text(encoding="utf-8"))
-        except Exception:
-            self.trades = []
-        try:
-            self.outbox = [m for m in json.loads(self.out_file.read_text(encoding="utf-8")) if m.get("parts")]
-        except Exception:
-            self.outbox = []
+        def read(path, empty):
+            try:
+                d = json.loads(path.read_text(encoding="utf-8"))
+                return d if isinstance(d, type(empty)) else empty
+            except (OSError, ValueError):
+                return empty
+        self.trades = read(self.file, [])
+        self.outbox = [m for m in read(self.out_file, []) if m.get("parts")]
+        self.seen = {k: v for k, v in (read(self.seen_file, {}).get("seen") or {}).items() if isinstance(v, dict)}
+        for t in self.trades:                                         # fichier d'état perdu : le journal suffit à ne rien renvoyer
+            if swing(t):
+                self.seen.setdefault(t["id"], {"s": "prudence" if is_alert(t) else "envoyee", "t": t["created"]})
         keep = self.dir / "trades.avant-v68.json"
         if any(solo(t) and self.outdated(t) for t in self.trades) and not keep.exists():
             try:                                                      # V68 : le suivi de ces idees va etre refait : une copie du journal d'avant est gardee
@@ -189,28 +201,74 @@ class TradeDesk:
     @staticmethod
     def outdated(tr) -> bool:
         """Fiche ecrite par une version d'avant, a completer sur les bougies 5 min (V24), ou a refaire avec la regle mesuree (V68)."""
-        return tr.get("v", 1) < (RECORD_V if solo(tr) else 2)
+        return not swing(tr) and tr.get("v", 1) < (RECORD_V if solo(tr) else 2)
 
-    def _save(self):
+    def _write(self, path, data) -> None:
         with self._lock:
             try:
                 self.dir.mkdir(parents=True, exist_ok=True)
-                tmp = self.file.with_suffix(".tmp")
-                tmp.write_text(json.dumps(self.trades[-300:], ensure_ascii=False), encoding="utf-8")
-                tmp.replace(self.file)
+                write_text(path, json.dumps(data, ensure_ascii=False))
             except OSError:
                 pass
+
+    def _save(self):
+        self._write(self.file, self.trades[-300:])
+
+    def _save_out(self):
+        self._write(self.out_file, self.outbox)
+
+    def _mark(self, x, state, now_ms, **more):
+        """L'idée x est traitée : elle ne sera plus jamais proposée."""
+        self.seen[x["id"]] = {"s": state, "t": now_ms, **more}
+        if len(self.seen) > 400:
+            self.seen = dict(sorted(self.seen.items(), key=lambda kv: kv[1].get("t") or 0)[-300:])
+        self._write(self.seen_file, {"v": 1, "seen": self.seen})
 
     # --- envoi (V68 : rien ne se perd quand Telegram ne repond pas) ---
     def _note(self, trade, kind, text, ok, detail):
         if self.log:
-            self.log({"t": self.now(), "symbol": trade["symbol"], "kind": kind, "mid": trade["entry"], "text": text, "sent": ok, "detail": detail})
+            self.log({"t": self.now(), "symbol": trade["symbol"], "kind": kind, "mid": trade.get("entry"), "text": text, "sent": ok, "detail": detail})
 
-    def _push(self, parts, now_ms):
+    def _photo(self, name, png, caption, text) -> dict:
+        """V72 : message en image. L'image est gardée sur le disque : elle peut attendre que Telegram réponde, et la page Idées la montre."""
+        try:
+            self.png_dir.mkdir(parents=True, exist_ok=True)
+            (self.png_dir / f"{name}.png").write_bytes(png)
+            for p in sorted(self.png_dir.glob("*.png"), key=lambda p: p.stat().st_mtime)[:-PNG_KEEP]:
+                p.unlink()
+        except OSError:
+            pass
+        return {"photo": name, "caption": caption, "text": text}
+
+    def png(self, name):
+        """Image envoyée pour une idée (octets), ou None."""
+        if not re.fullmatch(r"[A-Z0-9]{3,20}-\d{10,16}", str(name)):
+            return None
+        try:
+            return (self.png_dir / f"{name}.png").read_bytes()
+        except OSError:
+            return None
+
+    def _one(self, part, png=None):
+        """Envoie un morceau : du texte, ou une image avec sa légende. Image perdue, ou refusée par Telegram : le texte complet part à sa place."""
+        if isinstance(part, str):
+            return self.notifier.send(part)
+        png = png or self.png(part["photo"])
+        if png and hasattr(self.notifier, "send_photo"):
+            ok, detail = self.notifier.send_photo(png, part["caption"])
+            if ok or not re.match(r"HTTP 4(00|13)", str(detail)) or "chat" in str(detail).lower():      # réseau coupé, mauvais réglage : l'image repartira telle quelle
+                return ok, detail
+        for x in sg.split_message(part["text"]):
+            ok, detail = self.notifier.send(x)
+            if not ok:
+                return ok, detail
+        return True, "envoye"
+
+    def _push(self, parts, now_ms, png=None):
         """Envoie des morceaux de message dans l'ordre. Au premier echec : arret, et heure du prochain essai (pauses de plus en plus longues, ou
         celle que Telegram demande). Renvoie (detail, morceaux qui restent a envoyer)."""
         for k, part in enumerate(parts):
-            ok, detail = self.notifier.send(part)
+            ok, detail = self._one(part, png)
             if not ok:
                 n = (self._down or {}).get("tries", 0) + 1
                 ask = re.search(r"retry after (\d+)", str(detail), re.I)
@@ -227,11 +285,10 @@ class TradeDesk:
         if not self._down:
             return "des messages plus anciens attendent encore de partir sur Telegram : elle part juste après"
         why = explain(self._down["why"]).rstrip(". ")
-        return (f"Telegram n'a pas pris le message ({why}) : nouvel essai vers {paris(self._down['next'], with_day=False)}, au prix de ce moment-là ; "
-                "elle ne compte pas dans la semaine tant qu'elle n'est pas partie")
+        return f"Telegram n'a pas pris le message ({why}) : nouvel essai vers {paris(self._down['next'], with_day=False)}, au prix de ce moment-là"
 
     def _send(self, trade, text, kind, now_ms=None):
-        """Message de suivi, alerte ou avis : part maintenant, ou attend dans outbox.json (dans l'ordre) si Telegram ne repond pas."""
+        """Message de suivi, recapitulatif ou alerte : part maintenant, ou attend dans outbox.json (dans l'ordre) si Telegram ne repond pas."""
         if self._quiet:
             return True
         now_ms = int(self.now() * 1000) if now_ms is None else now_ms
@@ -252,15 +309,6 @@ class TradeDesk:
         del self.outbox[:-OUT_MAX]
         self._save_out()
 
-    def _save_out(self):
-        try:
-            self.dir.mkdir(parents=True, exist_ok=True)
-            tmp = self.out_file.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self.outbox, ensure_ascii=False), encoding="utf-8")
-            tmp.replace(self.out_file)
-        except OSError:
-            pass
-
     def flush(self, now_ms: int) -> int:
         """V68 : renvoie les messages en attente, du plus ancien au plus recent, jusqu'au premier echec. Ce qui est parti ne repart jamais ; un
         message en retard le dit. Renvoie le nombre de messages partis."""
@@ -275,7 +323,8 @@ class TradeDesk:
                 parts = list(m["parts"])
                 if not m.get("begun") and now_ms - m["t"] >= LATE_MSG_MS:
                     from alerts.journal import dur
-                    parts[0] = f"⏰ Message en retard de {dur(now_ms - m['t'])} (Telegram ne répondait pas)\n{parts[0]}"
+                    late = f"⏰ Message en retard de {dur(now_ms - m['t'])} (Telegram ne répondait pas)\n"
+                    parts[0] = late + parts[0] if isinstance(parts[0], str) else {**parts[0], "caption": sg.clip(late + parts[0]["caption"]), "text": late + parts[0]["text"]}
                 detail, rest = self._push(parts, now_ms)
                 if rest:
                     if len(rest) < len(parts):
@@ -293,359 +342,145 @@ class TradeDesk:
                         self._save()
         return done
 
-    # --- semaine ---
-    def week(self, now_ms):
-        start = sg.week_start(now_ms)
-        sent = [t for t in self.trades if t["created"] >= start and not is_alert(t)]
-        cap = self.cfg.signal_max_week
-        return {"start": start, "sent": len(sent), "cap": cap, "remaining": max(0, cap - len(sent))}
+    # --- rythme ---
+    def pace(self, now_ms):
+        """Idées reçues sur les 30 derniers jours, face au maximum de la règle."""
+        sent = [t for t in self.trades if swing(t) and not is_alert(t) and t["created"] > now_ms - PACE_DAYS * DAY]
+        return {"days": PACE_DAYS, "sent": len(sent), "cap": sw.MONTH_MAX, "last": max((t["created"] for t in sent), default=None)}
 
-    # --- creation ---
-    def consider(self, sigs: dict, now_ms: int):
-        """sigs : {symbole: Service.signals(...)}. Envoie les nouvelles idees (meilleures d'abord), puis les alertes de prudence."""
-        cfg = self.cfg
-        direction = getattr(cfg, "signal_direction", "both")
-        prices = {**self._last_px, **{s_: sig.get("price") for s_, sig in sigs.items() if sig.get("price")}}
-        w = self.week(now_ms)
-        cands = [(i["score"], s, i) for s, sig in sigs.items() if sig.get("ready") and sig.get("warm") for i in sig["ideas"] if i["eligible"]]
-        cands.sort(key=lambda x: -x[0])
-        self.waiting = {}
-        created, against = [], []
-        for score, sym, idea in cands:
-            price = sigs[sym].get("price")
-            if direction != "both" and idea["side"] != direction:
-                against.append((score, sym, idea, price))                # pas une idee pour toi : une alerte de prudence, plus bas
-                continue
-            blk = self._block(sym, idea, now_ms, w, created, len(sigs), price)
-            if blk:                                                      # la regle qui la retient (meme texte que dans l'onglet Idees)
-                self.waiting = {"why": f"{sym} {SIDE_WORD[idea['side']]} ({score:.0f}/100) : {blk[1]}"}
-                if blk[0] == "quota":
-                    break
-                continue
-            tr = self._create(sym, self._at_price(idea, price, now_ms), now_ms, w["sent"] + len(created) + 1, prices=prices, hedge=self._opposite_open(idea))
-            if tr is None:                                               # V68 : Telegram ne repond pas : rien n'est compte, nouvel essai plus tard
-                self.waiting = {"why": f"{sym} {SIDE_WORD[idea['side']]} ({score:.0f}/100) : {self._down_text()}"}
-                continue
-            created.append(tr)
-        for score, sym, idea, price in against:
-            if (solo(idea) or score >= cfg.signal_min_score) and self._alert_ok(sym, idea, now_ms) and not self._late(sym, idea, now_ms, price):
-                created.append(self._create_alert(sym, self._at_price(idea, price, now_ms), now_ms))
-        return created
-
-    def _at_price(self, idea, price, now_ms):
-        """V68 : l'idee telle qu'elle est prise maintenant (entree au prix du moment, meme stop, meme objectif)."""
-        if not solo(idea) or not idea.get("signalT") or not price:
-            return idea
-        return flowstrat.at_price(idea, price, now_ms, getattr(self.cfg, "signal_leverage", 10.0))
-
-    def _late(self, sym, idea, now_ms, price=None):
-        """V68 : l'idee tient-elle encore ? La mesure entre a l'ouverture qui suit la cloture du signal. Plus tard dans la journee (terminal eteint,
-        Telegram injoignable), l'idee vaut autant au prix du moment (mesure, 157 idees journalieres depuis 2022), mais plus rien si son stop ou son
-        objectif a deja ete touche. Garde-fou : au moins autant a gagner qu'a perdre au prix du moment. (code, raison) ou None."""
-        if not solo(idea) or not idea.get("signalT"):
+    # --- V72 : que faire de chaque idée du radar ---
+    def look(self, x, now_ms):
+        """L'idée x se prend-elle encore ? {"code", "gap" (chemin déjà fait, en fois le risque), "at" (heure du niveau touché)} (engine/swing.late) et
+        "price" ; None si les prix ne sont pas à jour, ou ne remontent pas à sa naissance : rien ne se décide sur des prix douteux."""
+        bars, step = self.candles(x["sym"], x["t"]) if self.candles else ([], M5)
+        if not bars or now_ms - bars[-1][0] > step + STALE_MS or bars[0][0] > x["t"] + step:
             return None
-        px, p = price or idea.get("price"), sg.fmt_price
-        if self.candles:
-            cs = self.candles(sym, idea["signalT"])
-            if not cs or now_ms - cs[-1][0] > STALE_MS:
-                return "stale", "les derniers prix reçus sont trop vieux" + (f" ({paris(cs[-1][0])})" if cs else "") + " : rien ne part tant que la bourse ne répond pas"
-            hit = touched(idea, cs, idea["signalT"])
-        else:
-            hit = None
-        if hit:
-            return "late", (f"trop tard : le prix a déjà touché {'le stop' if hit[0] == 'stop' else 'l’objectif'} "
-                            f"({p(idea['stop'] if hit[0] == 'stop' else idea['tp1'])}) le {paris(hit[1])}, après la clôture du signal")
-        if not px:
-            return None
-        up = 1 if idea["side"] == "long" else -1
-        if (px - idea["stop"]) * up <= 0:
-            return "late", f"trop tard : le prix ({p(px)}) a déjà dépassé le stop ({p(idea['stop'])})"
-        if (idea["tp1"] - px) * up <= 0:
-            return "late", f"trop tard : le prix ({p(px)}) a déjà dépassé l'objectif ({p(idea['tp1'])})"
-        if abs(idea["tp1"] - px) < abs(px - idea["stop"]):
-            return "late", f"trop tard : au prix du moment ({p(px)}), il reste moins à gagner ({p(idea['tp1'])}) que ce que tu risquerais (stop {p(idea['stop'])})"
-        return None
+        code, gap, at = sw.late(x, bars, bars[-1][3], now_ms)
+        return {"code": code, "gap": gap, "at": at, "price": bars[-1][3]}
 
-    def _block(self, sym, idea, now_ms, w, created, nsyms, price=None):
-        """Premiere regle d'envoi qui retient cette idee maintenant : (code, texte en clair), ou None si elle peut partir. Sert a l'envoi
-        (consider) ET a l'affichage (send_state) : l'onglet Idees dit exactement pourquoi une configuration du moment n'est pas partie."""
-        cfg = self.cfg
-        score, sent = idea["score"], w["sent"] + len(created)
-        if sent >= cfg.signal_max_week:
-            return "quota", f"quota de la semaine atteint ({cfg.signal_max_week} idées sur {cfg.signal_max_week}) ; il repart lundi à 00 h UTC"
-        per_sym = sum(1 for t in self.trades if t["created"] >= w["start"] and t["symbol"] == sym and not is_alert(t)) + sum(1 for c in created if c["symbol"] == sym)
-        if nsyms > 1 and per_sym >= min(cfg.signal_max_per_symbol, cfg.signal_max_week):
-            return "pair", f"{per_sym} idées déjà envoyées cette semaine sur {sym} (maximum {cfg.signal_max_per_symbol} par paire pour laisser de la place aux autres paires)"
-        need = cfg.signal_min_score + (8.0 if cfg.signal_max_week > 1 and sent == cfg.signal_max_week - 1 else 0.0)
-        if score < need and not solo(idea):                              # V70 : les divergences ont une note fixe : ce vieux filtre pouvait toutes les bloquer en silence
-            return "last", f"dernière place de la semaine : il faut {need:.0f}/100, celle-ci a {score:.0f}/100"
-        dup = self._duplicate_reason(sym, idea, now_ms) or self._late(sym, idea, now_ms, price)
-        if dup:
-            return dup
-        opp = self._opposite_open(idea)
-        if opp and getattr(cfg, "signal_opposite", "hedge") == "never":
-            top = max(opp, key=lambda t: t["created"])
-            return "never", (f"elle contredirait {THE_SIDE[top['side']]} {top['symbol']} du {paris(top['created'])}, encore en cours : "
-                             "pas d'idée dans l'autre sens tant qu'elle n'est pas terminée (réglage : une seule direction à la fois)")
-        if self.outbox or self._paused(now_ms):
-            return "telegram", self._down_text()
-        return None
-
-    def sent_for(self, sym, idea, now_ms):
-        """Idee deja envoyee qui correspond a cette configuration du moment (la plus recente) : meme paire et meme sens, encore en cours
-        avec la meme cle ou une entree a moins de 1,5 fois l'amplitude horaire, ou terminee depuis moins de 48 h avec la meme cle (elle
-        ne peut pas repartir avant). Ses niveaux sont ceux de l'envoi : ils ne bougent plus, contrairement a la configuration du moment."""
-        atr = idea.get("atr") or 0.0
-        hits = [t for t in self.trades if t["symbol"] == sym and t["side"] == idea["side"] and (
-            (t["status"] in OPEN and (t.get("key") == idea.get("key") or abs(t["entry"] - idea["entry"]) < 1.5 * atr))
-            or (t.get("key") == idea.get("key") and now_ms - t["created"] < 48 * 3_600_000))]
-        return max(hits, key=lambda t: t["created"], default=None)
-
-    def send_state(self, sym, idea, now_ms, nsyms=1, warm=True, price=None):
-        """Ce qu'il advient de cette configuration du moment, avec la meme logique que l'envoi (rien n'est envoye ici) :
-        sent / alert (deja envoyee, et quand), alertmode (sens que tu ne trades pas), filtered (filtres, seuil, annonce), warming
-        (calculs de demarrage), blocked (regle d'envoi, avec la raison), next (part au prochain passage, dans les secondes qui viennent)."""
-        t = self.sent_for(sym, idea, now_ms)
-        if t is not None:
-            ref = {"entry": t.get("sigPx") or t["entry"], "stop": t["stop"], "tp1": t["tp1"]}      # V68 : l'entree envoyee est le prix du moment ; la configuration, elle, part de la cloture du signal
-            return {"state": "alert" if is_alert(t) else "sent", "id": t["id"], "created": t["created"], "n": t.get("n"), "status": t["status"],
-                    "result": t.get("result"), "entry": t["entry"], "stop": t["stop"], "tp1": t["tp1"], "tp2": t.get("tp2"), "sent": t.get("sent"),
-                    "solo": solo(t), "sigPx": t.get("sigPx"), "until": plan_end(t),
-                    "moved": any(abs((idea.get(k) or 0) - v) > 1e-9 * max(1.0, abs(v)) for k, v in ref.items())}
+    def offer(self, ideas, now_ms: int, hold: str = "") -> list:
+        """Traite chaque idée du radar pas encore traitée, de la plus ancienne à la plus récente. hold : raison de les faire patienter toutes. Renvoie
+        les fiches créées."""
+        self.waiting, made, gone = {}, [], []
         direction = getattr(self.cfg, "signal_direction", "both")
-        if direction != "both" and idea["side"] != direction:
-            mine = "longs" if direction == "long" else "shorts"
-            return {"state": "alertmode", "text": f"tu trades {'à l’achat' if direction == 'long' else 'à la vente'} seulement : si elle passe le seuil, elle part comme « alerte pour tes {mine} », hors quota"}
-        if not idea.get("eligible"):
-            why = (idea.get("gates") or idea.get("hold") or [None])[0]
-            return {"state": "filtered", "text": why or f"qualité sous le seuil ({getattr(self.cfg, 'signal_min_score', 0):.0f}/100)"}
-        if not warm:
-            return {"state": "warming", "text": "le terminal termine ses calculs de démarrage (statistiques et rejeu de l'historique) : rien ne part avant, quelques minutes après le lancement"}
-        blk = self._block(sym, idea, now_ms, self.week(now_ms), [], nsyms, price)
-        if blk:
-            return {"state": "blocked", "code": blk[0], "text": blk[1]}
-        return {"state": "next", "text": "elle passe toutes les règles : elle part sur Telegram au prochain passage du terminal (dans les secondes qui viennent)"}
+        for x in sorted(ideas, key=lambda x: x["t"]):
+            if x["id"] in self.seen:
+                continue
+            if now_ms - x["t"] > TELL_MS:
+                self._mark(x, "ancienne", now_ms)
+                continue
+            if hold:
+                self.waiting = {"id": x["id"], "code": "sources", "why": hold}
+                break
+            if self.outbox or self._paused(now_ms):
+                self.waiting = {"id": x["id"], "code": "telegram", "why": self._down_text()}
+                break
+            got = self.look(x, now_ms)
+            if got is None:
+                self.waiting = {"id": x["id"], "code": "prix", "why": "les derniers prix ne sont pas encore lus : rien ne part sur des prix en retard"}
+                continue
+            mine = direction in ("both", "long" if x["side"] > 0 else "short")
+            if got["code"] in ("ok", "parti"):
+                tr = self._create(x, got, now_ms, alert=not mine)
+                if tr is None:                                           # V68 : Telegram ne repond pas : rien n'est compte, nouvel essai plus tard
+                    self.waiting = {"id": x["id"], "code": "telegram", "why": self._down_text()}
+                    break
+                made.append(tr)
+            elif mine:
+                gone.append((x, got))
+            else:
+                self._mark(x, "ignoree", now_ms, why=got["code"])
+        if gone:                                                         # trop tard pour celles-là : un seul récapitulatif (qui attend son tour si Telegram ne répond pas)
+            from alerts import ideacard
+            self._send({"id": None, "symbol": "*"}, ideacard.recap(gone, now_ms), "trade-manquee", now_ms)
+            for x, got in gone:
+                self._mark(x, "manquee", now_ms, why=got["code"], at=got["at"])
+        return made
 
-    def _opposite_open(self, idea):
-        """Idees dans l'autre sens encore en cours (ordre en attente, position, objectif 1 atteint), sur n'importe quelle paire."""
-        return [t for t in self.trades if not is_alert(t) and t["side"] != idea["side"] and t["status"] in OPEN]
+    def _record(self, x, got, now_ms, alert=False):
+        """Fiche d'une idée du radar : au prix du moment, ou en ordre au prix d'origine quand le prix est déjà parti."""
+        order = got["code"] == "parti"
+        entry = x["entry"] if order else got["price"]
+        rk = abs(entry - x["stop"])
+        rec = {"id": x["id"], "key": x["id"], "symbol": x["sym"], "side": "long" if x["side"] > 0 else "short", "kind": "swing", "setup": x["setup"], "tf": "4h",
+               "created": now_ms, "signalT": x["t"], "until": x["until"], "validUntil": x["t"] + sw.ORDER_H * H1,
+               "entry": entry, "entryType": "limite" if order else "marché", "sigPx": x["entry"], "px0": got["price"], "gap": round(got["gap"], 3),
+               "stop": x["stop"], "tp1": x["tp1"], "tp2": x["tp2"], "rr1": abs(x["tp1"] - entry) / rk, "rr2": abs(x["tp2"] - entry) / rk, "atr": x["atr"],
+               "score": round(100.0 * x["pts"] / x["max"]), "pts": x["pts"], "max": x["max"], "known": x["known"], "facts": x["facts"],
+               "m": {k: round(v, 5) if isinstance(v, float) else v for k, v in x["m"].items()}, "wave": x["wave"], "own": x["own"], "ev": x.get("ev"),
+               "status": "pending" if order else "active", "result": None, "checked": now_ms, "filledAt": None if order else now_ms, "closedAt": None,
+               "n": self.pace(now_ms)["sent"] + 1, "title": f"{x['sym']} : {SIDE_WORD['long' if x['side'] > 0 else 'short']}, {sw.NAME[x['setup']].lower()}",
+               "v": RECORD_V, "seen": True, "lev": getattr(self.cfg, "signal_leverage", None)}
+        if alert:
+            rec.update(mode="alerte", n=None)
+        return rec
+
+    def _create(self, x, got, now_ms, alert=False):
+        from alerts import ideacard
+        tr, png = self._record(x, got, now_ms, alert), None
+        if alert:
+            text = ideacard.warning(tr, now_ms, [t for t in self.trades if t["symbol"] == tr["symbol"] and t["side"] != tr["side"] and t["status"] in OPEN and not is_alert(t)])
+        else:
+            against = [t for t in self.trades if not is_alert(t) and t["side"] != tr["side"] and t["status"] in OPEN]
+            try:
+                png, caption, text = self.compose(tr, now_ms) if self.compose else (None, "", ideacard.text(tr, {}, now_ms))
+            except Exception as e:                                       # image ou contexte en panne : l'idée part quand même, en texte
+                png, caption, text = None, "", ideacard.text(tr, {}, now_ms)
+                self._note(tr, "erreur", f"image de l'idée : {type(e).__name__} : {str(e)[:160]}", False, "")
+            if against:                                                  # une idée d'une version d'avant court encore dans l'autre sens
+                note = ideacard.against(against)
+                caption, text = sg.clip(note + "\n" + caption), note + "\n\n" + text
+        tr["text"] = text
+        with self._tg_lock:                                             # V68 : une idee n'est comptee (rythme, journal) qu'une fois recue
+            parts = [self._photo(tr["id"], png, caption, text)] if png else sg.split_message(text)
+            detail, rest = self._push(parts, now_ms, png)
+            if len(rest) == len(parts):
+                if self._down["tries"] == 1:
+                    self._note(tr, "trade", text, False, detail)
+                return None
+            if rest:
+                self._queue(tr, "trade-alerte" if alert else "trade", rest, now_ms, True)
+        tr["sent"] = not rest
+        self._note(tr, "trade-alerte" if alert else "trade", text, not rest, detail)
+        self.trades.append(tr)
+        self._save()
+        self._mark(x, "prudence" if alert else "envoyee", now_ms)
+        return tr
+
+    def state_of(self, idea_id) -> dict:
+        """Ce qu'est devenue une idée du radar : sent (envoyée), alert (alerte de prudence), missed (trop tard), wait (retenue, avec la raison) ou next."""
+        t = next((t for t in self.trades if t["id"] == idea_id), None)
+        if t is not None:
+            return {"state": "alert" if is_alert(t) else "sent", "id": t["id"], "created": t["created"], "status": t["status"], "result": t.get("result"), "entry": t["entry"],
+                    "entryType": t["entryType"], "sent": t.get("sent")}
+        s = self.seen.get(idea_id)
+        if s:
+            return {"state": "missed", "code": s.get("why") or s["s"], "at": s.get("at"), "text": MISSED.get(s.get("why") or s["s"], "elle n'était plus prenable")}
+        if self.waiting.get("id") == idea_id:
+            return {"state": "wait", "code": self.waiting["code"], "text": self.waiting["why"]}
+        return {"state": "next", "text": "elle part au prochain passage du terminal, dans les secondes qui viennent"}
 
     def bias(self, now_ms):
         """Idees en cours, toutes paires confondues (ordre en attente, position, objectif 1 atteint) : sens de la plus recente, liste de
-        toutes (avec leur sens) et « mixed » quand des achats et des ventes sont ouverts en meme temps (couverture). mode : hedge (une
-        idee dans l'autre sens peut arriver, elle couvre sans annuler) | never (rien dans l'autre sens tant qu'une idee est en cours).
-        None s'il n'y a rien en cours : la prochaine idee peut aller dans les deux sens."""
+        toutes (avec leur sens) et « mixed » quand des achats et des ventes sont ouverts en meme temps. None s'il n'y a rien en cours."""
         live = [t for t in self.trades if not is_alert(t) and t["status"] in OPEN]
         if not live:
             return None
         last = max(live, key=lambda t: t["created"])
         return {"side": last["side"], "symbol": last["symbol"], "created": last["created"], "entry": last["entry"], "status": last["status"],
                 "open": [{"symbol": t["symbol"], "side": t["side"], "created": t["created"], "status": t["status"], "score": t["score"]}
-                         for t in sorted(live, key=lambda t: t["created"])],
-                "mode": getattr(self.cfg, "signal_opposite", "hedge"), "mixed": any(t["side"] != last["side"] for t in live)}
-
-    def _alert_ok(self, sym, idea, now_ms):
-        for t in self.trades:
-            if t["symbol"] == sym and is_alert(t) and (now_ms - t["created"] < ALERT_EVERY_H * 3_600_000 or (t["key"] == idea["key"] and now_ms - t["created"] < 48 * 3_600_000)):
-                return False
-        return True
-
-    def _duplicate_reason(self, sym, idea, now_ms):
-        """Regles anti-doublon : (code, raison en clair), ou None si aucune ne s'applique : une idee par paire toutes les 12 h (pas d'achat ET de vente
-        d'un coup) ; pas deux idees dans la meme zone et le meme sens tant que la premiere est en cours ; pas deux fois la meme
-        configuration en 48 h ; deux idees ouvertes par paire au plus."""
-        for t in self.trades:
-            if t["symbol"] != sym or is_alert(t):
-                continue
-            if now_ms - t["created"] < COOLDOWN_H * 3_600_000:
-                return "cooldown", (f"une idée a déjà été envoyée sur {sym} le {paris(t['created'])} : une seule par paire toutes les {COOLDOWN_H} heures "
-                                    f"(prochaine possible à partir du {paris(t['created'] + COOLDOWN_H * 3_600_000)})")
-            if t["side"] != idea["side"]:
-                continue
-            if t["status"] in OPEN and abs(t["entry"] - idea["entry"]) < 1.5 * (idea.get("atr") or 0.0):
-                return "zone", f"même zone que {THE_SIDE[t['side']]} {sym} du {paris(t['created'])}, encore en cours (entrée {sg.fmt_price(t['entry'])})"
-            if t.get("key") == idea.get("key") and now_ms - t["created"] < 48 * 3_600_000:
-                return "same", f"même configuration déjà envoyée le {paris(t['created'])} : pas deux fois en 48 heures (de nouveau possible à partir du {paris(t['created'] + 48 * 3_600_000)})"
-        if sum(1 for t in self.trades if t["symbol"] == sym and t["status"] in OPEN and not is_alert(t)) >= 2:
-            return "full", f"déjà 2 idées en cours sur {sym} (2 au plus par paire)"
-        return None
-
-    def _duplicate(self, sym, idea, now_ms):
-        return self._duplicate_reason(sym, idea, now_ms) is not None
-
-    def _record(self, sym, idea, now_ms, n):
-        desc, probs, st = idea.get("desc") or {}, idea.get("probs") or {}, idea.get("st") or {}
-        fill, plan = probs.get("fill") or {}, probs.get("plan") or {}
-        rec = {"id": f"{sym}-{now_ms}", "key": idea["key"], "symbol": sym, "side": idea["side"], "kind": idea["kind"],
-                "created": now_ms, "score": idea["score"], "entry": idea["entry"], "entryType": idea["entryType"],
-                "stop": idea["stop"], "tp1": idea["tp1"], "tp2": idea.get("tp2"), "rr1": idea["rr1"], "rr2": idea.get("rr2"),
-                "atr": idea["atr"], "zone": idea["zone"],
-                "validUntil": now_ms + idea["validHours"] * 3_600_000,
-                "status": "active" if idea["entryType"] == "marché" else "pending", "result": None, "checked": now_ms,
-                "filledAt": now_ms if idea["entryType"] == "marché" else None, "closedAt": None, "n": n,
-                "title": idea["desc"]["headline"],
-                # journal detaille (V24) : contexte au moment de l'envoi
-                "v": 2, "px0": idea.get("price"), "validHours": idea.get("validHours"), "align": idea.get("align"),
-                "tp1Kind": idea.get("tp1Kind"), "tp2Kind": idea.get("tp2Kind"), "zoneS": st.get("S"), "zoneN": st.get("n"),
-                "comps": [{"label": c.get("label"), "pts": round(float(c.get("pts") or 0.0), 1), "max": c.get("max"), "note": c.get("note") or ""}
-                          for c in idea.get("comps") or []],
-                "warn": [w for w in idea.get("warn") or [] if w][:6], "lev": (desc.get("leverage") or {}).get("lev"),
-                "pFill": fill.get("p24") if idea["entryType"] == "limite" else None, "pTp": (plan.get("tp") or {}).get("p")}
-        if solo(idea):                                                 # V68 : de quoi suivre exactement la regle mesuree
-            rec.update(v=RECORD_V, tf=tf_of({**rec, "tf": idea.get("tf")}), signalT=idea.get("signalT"), sigPx=idea.get("sigPx") or idea["entry"], seen=bool(self.candles))
-            rec["signalT"] = signal_t(rec)
-            rec["until"] = plan_end(rec)
-        return rec
-
-    def _create(self, sym, idea, now_ms, n, prices=None, hedge=None):
-        text = sg.to_text(idea, idea["desc"], n, self.cfg.signal_max_week)
-        head, _, rest = text.partition("\n")                          # V25.3 : l'heure d'envoi, pour la retrouver sur le graphique
-        text = f"{head}\n🕒 Envoyée le {paris(now_ms)} (heure de Paris) : ces niveaux ne bougeront plus ; sur le graphique, ils partent de cette heure.\n{rest}"
-        tr = self._record(sym, idea, now_ms, n)
-        if hedge:                                                       # idee dans l'autre sens pendant une idee en cours : couverture
-            text = self._hedge_text(sym, idea, hedge, prices or {}) + "\n\n" + text
-            tr["hedgeOf"] = [{"id": o["id"], "symbol": o["symbol"], "side": o["side"], "created": o["created"], "status": o["status"]} for o in hedge]
-        tr["text"] = text
-        with self._tg_lock:                                             # V68 : une idee n'est comptee (semaine, journal) qu'une fois recue
-            parts = sg.split_message(text)
-            detail, rest = self._push(parts, now_ms)
-            if len(rest) == len(parts):
-                if self._down["tries"] == 1:
-                    self._note(tr, "trade", text, False, detail)
-                return None
-            if rest:
-                self._queue(tr, "trade", rest, now_ms, True)
-        tr["sent"] = not rest
-        self._note(tr, "trade", text, not rest, detail)
-        self.trades.append(tr)
-        self._save()
-        self._send_opinions(tr)
-        return tr
-
-    # --- couverture (V25.2) ---
-    def _lev(self, t):
-        return t.get("lev") or getattr(self.cfg, "signal_leverage", None)
-
-    def _pnl(self, t, px):
-        """Gain ou perte d'une idee executee au prix px : (variation du prix en %, multiples du risque au total)."""
-        sgn = 1 if t["side"] == "long" else -1
-        pct = (px / t["entry"] - 1) * 100 * sgn
-        r_now = (px - t["entry"]) * sgn / abs(t["entry"] - t["stop"])
-        return pct, (0.5 * t["rr1"] + 0.5 * r_now) if t["status"] == "tp1" else r_now
-
-    def _hedge_text(self, sym, idea, opp, prices):
-        """En-tete d'une idee envoyee pendant une ou plusieurs idees dans l'autre sens : elle les couvre, elle ne les annule pas."""
-        px = sg.fmt_price
-        word = SIDE_WORD[idea["side"]]
-        pair = sym.replace("USDT", "")
-        opp = sorted(opp, key=lambda t: t["created"])
-        L = [f"🛡 COUVERTURE · {sym} {word.upper()}"]
-        for o in opp:
-            name = f"{YOUR[o['side']]} {o['symbol'].replace('USDT', '')} du {paris(o['created'])}"
-            if o["status"] == "pending":
-                L.append(f"{name} attend toujours son exécution (ordre à {px(o['entry'])}, stop {px(o['stop'])}) : {'il' if o['side'] == 'long' else 'elle'} reste valable.")
-                continue
-            p_ = prices.get(o["symbol"])
-            now = ""
-            if p_ is not None:
-                pct, r = self._pnl(o, p_)
-                lev = self._lev(o)
-                now = (f" ; en ce moment {sg.fmt_pct(pct, 2, sign=True)} sur le prix" + (f", {sg.fmt_pct(pct * lev, 1, sign=True)} avec ton levier ×{lev:g}" if lev else "")
-                       + f", {f'{r:+.2f}'.replace('.', ',')} fois le risque")
-            state = " (objectif 1 atteint, le reste court)" if o["status"] == "tp1" else ""
-            L.append(f"{name} est toujours en cours{state} : entrée {px(o['entry'])}, stop {px(o['stop'])}{now}.")
-        if len(opp) == 1:
-            keep = "ne l'annule pas : garde-" + ("le" if opp[0]["side"] == "long" else "la") + (" avec son stop et son objectif" if solo(opp[0]) else " avec son stop et ses objectifs")
-        else:
-            keep = "ne les annule pas : garde-les avec leurs stops et leurs objectifs"
-        L.append(f"Cette {word} {keep} ; cette idée a les siens. Au pire, si tous les stops étaient touchés, la perte totale serait de "
-                 f"{len(opp) + 1} fois le risque.")
-        sgn_n = 1 if idea["side"] == "long" else -1
-        for o in opp:
-            if o["symbol"] != sym:
-                continue
-            ow = YOUR[o["side"]].lower()
-            lines = []
-            if (idea["tp1"] - o["stop"]) * sgn_n >= 0:
-                lines.append(f"si le prix va jusqu'à l'{goal(idea)} de cette {word} ({px(idea['tp1'])}), {ow} touche son stop ({px(o['stop'])}) en route")
-            if (o["tp1"] - idea["stop"]) * -sgn_n >= 0:
-                lines.append(f"s'il va jusqu'à l'{goal(o)} de {ow} ({px(o['tp1'])}), cette {word} touche son stop ({px(idea['stop'])}) en route")
-            if lines:
-                L.append(f"Sur {pair}, les deux ne peuvent pas gagner ensemble : " + " ; ".join(lines) + ".")
-        if any(o["symbol"] == sym for o in opp):
-            L.append(f"Même paire : pour tenir un achat et une vente en même temps sur {pair}, ta plateforme doit être en mode couverture "
-                     "(Binance : « Mode de position » réglé sur couverture, « Hedge ») ; sinon cette idée réduit ou ferme la position en cours.")
-        away = [o for o in opp if o["symbol"] != sym]
-        if away:
-            others = sorted({o["symbol"].replace("USDT", "") for o in away})
-            what = f"{YOUR[away[0]['side']].lower()} {others[0]}" if len(away) == 1 else f"tes idées sur {' et '.join(others)}"
-            L.append(f"{' et '.join(others)} et {pair} bougent souvent ensemble : cette {word} {pair} compense en partie {what}.")
-        return "\n".join(L)
-
-    def _create_alert(self, sym, idea, now_ms):
-        """Configuration dans l'autre sens que tes trades : message de prudence (hors quota), suivi pour savoir si elle avait raison."""
-        tr = self._record(sym, idea, now_ms, None)
-        tr["mode"] = "alerte"
-        mine = "long" if idea["side"] == "short" else "short"
-        px = sg.fmt_price
-        opens = [t for t in self.trades if t["symbol"] == sym and t["side"] == mine and t["status"] in OPEN and not is_alert(t)]
-        who = "longs" if mine == "long" else "shorts"
-        how = "à l'achat" if mine == "long" else "à la vente"
-        lines = [f"🛡 Alerte pour tes {who} · {sym}",
-                 f"Le terminal voit une configuration de {SIDE_WORD[idea['side']].upper()} de qualité {idea['score']:.0f}/100 autour de {px(idea['entry'])}. "
-                 f"Tu trades {how} : ce n'est pas une idée de {SIDE_WORD[idea['side']]}, c'est un signal de prudence.", ""]
-        if mine == "long":
-            lines += [f"• Elle est fausse si le prix repasse au-dessus de {px(idea['stop'])} ; tant qu'il reste en dessous, le marché peut aller chercher {px(idea['tp1'])}"
-                      + (f", puis {px(idea['tp2'])}." if idea.get("tp2") else "."),
-                      "• Si tu es long : allège, remonte ton stop, ou attends que le prix tienne au-dessus de " + px(idea["stop"]) + " avant de renforcer."]
-        else:
-            lines += [f"• Elle est fausse si le prix repasse sous {px(idea['stop'])} ; tant qu'il reste au-dessus, le marché peut aller chercher {px(idea['tp1'])}"
-                      + (f", puis {px(idea['tp2'])}." if idea.get("tp2") else "."),
-                      "• Si tu es short : allège, descends ton stop, ou attends que le prix repasse sous " + px(idea["stop"]) + " avant de renforcer."]
-        for t in opens:
-            kind = "d'achat" if t["side"] == "long" else "de vente"
-            lines.append(f"• Ton idée {kind} du {paris(t['created'])} (entrée {px(t['entry'])}, stop {px(t['stop'])}) est toujours ouverte : garde son stop, ne le recule pas.")
-        why = [x for x in idea["desc"].get("why", []) if x.strip()][:8]
-        if why:
-            lines += ["", "▶ POURQUOI"] + why
-        text = "\n".join(lines)
-        tr["text"], tr["title"] = text, f"{sym} : alerte pour tes {who}"
-        tr["sent"] = self._send(tr, text, "trade-alerte", now_ms)
-        self.trades.append(tr)
-        self._save()
-        return tr
-
-    def _send_opinions(self, tr):
-        """Avis des comptes X suivis, envoye juste apres l'idee (message separe, fin de l'analyse). Hors score, hors decision."""
-        if not self.opinions:
-            return
-
-        def run():
-            try:
-                from engine import stance
-                op = self.opinions(tr["symbol"], tr["side"])
-                if not op or not op.get("on"):
-                    return
-                tr["x"] = op["summary"]
-                self._send(tr, stance.format_block(op, tr["symbol"], tr["side"]), "trade-x")
-                self._save()
-            except Exception as e:                       # un echec n'a aucun effet sur l'idee
-                if self.log:
-                    self.log({"t": self.now(), "symbol": tr["symbol"], "kind": "trade-x", "mid": tr["entry"], "text": "avis X indisponible", "sent": False,
-                              "detail": f"{type(e).__name__}: {e}"})
-        if self.inline:
-            run()
-        else:
-            threading.Thread(target=run, daemon=True).start()
+                         for t in sorted(live, key=lambda t: t["created"])], "mixed": any(t["side"] != last["side"] for t in live)}
 
     # --- vie de l'idee ---
     def track(self, sym: str, candles5: list, now_ms: int):
         """candles5 : [(t, haut, bas, cloture)] bougies 5 min. Fait avancer les idees ouvertes de ce symbole."""
         changed = False
+        if candles5:
+            self._last_px[sym] = candles5[-1][3]
         for tr in self.trades:
             if tr["symbol"] != sym or tr["status"] not in OPEN:
                 continue
-            if solo(tr):                                                    # V68 : regle mesuree (une fiche d'avant attend d'abord d'etre refaite : backfill)
+            if solo(tr) or swing(tr):                                       # regle mesuree (une fiche d'avant la V68 attend d'abord d'etre refaite : backfill)
                 changed = (not self.outdated(tr) and self._follow(tr, candles5, now_ms)) or changed
                 continue
             last = None
@@ -659,15 +494,13 @@ class TradeDesk:
                     break
             self._expire(tr, now_ms, last)
             changed = True
-        if candles5:
-            self._last_px[sym] = candles5[-1][3]
         if changed:
             self._save()
 
     def _follow(self, tr, candles5, now_ms) -> bool:
-        """V68 : suivi d'une idee a un seul objectif, avec la regle mesuree : bougies dans l'ordre depuis l'entree ; stop compte avant l'objectif dans
-        une meme bougie ; toute la position sort a l'objectif ; sinon sortie au prix du marche (derniere cloture) a la fin de la duree prevue. Ce
-        qui se passe apres cette heure n'est plus dans le trade, meme si le terminal etait eteint a ce moment-la. Vrai si la fiche a change."""
+        """Suivi avec la regle mesuree : bougies dans l'ordre depuis l'entree, le pire d'abord dans une meme bougie, sortie au prix du marche (derniere
+        cloture) a la fin de la duree prevue. Ce qui se passe apres cette heure n'est plus dans le trade, meme si le terminal etait eteint a ce
+        moment-la. V72 : toutes les etapes retrouvees dans un passage font un seul message. Vrai si la fiche a change."""
         if not candles5:
             return False
         until = plan_end(tr)
@@ -676,21 +509,70 @@ class TradeDesk:
                 return False                                                # les bougies plus anciennes peuvent encore arriver
             self._close(tr, "nodata", now_ms, min(until, now_ms))
             return True
-        last, over = None, False
-        for t, h, l, c in candles5:
-            if t + M5 <= tr["created"] or t < tr["checked"] - M5:
-                continue
-            if t >= until:                                                  # la bougie precedente est donc definitive
-                over = True
-                break
-            self._step_solo(tr, t, h, l, now_ms)
-            tr["checked"], last = max(tr["checked"], t), c
-            if tr["status"] not in OPEN:
-                return True
-        if over:
-            tr["exitPx"] = last
-            self._close(tr, "timeout" if last is not None else "nodata", now_ms, until)
+        last, over, self._told = None, False, [] if swing(tr) else None
+        try:
+            for t, h, l, c in candles5:
+                if t + M5 <= tr["created"] or t < tr["checked"] - M5:
+                    continue
+                if t >= until or (tr["status"] == "pending" and t >= tr["validUntil"]):   # la bougie precedente est donc definitive
+                    over = True
+                    break
+                (self._step_swing if swing(tr) else self._step_solo)(tr, t, h, l, now_ms)
+                tr["checked"], last = max(tr["checked"], t), c
+                if tr["status"] not in OPEN:
+                    break
+            if over and tr["status"] == "pending":
+                self._close(tr, "expired", now_ms, tr["validUntil"])
+            elif over:
+                tr["exitPx"] = last
+                self._close(tr, "timeout" if last is not None else "nodata", now_ms, until)
+        finally:
+            told, self._told = self._told, None
+        if told and not is_alert(tr):
+            from alerts import ideacard
+            self._send(tr, ideacard.follow(tr, told, now_ms, self._last_px.get(tr["symbol"])), "trade-suivi", now_ms)
         return True
+
+    def _step_swing(self, tr, t, h, l, now_ms):
+        """V72 : même règle que engine/swing.play. Dans une bougie, le pire d'abord ; après l'objectif 1, l'entrée et l'objectif 2 ne comptent qu'à
+        partir de la bougie suivante ; dans la bougie de l'entrée, seul le stop compte (il était intact à l'envoi)."""
+        up, e, s, t1, t2 = tr["side"] == "long", tr["entry"], tr["stop"], tr["tp1"], tr["tp2"]
+        back = lambda x: (l <= x) if up else (h >= x)                       # le prix va contre l'idee, jusqu'a x
+        gone = lambda x: (h >= x) if up else (l <= x)                       # le prix va dans le sens de l'idee, jusqu'a x
+        if tr["status"] == "pending":
+            near, nr = (l if up else h), tr.get("near")
+            if nr is None or (near < nr["p"] if up else near > nr["p"]):
+                tr["near"] = {"p": near, "t": t}
+            if back(e):
+                tr["status"], tr["filledAt"] = "active", t
+                self._notify(tr, "fill", now_ms)
+                self._extreme(tr, t, h, l, fav=False, cap=s if back(s) else None)
+                if back(s):                                                 # execute puis stoppe dans la meme bougie
+                    self._close(tr, "stop", now_ms, t)
+            elif gone(t1):
+                self._close(tr, "missed", now_ms, t)
+        elif tr["status"] == "active":
+            if back(s):
+                self._extreme(tr, t, h, l, fav=False, cap=s)
+                self._close(tr, "stop", now_ms, max(t, tr["filledAt"]))
+            elif t <= tr["filledAt"]:
+                return
+            elif gone(t1):
+                tr["status"], tr["tp1At"] = "tp1", t
+                self._extreme(tr, t, h, l)
+                self._notify(tr, "tp1", now_ms)
+            else:
+                self._extreme(tr, t, h, l)
+        elif t <= tr["tp1At"]:
+            self._extreme(tr, t, h, l, adv=False)
+        elif back(e):
+            self._extreme(tr, t, h, l, fav=False, cap=e)
+            self._close(tr, "tp1_be", now_ms, t)
+        elif gone(t2):
+            self._extreme(tr, t, h, l, adv=False, cap=t2)
+            self._close(tr, "tp2", now_ms, t)
+        else:
+            self._extreme(tr, t, h, l)
 
     def _step_solo(self, tr, t, h, l, now_ms):
         long_, s, t1 = tr["side"] == "long", tr["stop"], tr["tp1"]
@@ -903,6 +785,13 @@ class TradeDesk:
     def _notify(self, tr, kind, now_ms):
         if is_alert(tr):
             return                                                          # une alerte n'est suivie que pour l'historique, sans message
+        if swing(tr):
+            if self._told is not None:
+                self._told.append(kind)                                     # V72 : _follow les rassemble en un seul message
+                return
+            from alerts import ideacard
+            self._send(tr, ideacard.follow(tr, [kind], now_ms, self._last_px.get(tr["symbol"])), "trade-suivi", now_ms)
+            return
         w = SIDE_WORD[tr["side"]]
         head = f"{tr['symbol']} {w}"
         px = sg.fmt_price
@@ -916,7 +805,7 @@ class TradeDesk:
             "tp1": f"🎯 Objectif 1 atteint · {head} ({px(tr['tp1'])})\nConseil : prends une partie des gains et remonte ton stop à l'entrée ({px(tr['entry'])}) : le reste ne peut plus te faire perdre." + (f"\nObjectif 2 : {px(tr['tp2'])}." if tr["tp2"] else ""),
             "tp2": f"🏁 Objectif 2 atteint · {head} ({px(tr['tp2'])}). Idée terminée.",
             "tp1_be": f"↩ {head} : le prix est revenu à l'entrée après l'objectif 1. Le reste est fermé à l'équilibre. Idée terminée.",
-            "stop": f"🛑 Stop touché · {head} ({px(tr['stop'])}){self._seen_at(tr, now_ms) if solo(tr) else ''}. L'idée est fausse, perte prévue : 1 fois le risque. Pas de nouvelle entrée sur cette zone avant {COOLDOWN_H} h.",
+            "stop": f"🛑 Stop touché · {head} ({px(tr['stop'])}){self._seen_at(tr, now_ms) if solo(tr) else ''}. L'idée est fausse, perte prévue : 1 fois le risque.",
             "missed": f"➖ {head} : l'objectif 1 ({px(tr['tp1'])}) a été atteint sans que l'ordre à {px(tr['entry'])} soit exécuté. Retire ton ordre : ne cours pas après le prix.",
             "expired": f"⌛ Idée expirée · {head} : l'ordre à {px(tr['entry'])} n'a pas été exécuté dans le délai d'après mes données. Retire-le.\n"
                        f"Si tu es quand même entré (au marché ou ailleurs), je ne suis plus cette position : garde ton stop à {px(tr['stop'])} et ton objectif 1 à {px(tr['tp1'])}.",
@@ -961,11 +850,12 @@ class TradeDesk:
         return None
 
     # --- tout en un ---
-    def run_cycle(self, sigs: dict, m5s: dict, now_ms: int):
+    def run_cycle(self, ideas: list, m5s: dict, now_ms: int, hold: str = "") -> list:
+        """ideas : idées du radar (30 derniers jours) ; m5s : {paire: bougies de 5 minutes} des idées en cours ; hold : voir offer."""
         self.flush(now_ms)                                                  # V68 : d'abord les messages que Telegram n'avait pas pris
         for sym, cs in m5s.items():
             self.track(sym, cs, now_ms)
-        return self.consider(sigs, now_ms)
+        return self.offer(ideas, now_ms, hold)
 
     # --- affichage ---
     def stats(self):
@@ -983,9 +873,9 @@ class TradeDesk:
 
     def public(self, now_ms: int):
         keys = ("id", "symbol", "side", "kind", "created", "score", "entry", "entryType", "stop", "tp1", "tp2", "rr1", "rr2", "validUntil",
-                "status", "result", "filledAt", "closedAt", "endAt", "tp1At", "n", "title", "sent", "x", "mode", "flipFrom", "switchFrom", "switchTo", "rSwitch", "hedgeOf",
-                "tf", "signalT", "sigPx", "exitPx")
-        return {"week": self.week(now_ms), "waiting": self.waiting, "stats": self.stats(), "bias": self.bias(now_ms), "outbox": len(self.outbox),
+                "status", "result", "filledAt", "closedAt", "endAt", "tp1At", "n", "title", "sent", "mode", "hedgeOf",
+                "tf", "signalT", "sigPx", "exitPx", "setup", "pts", "max")
+        return {"pace": self.pace(now_ms), "waiting": self.waiting, "stats": self.stats(), "bias": self.bias(now_ms), "outbox": len(self.outbox),
                 "trades": [{**{k: t.get(k) for k in keys}, "solo": solo(t), "until": plan_end(t), "r": r_of(t)} for t in self.trades[-40:][::-1]]}
 
     def history(self, now_ms: int, lev=None, expect=None, prices=None) -> dict:
@@ -1000,8 +890,9 @@ class TradeDesk:
                                           "status", "result", "filledAt", "closedAt", "n", "title", "sent", "mode", "flipFrom", "switchFrom", "switchTo",
                                           "switchState", "rSwitch", "expiredNote", "hedgeOf", "text", "checked",
                                           "validUntil", "zone", "align", "zoneS", "comps", "lev", "pFill", "pTp", "best", "worst", "near", "tp1At",
-                                          "endAt", "exitPx", "replay", "px0", "tf", "signalT", "sigPx", "was")}
+                                          "endAt", "exitPx", "replay", "px0", "tf", "signalT", "sigPx", "was", "setup", "pts", "max", "wave", "own", "gap")}
             row["solo"], row["until"] = solo(t), plan_end(t)
+            row["image"] = swing(t) and (self.png_dir / f"{t['id']}.png").exists()
             row["r"] = None if is_alert(t) else r_of(t)
             row["verdict"] = alert_verdict(t) if is_alert(t) else None
             row["resultText"] = RESULT_WORD.get(t.get("result"), t.get("result")) if t.get("status") == "closed" else {"pending": "ordre en attente", "active": "en position",
@@ -1016,4 +907,4 @@ class TradeDesk:
             row["held"] = (end if t["status"] == "closed" else now_ms) - t["filledAt"] if t.get("filledAt") and (end or t["status"] != "closed") else None
             row["story"] = journal.story(t, lev=t.get("lev") or lev, price_now=pnow)
             out.append(row)
-        return {"trades": out, "stats": self.stats(), "summary": journal.summary(self.trades, expect), "week": self.week(now_ms), "bias": self.bias(now_ms)}
+        return {"trades": out, "stats": self.stats(), "summary": journal.summary(self.trades, expect), "pace": self.pace(now_ms), "bias": self.bias(now_ms)}

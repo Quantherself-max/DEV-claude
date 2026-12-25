@@ -123,11 +123,9 @@ cat <<'FIN'
 
 ========================================================================
   Termine. Le terminal tourne maintenant sur ce serveur, 24 h/24.
-  Dans quelques secondes, tu dois recevoir sur Telegram le message :
-  « Terminal demarre. Tu ne recevras que les idees de trade ... »
-
-  Premier lancement : le telechargement de l'historique (depuis 2019)
-  prend quelques minutes ; les idees n'arrivent qu'ensuite.
+  Premier lancement : il lit l'historique (depuis 2019) et 31 cryptos,
+  ce qui prend quelques minutes. Tu recois ensuite sur Telegram le message
+  « Terminal demarre », avec les idees encore prenables s'il y en a.
 
   Commandes utiles :
     journalctl -u liq-terminal -f        voir ce que fait le terminal
@@ -135,7 +133,7 @@ cat <<'FIN'
     systemctl restart liq-terminal       redemarrer
     systemctl stop liq-terminal          arreter
 
-  IMPORTANT : arrete le terminal de ton ordinateur (ou mets
-  TERMINAL_SIGNALS=0 dans son .env), sinon tu recevras chaque idee en double.
+  IMPORTANT : coupe les idees sur ton ordinateur (Reglages, « Idees de
+  trade »), sinon tu recevras chaque idee en double.
 ========================================================================
 FIN

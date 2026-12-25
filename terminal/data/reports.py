@@ -5,8 +5,8 @@ import json
 import re
 from pathlib import Path
 
-_LABEL = re.compile(r"^(backtest|strategy|avwap|indicators|rotation|squeeze|pockets|tpo|absorption|flow|div)_([A-Za-z0-9]+)\.json$")
-KINDS = ("div", "flow", "backtest", "strategy", "avwap", "indicators", "rotation", "squeeze", "pockets", "tpo", "absorption")           # absorption : delta fort contre le sens de la bougie (V21) ; backtest : idees du terminal ; strategy : ta strategie (VWAP / profil de volume) ; avwap : VWAP ancres sur un mouvement d'au moins 5 % ; indicators : valeur des indicateurs (en chaine, macro) sur le prix futur ; rotation : ou va le capital, or ; squeeze : delta, CVD, volume, squeezes ; pockets : importance des poches (confluences, maturite) ; tpo : reperes du profil de marche (V19)
+_LABEL = re.compile(r"^(swing|piege|vwap|backtest|strategy|avwap|indicators|rotation|squeeze|pockets|tpo|absorption|flow|div)_([A-Za-z0-9]+)\.json$")
+KINDS = ("swing", "piege", "vwap", "div", "flow", "backtest", "strategy", "avwap", "indicators", "rotation", "squeeze", "pockets", "tpo", "absorption")           # absorption : gros ordres encaissés à un bout de la bougie (V72) ; backtest : idees du terminal ; strategy : ta strategie (VWAP / profil de volume) ; avwap : VWAP ancres sur un mouvement d'au moins 5 % ; indicators : valeur des indicateurs (en chaine, macro) sur le prix futur ; rotation : ou va le capital, or ; squeeze : delta, CVD, volume, squeezes ; pockets : importance des poches (confluences, maturite) ; tpo : reperes du profil de marche (V19)
 
 
 def base_of(symbol: str) -> str:
@@ -36,6 +36,10 @@ def load(dirs, label: str, kind: str = "backtest"):
         return None
 
 
+def _fr(x) -> str:
+    return f"{x:.1f}".replace(".", ",").replace("-", "−")
+
+
 def _pt(x) -> str:
     """Un ecart en points, en francais : 0.028 -> « 2,8 points »."""
     v = f"{abs(x) * 100:.1f}".replace(".", ",")
@@ -47,10 +51,20 @@ def badge(kind: str, r: dict) -> dict:
     state : « ok » utile, « mid » a confirmer, « no » rejete."""
     v = r.get("verdict") or {}
     try:
+        if kind == "swing":
+            return {"state": v["level"], "short": "La règle des idées envoyées sur Telegram."}
+        if kind == "piege":
+            a, b = (100 * r["rows"][k]["d7"]["avg"] for k in ("long", "short"))
+            fr = lambda x: f"{x:+.1f}".replace(".", ",").replace("-", "−")
+            return {"state": v["level"], "short": f"Un vent, pas un signal : 7 jours après, {fr(a)} % si les acheteurs sont piégés, {fr(b)} % si ce sont les vendeurs."}
+        if kind == "vwap":
+            a, b = (r[k]["d14"][r["ages"].index(r["best"]["age"])][0] for k in ("btc", "all"))
+            return {"state": v["level"], "short": f"Au-dessus plutôt qu'en dessous : {_fr(a)} points de mieux en 14 jours sur BTC, {_fr(b)} sur 31 cryptos."}
         if kind == "div":
             lv = {k: (r["tfs"].get(k) or {}).get("level") for k in ("1d", "4h", "1h")}
             st = "ok" if "validé" in lv.values() else "mid" if "prometteur" in lv.values() else "no"
-            return {"state": st, "short": "La règle des idées envoyées sur Telegram."}
+            w = r["tfs"]["1d"]["strategy"]["all"]["win"]
+            return {"state": st, "short": f"La règle des idées jusqu'à la V71 : {100 * w:.0f} trades gagnants sur 100, avec un objectif lointain."}
         if kind == "flow":
             return {"state": "ok", "short": "Gagne sur des années jamais vues, et mieux que le hasard."} if v.get("validated") else {"state": "no", "short": "Perd sur des années jamais vues."}
         if kind == "backtest":
@@ -93,14 +107,22 @@ def badge(kind: str, r: dict) -> dict:
 
 def figure(kind: str, r: dict):
     """V69 : ce qu'il faut dessiner pour comprendre l'etude d'un coup d'oeil, ou None.
-    gain : gain moyen par trade, en % du capital pour 1 % risque ; share : [quoi, mesure, reference], en % des cas ; dots : k mesures sur n."""
+    gain : gain moyen par trade, en % du capital pour 1 % risque ; share : [quoi, mesure, reference], en % des cas ; dots : k mesures sur n ;
+    move : variation moyenne du prix en 7 jours, en %, a cote de celle d'habitude ; side (V72) : [age du VWAP, ecart au-dessus moins en dessous,
+    en points, pour Bitcoin puis pour les 31 cryptos]."""
     text = str((r.get("verdict") or {}).get("text") or "")
     try:
-        if kind in ("flow", "strategy", "avwap"):
-            m = r["strategy"] if kind == "flow" else r["best"]
+        if kind in ("div", "flow", "strategy", "avwap"):
+            m = r["tfs"]["1d"]["strategy"] if kind == "div" else r["strategy"] if kind == "flow" else r["best"]
             return {"form": "gain", "rows": [["Années d'étude", m["is"]["expR"], m["is"]["n"]], ["Années jamais vues", m["oos"]["expR"], m["oos"]["n"]]]}
         if kind == "backtest":
             return {"form": "gain", "rows": [[e["label"].replace("-", " à "), e["expR"], e["n"]] for e in r["terminal"]["eras"]]}
+        if kind == "piege":
+            R = r["rows"]
+            return {"form": "move", "ref": "d'habitude", "base": 100 * R["long"]["d7"]["base"], "rows": [[n, 100 * R[k]["d7"]["avg"], R[k]["n"]] for k, n in (("long", "Acheteurs piégés"), ("short", "Vendeurs piégés"))]}
+        if kind == "vwap":
+            at = r["ages"].index
+            return {"form": "side", "days": 14, "rows": [[n, r["btc"]["d14"][at(a)][0], r["all"]["d14"][at(a)][0]] for a, n in ((1, "1 jour"), (7, "7 jours"), (45, "45 jours"), (180, "6 mois"), (730, "2 ans"))]}
         if kind == "pockets":
             a, b = r["attraction"][0], r["reaction"][0]
             return {"form": "share", "ref": "un niveau au hasard", "rows": [["Touchée dans les 24 h", a["p"] * 100, a["exp"] * 100], ["Rebond au premier contact", b["p"] * 100, b["exp"] * 100]]}
@@ -179,18 +201,18 @@ def evidence(dirs, symbol: str):
         return None
 
 
-def div_expect(dirs, symbol: str, tf: str = "1d"):
-    """V68 : ce que la mesure des divergences (la strategie envoyee depuis la V32) attend de l'unite de temps envoyee : part de trades gagnants et
-    resultat moyen par trade apres frais, sur tout l'historique et sur la periode de test. Une paire absente de la mesure (PUMP) est comparee aux trois
-    paires mesurees ensemble (indique comme tel)."""
+def swing_expect(dirs, symbol: str):
+    """V72 : ce que la mesure « sans tricher » attend des idées : part de trades gagnants et résultat moyen par trade après frais. PUMP a trop peu de
+    trades mesurés pour être jugé seul : il est comparé à toutes les paires ensemble (indiqué comme tel)."""
     try:
-        t = load(dirs, "ALL", "div")["tfs"][tf]["strategy"]
-        base = base_of(symbol).upper()
-        own = t["byAsset"].get(base)
-        a = own or t
-        return {"label": f"divergences en journalier, {base if own else 'SOL, BTC et ETH ensemble'}, depuis 2022", "proxy": own is None, "kind": "div", "n": a["all"]["n"],
-                "winRate": a["all"]["win"], "expR": a["all"]["expR"],
-                "recent": {"label": "période de test", "n": a["oos"]["n"], "winRate": a["oos"]["win"], "expR": a["oos"]["expR"]}}
+        v = load(dirs, "ALL", "swing")
+        s, base = v["views"]["strict"], base_of(symbol).upper()
+        own = s["byAsset"].get(base)
+        own = own if own and own["n"] >= 30 else None
+        c = v["chance"]                                                  # toutes les paires : la moyenne des façons d'apprendre, comme dans les messages et le README
+        a, y = own or {"n": c["n"], "win": c["win"] / 100, "expR": c["r"]}, c["years"].replace("-", " à ")
+        return {"label": f"règle réapprise chaque année sur le passé, {base if own else 'toutes les paires'}, {y}", "proxy": own is None, "kind": "swing", "n": a["n"], "winRate": a["win"], "expR": a["expR"],
+                "recent": None}
     except (KeyError, TypeError):
         return None
 

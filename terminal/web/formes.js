@@ -47,27 +47,22 @@ const Formes = (() => {
   const peak = (q, i) => { const n = [q[i - 1], q[i + 1]].filter(Boolean), m = n.reduce((s, z) => s + z.y, 0) / (n.length || 1); return q[i].y <= m; };   // ce point est-il un sommet ?
   const names = (q, L, it, ring) => q.map((z, i) => L[i] == null ? null : tag(z.x, z.y + (peak(q, i) ? -16 : 16), L[i], it.color, {ring})).filter(Boolean);
   // ---------- volume : profil et VWAP calculés sur les bougies affichées ----------
+  // V72 : le même calcul que les autres profils (profil.js), remplacé dès que possible par le profil fait par le terminal avec les transactions
   function profile(b, it, x0, x1, D, right) {
-    const rows = 56; let lo = Infinity, hi = -Infinity, tot = 0;
-    b.forEach(c => { lo = Math.min(lo, c[3]); hi = Math.max(hi, c[2]); tot += c[5] || 0; });
-    if (!(hi > lo) || !tot) return null;
-    const st = (hi - lo) / rows, V = new Float64Array(rows), U = new Float64Array(rows);
-    b.forEach(c => { const i0 = Math.max(0, Math.floor((c[3] - lo) / st)), i1 = Math.min(rows - 1, Math.floor((c[2] - lo) / st)), v = (c[5] || 0) / (i1 - i0 + 1), up = c[4] >= c[1]; for (let i = i0; i <= i1; i++) { V[i] += v; if (up) U[i] += v; } });
-    let pk = 0; V.forEach((v, i) => { if (v > V[pk]) pk = i; });
-    let a = pk, z = pk, s = V[pk]; const sum = V.reduce((x, y) => x + y, 0);
-    while (s < sum * 0.7 && (a > 0 || z < rows - 1)) { const dn = a > 0 ? V[a - 1] : -1, up = z < rows - 1 ? V[z + 1] : -1; if (up >= dn) s += V[++z]; else s += V[--a]; }
-    const W = Math.max(30, (x1 - x0) * (right || 0.62)), P = [], y = i => D.py(lo + i * st), gap = 0.6;
-    for (let i = 0; i < rows; i++) {
-      if (!(V[i] > 0)) continue;
-      const ya = y(i + 1), yb = y(i); if (ya == null || yb == null) continue;
-      const w = V[i] / V[pk] * W, u = w * (U[i] / V[i]), al = i >= a && i <= z ? 0.62 : 0.28;
-      P.push(ln([[x0, ya + gap], [x0 + u, ya + gap], [x0 + u, yb], [x0, yb]], {close: 1, stroke: 0, fill: al, c: it.upc || '#14b39c', hit: 0}));
-      P.push(ln([[x0 + u, ya + gap], [x0 + w, ya + gap], [x0 + w, yb], [x0 + u, yb]], {close: 1, stroke: 0, fill: al, c: it.dnc || '#f2415a', hit: 0}));
-    }
-    const poc = lo + (pk + 0.5) * st, yp = D.py(poc);
-    if (yp != null) P.push(ln([[x0, yp], [x1, yp]], {c: '#ffffff', w: 1.4}), tx(x0 + W + 6, yp - 3, 'POC ' + F(poc), {bl: 'bottom', c: '#e8ebf2', fs: 11, nohit: 1}));
-    [[z + 1, 'VAH'], [a, 'VAL']].forEach(([i, n]) => { const v = lo + i * st, yy = D.py(v); if (yy != null) P.push(ln([[x0, yy], [x1, yy]], {c: '#94a3b8', w: 1, st: 1}), tx(x0 + W + 6, yy - 3, n + ' ' + F(v), {bl: 'bottom', c: '#94a3b8', fs: 11, nohit: 1})); });
-    const yh = D.py(hi), yl = D.py(lo);
+    const p = Profil.of(it.id || 'new', b, () => D.render && D.render()); if (!p) return null;
+    const ya0 = D.py(p.poc), yb0 = D.py(p.poc + p.step), s = Profil.pack(p, Profil.factor(ya0 != null && yb0 != null ? Math.abs(ya0 - yb0) : 3, false, 3.2)), R = s.rows, W = Math.max(30, (x1 - x0) * (right || 0.62)), P = [], gap = 0.6;
+    const top = Math.max(...R.map(r => r[1])) || 1, up = it.upc || '#14b39c', dn = it.dnc || '#f2415a';
+    R.forEach(([lo, v, buy]) => {
+      if (!(v > 0)) return;
+      const hi = lo + s.step, ya = D.py(hi), yb = D.py(lo); if (ya == null || yb == null) return;
+      const mid = (lo + hi) / 2, w = v / top * W, al = mid >= p.pocZone[0] && mid < p.pocZone[1] ? 0.85 : mid >= p.val && mid <= p.vah ? 0.58 : 0.26, bar = (a, z, c) => P.push(ln([[x0 + a, ya + gap], [x0 + z, ya + gap], [x0 + z, yb], [x0 + a, yb]], {close: 1, stroke: 0, fill: al, c, hit: 0}));
+      if (buy == null) { bar(0, w, '#7c8db5'); return; }                    // très longues périodes : le sens des échanges n'est pas gardé
+      const u = w * buy / v; bar(0, u, up); bar(u, w, dn);
+    });
+    const yp = D.py(p.poc);
+    if (yp != null) P.push(ln([[x0, yp], [x1, yp]], {c: '#ffffff', w: 1.4}), tx(x0 + W + 6, yp - 3, 'POC ' + F(p.poc), {bl: 'bottom', c: '#e8ebf2', fs: 11, nohit: 1, bg: PLATE, pd: 3}));
+    [[p.vah, 'VAH'], [p.val, 'VAL']].forEach(([v, n]) => { const yy = D.py(v); if (yy != null) P.push(ln([[x0, yy], [x1, yy]], {c: '#94a3b8', w: 1, st: 1}), tx(x0 + W + 6, yy - 3, n + ' ' + F(v), {bl: 'bottom', c: '#b3bdd0', fs: 11, nohit: 1, bg: PLATE, pd: 3})); });
+    const yh = D.py(p.high || R[R.length - 1][0] + s.step), yl = D.py(p.low || R[0][0]);
     return {P, box: yh == null || yl == null ? null : [x0, yh, x0 + W, yl]};
   }
   const chanLab = (A, B) => ({x: (A[0][0] + A[1][0]) / 2, y: Math.min((A[0][1] + A[1][1]) / 2, (B[0][1] + B[1][1]) / 2) - 6, al: 'center', bl: 'bottom'});

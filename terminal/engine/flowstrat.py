@@ -33,7 +33,10 @@ Le trade
 Honnêteté
   Le seuil d'intérêt ouvert (0,5 %) et la confirmation ont été repérés en regardant SOL et BTC sur TOUTE la période : leur période de test
   n'est donc pas totalement à l'aveugle. L'ETH, jamais regardé avant, sert de contrôle : la stratégie n'y gagne pas, pas plus que sur le BTC.
-  Seul SOL est validé. Module PUR (aucun réseau)."""
+  Seul SOL est validé. Module PUR (aucun réseau).
+
+V72 : le direct ne s'en sert plus (les idées viennent de engine/swing.py). Restent la mesure (tools/run_flow_study.py, tools/run_div_study.py), dont les
+rapports sont livrés, et les durées dont le suivi des anciennes idées a besoin (alerts/trades.py)."""
 from __future__ import annotations
 import math
 import random
@@ -280,7 +283,6 @@ def build_divergences(ds, oi: list, start_ms: int, end_ms: int, tf: str) -> list
 
 TF_WORD = {"1h": "1 heure", "4h": "4 heures", "1d": "journalier"}
 TF_IN = {"1h": "en 1 heure", "4h": "en 4 heures", "1d": "en journalier"}
-TF_BAR = {"1h": "bougie d'1 heure", "4h": "bougie de 4 heures", "1d": "bougie journalière"}
 
 
 def _vwaps(b1h, b5, j: int, T: int, cache: dict) -> dict:
@@ -631,29 +633,6 @@ def verdict(rep: dict) -> dict:
 
 
 # =====================================================================================================
-#  En direct : mêmes événements, mêmes règles, sur les données du terminal
-# =====================================================================================================
-class LiveData:
-    """Ce dont build_events a besoin (b1h, b5) construit depuis les bougies du terminal."""
-    def __init__(self, b1h, b5):
-        self.b1h, self.b5 = b1h, b5
-
-
-def live_oi(b1h, live: dict, archive: dict) -> list:
-    """Intérêt ouvert à la clôture de chaque bougie 1 h : relevés 5 minutes de l'adresse Binance (clé = ouverture de la bougie 5 min,
-    valeur à sa fin) complétés par les archives (clé = heure du relevé). None si aucun relevé dans les 10 minutes avant la clôture."""
-    from bisect import bisect_right
-    from .subcharts import merge_points
-    ts, vs_ = merge_points(live or {}, archive or {})
-    out = []
-    for t in b1h.t:
-        T = int(t) + HOUR
-        k = bisect_right(ts, T) - 1
-        out.append(vs_[k] if k >= 0 and T - ts[k] <= 600_000 else None)
-    return out
-
-
-# =====================================================================================================
 #  V32 : divergences seules, sur 1 jour, 4 heures et 1 heure, mesurées ensemble sur plusieurs actifs
 # =====================================================================================================
 DIV_TFS = ("1d", "4h", "1h")
@@ -821,130 +800,3 @@ def div_verdict_text(tf: str, strat: dict, pct, level: str) -> str:
         return head + " Pas de trade sur la période de test."
     return (head + f" Période de test : {o['n']} trades, {fr(o['expR'])} fois le risque par trade après frais"
             + (f", mieux que {pct * 100:.0f} % des mêmes trades placés au hasard." if pct is not None else "."))
-
-
-def tf_status(rep: dict | None, tf: str) -> dict:
-    """Ce que la mesure dit de cette unité de temps (voir div_level). Les idées partent sur Telegram si elle est « validé » ou « prometteur »."""
-    r = ((rep or {}).get("tfs") or {}).get(tf)
-    if not r:
-        return {"tf": tf, "level": "inconnu", "send": False, "exit": "marché|3R", "text": "pas encore de mesure (tools/run_div_study.py)"}
-    s = r["strategy"]
-    pc = (s.get("control") or {}).get("pctOos")
-    level = div_level(s["is"], s["oos"], pc)
-    return {"tf": tf, "level": level, "send": level != "non validé", "exit": r["exit"], "text": r["verdict"], "oos": s["oos"], "is": s["is"], "pct": pc}
-
-
-def live_signals(data: LiveData, oi: list, days: dict | None = None) -> dict:
-    """Divergences récentes sur 1 jour, 4 heures et 1 heure (mêmes règles que la mesure), avec la dernière clôture de chaque unité."""
-    b1h = data.b1h
-    if len(b1h.t) < 24 * 45:
-        return {"ready": False, "why": "pas assez d'historique (45 jours de bougies 1 heure)"}
-    days = days or {"1d": 60, "4h": 10, "1h": 3}
-    T1 = int(b1h.t[-1]) + HOUR
-    out = {"ready": True, "tfs": {}}
-    for tf in DIV_TFS:
-        step = TF_H[tf] * HOUR
-        T_last = T1 // step * step
-        evs = build_divergences(data, oi, T_last - days[tf] * DAY, T_last + 1, tf)
-        out["tfs"][tf] = {"t": T_last, "next": T_last + step, "events": evs, "latest": [e for e in evs if e["t"] == T_last]}
-    return out
-
-
-def _ago(ms: float) -> str:
-    m = int(ms // 60_000)
-    if m < 1:
-        return "à l'instant"
-    h, mm = divmod(m, 60)
-    return "il y a " + (f"{m} minute{'s' if m > 1 else ''}" if h < 1 else f"{h} heure{'s' if h > 1 else ''}" + (f" et {mm} minute{'s' if mm > 1 else ''}" if mm else ""))
-
-
-def _actions(tf: str, d: int, sig: float, stop: float, tp: float, kind: str, T: int, price: float | None = None, now_ms: int | None = None) -> list[str]:
-    """« Quoi faire » : à la clôture du signal (prix `sig`), ou, si `price` est donné, au moment de l'envoi et au prix de ce moment (V68)."""
-    from . import signals as sg
-    from .explain import paris
-    p, entry, hold = sg.fmt_price, sig if price is None else price, HOLD[tf]
-    pct = lambda a: sg.fmt_pct((a / entry - 1.0) * 100.0, 2, True)
-    day = lambda ms: paris(int(ms)).replace(" ", " à ")
-    dur = f"{hold // 24} jours" if hold >= 48 else f"{hold} heures"
-    stop_txt = f"Stop : {p(stop)} ({pct(stop)}), au-delà de la bougie du signal."
-    if price is None:
-        return [f"Entrée : au marché, vers {p(entry)} (clôture de la {TF_BAR[tf]} du signal). Une idée envoyée plus tard part au prix du moment.", stop_txt,
-                f"Objectif : {p(tp)} ({pct(tp)}), " + ("la prochaine poche de liquidité." if kind == "pool" else
-                                                       f"{kind[0]} fois le risque pris (la meilleure sortie sur l'historique pour cette unité de temps)."),
-                f"Durée : {dur} au plus. Si ni le stop ni l'objectif ne sont touchés, sortie au marché (c'est la règle mesurée)."]
-    limit = (stop + tp) / 2.0                                          # au-delà, le reste à gagner est plus petit que le risque
-    return [f"Entrée : au marché, vers {p(entry)} (prix au moment de l'envoi ; la {TF_BAR[tf]} du signal a fermé à {p(sig)} {_ago(now_ms - T)}).", stop_txt,
-            f"Objectif : {p(tp)} ({pct(tp)}), " + ("la prochaine poche de liquidité, " if kind == "pool" else "") +
-            f"soit {sg.fmt_num(abs(tp - entry) / abs(entry - stop))} fois le risque pris. Toute la position sort là.",
-            f"Si tu lis ce message plus tard : l'idée reste valable jusqu'au {day(T + TF_H[tf] * HOUR)}, au prix du moment, tant que ni le stop ni l'objectif n'ont été touchés et que "
-            f"le prix {'n’a pas dépassé' if d > 0 else 'n’est pas descendu sous'} {p(limit)} (plus loin, il reste moins à gagner que ce que tu risques).",
-            f"Durée : jusqu'au {day(T + hold * HOUR)} au plus, heure de Paris ({dur} après la clôture du signal). Si ni le stop ni l'objectif ne sont touchés d'ici là, "
-            "sortie au marché à cette heure-là (c'est la règle mesurée)."]
-
-
-def _risks(side: str, entry: float, stop: float, lev: float):
-    from . import signals as sg
-    levl, levinfo = sg.leverage_lines({"side": side, "entry": entry, "stop": stop}, lev)
-    return ["Mesure honnête : en journalier, la règle gagne sur SOL, BTC et ETH sur la période de test, mais avec peu de trades (pas encore mieux que le hasard de façon nette) ; "
-            "en 4 heures, elle est à peu près nulle après frais ; en 1 heure, elle perd. Petite taille de position : le journal des idées dira la vérité."] + levl + \
-        ["Ce sont des statistiques passées, pas une garantie ni un conseil financier. Ne risque que ce que tu acceptes de perdre."], levinfo
-
-
-def at_price(i: dict, price: float, now_ms: int, lev: float = 10.0) -> dict:
-    """V68 : l'idée telle qu'elle est prise MAINTENANT : entrée au prix du moment, même stop, même objectif, même fin. La mesure entre à l'ouverture
-    qui suit la clôture du signal ; quand l'idée part plus tard (intérêt ouvert publié en retard, terminal éteint, Telegram injoignable), le message
-    et le journal comptent le vrai prix d'entrée, pas celui de la clôture. Mesuré sur les 157 idées journalières depuis 2022 : entrer jusqu'à 23 heures
-    après, au prix du moment, donne à peu près le même résultat moyen, à condition que ni le stop ni l'objectif n'aient été touchés entre-temps."""
-    d, stop, tp, sig = (1 if i["side"] == "long" else -1), i["stop"], i["tp1"], i["entry"]
-    if (price - stop) * d <= 0 or (tp - price) * d <= 0:
-        return i
-    risks, levinfo = _risks(i["side"], price, stop, lev)
-    desc = {**i["desc"], "action": _actions(i["tf"], d, sig, stop, tp, i.get("tp1Kind") or "", i["signalT"], price, now_ms), "risks": risks, "leverage": levinfo}
-    return {**i, "entry": price, "price": price, "sigPx": sig, "rr1": round(abs(tp - price) / abs(price - stop), 2), "atrPct": i["atr"] / price * 100.0, "desc": desc}
-
-
-def idea(e: dict, symbol: str, price: float, status: dict, lev: float = 10.0) -> dict | None:
-    """Idée du terminal (même format que l'ancien moteur : journal, quota, Telegram, graphique) pour une divergence de la dernière clôture."""
-    import hashlib
-    from . import signals as sg
-    d = reaction(e["st"])
-    if not d:
-        return None
-    p = plan(e, d, status.get("exit") or "marché|3R")
-    if p is None:
-        return None
-    etype, entry, stop, tp, kind = p
-    risk = abs(entry - stop)
-    side, buy, st, tf = ("long" if d > 0 else "short"), d > 0, e["st"], e["tf"]
-    lvlp = {"validé": 40.0, "prometteur": 25.0}.get(status["level"], 0.0)
-    comps = [{"key": "div", "label": "Divergence prix, intérêt ouvert, flux agressif", "pts": 45.0, "max": 45, "note": STATES[st][0]},
-             {"key": "tf", "label": "Unité de temps", "pts": {"1d": 15.0, "4h": 8.0, "1h": 0.0}[tf], "max": 15, "note": TF_WORD[tf]},
-             {"key": "valid", "label": "Ce que la mesure dit de cette unité de temps", "pts": lvlp, "max": 40, "note": status["text"]}]
-    score = sum(c["pts"] for c in comps)
-    gates = [] if status["send"] else [f"divergence {TF_IN[tf]} : {status['level']}e sur l'historique (SOL, BTC, ETH) : affichée pour information, jamais envoyée"]
-    lvl = sg.fmt_price(e["lvl"])
-    age = e.get("ageH") or 0
-    fr1 = lambda x: f"{x:.1f}".replace(".", ",")
-    where = (f"Divergence {TF_IN[tf]} : la {TF_BAR[tf]} a {'dépassé le dernier sommet' if st[0] > 0 else 'enfoncé le dernier creux'} ({lvl}, formé il y a "
-             + (f"{age / 24:.0f} jours" if age >= 48 else f"{age:.0f} heures") + f"). Depuis ce {'sommet' if st[0] > 0 else 'creux'}, l'intérêt ouvert a "
-             f"{'monté' if st[1] > 0 else 'baissé'} de {fr1(abs(e['oiChg']) * 100)} % et le cumul des achats agressifs moins les ventes agressives est "
-             f"{'plus haut' if st[2] > 0 else 'plus bas'} ({'+' if e['cvdImb'] > 0 else '−'}{fr1(abs(e['cvdImb']) * 100)} % du volume échangé).")
-    action = _actions(tf, d, entry, stop, tp, kind, e["t"])
-    why = [where, f"Combinaison : {words(st)} — {STATES[st][0]}. {STATES[st][1]}", f"Réaction : {ACTION[st]}",
-           f"Mesure de cette unité de temps : {status['text']}"]
-    ups, dns = e["up"][:3], e["dn"][:3]
-    liq = [f"  • Sommets intacts au-dessus : {', '.join(sg.fmt_price(x) for x in ups)}" if ups else "", f"  • Creux intacts en dessous : {', '.join(sg.fmt_price(x) for x in dns)}" if dns else ""]
-    liq = [x for x in liq if x]
-    if liq:
-        why += [f"Liquidités {TF_IN[tf]} (sommets et creux intacts, où les ordres d'arrêt s'accumulent) :"] + liq
-    risks, levinfo = _risks(side, entry, stop, lev)
-    desc = {"headline": f"{symbol} : {'ACHAT (position longue)' if buy else 'VENTE (position courte)'} · divergence {TF_IN[tf]}", "action": action, "why": why, "trend": [],
-            "macro": [], "context": [], "news": [], "probs": [status["text"]], "risks": risks, "leverage": levinfo}
-    key = hashlib.md5(f"{symbol}{side}{tf}{skey(st)}{e['t']}".encode()).hexdigest()[:10]
-    return {"key": key, "symbol": symbol, "side": side, "kind": "divergence", "tf": tf, "place": "div", "state": skey(st), "stateName": STATES[st][0],
-            "score": score, "grade": sg.grade(score), "entry": entry, "entryType": "marché", "stop": stop, "tp1": tp, "tp2": None,
-            "rr1": round(abs(tp - entry) / risk, 2), "rr2": None, "atr": e["atr"], "atrPct": e["atr"] / entry * 100.0, "price": price, "distAtr": 0.0,
-            "zone": {"lo": min(entry, e["lvl"]), "hi": max(entry, e["lvl"])}, "zoneId": None, "validHours": TF_H[tf], "signalT": e["t"],
-            "tp1Kind": kind, "tp2Kind": None, "align": None, "eligible": status["send"], "hold": [], "gates": gates, "probs": None, "valid": None,
-            "st": {"S": 0.0, "n": 0, "items": []}, "comps": comps, "warn": [], "desc": desc, "level": e["lvl"], "levelName": e["src"],
-            "oiChg": e["oiChg"], "cvdImb": e["cvdImb"], "status": status["level"]}

@@ -1,4 +1,4 @@
-"""V71, cinquième partie : le flux d'options relié au reste du terminal : alerte Telegram, assistant, contrôle des données, adresses de la page, réglages,
+"""V71, cinquième partie : le flux d'options relié au reste du terminal : alerte Telegram, contrôle des données, adresses de la page, réglages,
 gamma mesuré dans le service. Et toujours : si le lecteur d'options manque ou tombe en panne, tout le reste marche comme avant."""
 from __future__ import annotations
 import json
@@ -13,11 +13,9 @@ from unittest import mock
 
 import server
 from alerts import optalert as oa
-from alerts import terminaltools as TT
 from config import Config, load_config
 from data import checkup
 from data.simulated import SimulatedSource
-from engine import optview as ov
 from tests.test_v71 import DAY, HOUR, NOW, Bourse, ms, nom
 from tests.test_v71_carnet import marche
 from tests.test_v71_page import marche_btc, tout_connu, vue
@@ -271,7 +269,6 @@ class LinkedTest(unittest.TestCase):
         self.assertIsNone(self.app.service.options_line())
         r = self.get("/api/indicators?symbol=BTCUSDT&tf=1h&opt=1")[1]
         self.assertEqual((r["optOk"], r["optNet"]), (False, []))
-        json.loads(TT.TerminalTools(self.app).run("options_btc", {}))
 
     def test_pane_under_the_chart(self):
         r = self.get("/api/indicators?symbol=BTCUSDT&tf=1h&opt=1")[1]
@@ -297,21 +294,6 @@ class LinkedTest(unittest.TestCase):
         self.assertIsNone(s.gex_measured("deribit"))
         with mock.patch.object(self.v, "gex", side_effect=ValueError("x")):
             self.assertIsNone(s.gex_measured("all"))                              # la convention prend le relais
-
-    def test_assistant(self):
-        T = TT.TerminalTools(self.app)
-        a = json.loads(T.run("options_btc", {}))
-        self.assertEqual(sorted(k for k in a if k in ("flux", "niveaux")), ["flux", "niveaux"])
-        self.assertIn("mesurées", a["niveaux"]["positions"])
-        self.assertIn("pas encore assez de jours lus", a["flux"]["ce_flux_annonce_t_il_la_suite"][0])
-        t = T.run("options_btc", {"parties": ["flux", "paris", "niveaux", "amplitude", "echeances"], "heures": 72})
-        self.assertLessEqual(len(t), TT.LIMIT + 40)
-        day = ov.od.iso((self.b.now + 5 * DAY) // DAY)
-        x = json.loads(T.run("options_btc", {"prix": round(self.b.spot * 0.95), "avant_le": day}))["chances_de_toucher"]
-        self.assertTrue(0 < x["en_vrai_depuis_2021_pct"] < 100)
-        self.assertIn("23:59", x["avant"])                                        # jusqu'à la fin de ce jour-là, heure de Paris
-        self.assertIn("erreur", json.loads(T.run("options_btc", {"prix": 1}))["chances_de_toucher"])
-        self.assertIn("erreur", T.run("options_btc", {"prix": 50_000, "avant_le": "demain"}))       # date illisible : dit, sans casser la conversation
 
     def test_data_check(self):
         self.v.f.past.update(error=None)

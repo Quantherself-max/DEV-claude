@@ -1,6 +1,7 @@
 from __future__ import annotations
 import json, tempfile, threading, time, unittest, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from config import Config
@@ -436,7 +437,7 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(d["ready"])
         p0 = d["profiles"][0]
         self.assertGreater(len(p0["rows"]), 20)
-        self.assertLessEqual(len(p0["rows"]), 100)
+        self.assertLessEqual(len(p0["rows"]), 402)                                             # V72 : lignes fines, regroupées à l'écran
         self.assertTrue(p0["val"] < p0["poc"] < p0["vah"])
         # un profil personnalise : enregistre, applique, persiste, et rejete s'il est invalide
         code, res = self.post("/api/vps", {"specs": [{"kind": "rolling", "days": 21}, {"kind": "period", "period": "month", "back": 1}]})
@@ -496,7 +497,7 @@ class ServerTests(unittest.TestCase):
                 self.assertEqual(len(r["vwapW"]), len(r["candles"]))
             else:
                 self.assertEqual(len(r["vwapD"]), len(r["candles"]))
-            self.assertTrue(r["session"]["rows"])
+            self.assertTrue(r["profiles"]["D"]["rows"])
             self.assertTrue({l["name"] for l in r["levels"]} >= {"haut veille", "bas veille"})
         self.assertEqual(self.get("/api/mtf?symbol=BTCUSDT&tf=2m")[0], 404)
         self.assertEqual(self.get("/api/mtf?symbol=NOPEUSDT&tf=1h")[0], 404)
@@ -510,10 +511,9 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(json.loads(body)["current"], r["week"])
         self.assertEqual(self.get("/api/macroweek?week=pas-une-date")[0], 400)
-        code, res = self.post("/api/macroweek/comment", {"week": r["week"]})
-        self.assertEqual(code, 200)
-        self.assertFalse(res["ok"])                                                       # pas de cle API Claude : message lisible
-        self.assertIn("Clé API", res["answer"])
+        for gone in ("/api/macroweek/comment", "/api/macromonth/research", "/api/chat", "/api/test/x"):      # V72 : discussion avec Claude et avis sur X retirés
+            self.assertEqual(self.post(gone, {})[0], 404, gone)
+        self.assertEqual([self.get(u)[0] for u in ("/api/chat", "/api/influencers?symbol=BTCUSDT&side=long")], [404, 404])
 
     def test_version_and_code_watch(self):
         from unittest import mock
@@ -579,69 +579,59 @@ class ServerTests(unittest.TestCase):
         f = json.loads(body)
         self.assertTrue(f["ready"] and f["simulated"])
         self.assertEqual(len(f["rows"]), 21)
-        self.assertTrue({"tape", "latency", "big", "threshold", "book", "orders"} <= set(f))
-        code, r = self.post("/api/flow/reset", {"symbol": "BTCUSDT"})
-        self.assertEqual((code, r["ok"]), (200, True))
+        self.assertTrue({"tape", "latency", "book", "orders", "hours"} <= set(f))
+        self.assertEqual(self.post("/api/flow/reset", {"symbol": "BTCUSDT"})[0], 404)           # V72 : l'échangé couvre toujours la dernière heure
         self.assertEqual(self.get("/api/flow?symbol=NOPEUSDT&step=1")[0], 404)
         st = json.loads(self.get("/api/state?symbol=BTCUSDT&tf=5m")[1])
-        se = st["session"]
+        se = st["profiles"]["D"]
         self.assertTrue(se["rows"] and se["val"] <= se["poc"] <= se["vah"])
-        self.assertAlmostEqual(sum(r[1] for r in se["rows"]), se["volume"], places=6)
+        self.assertAlmostEqual(sum(r[1] for r in se["rows"]), se["volume"], delta=1e-4 * se["volume"])
 
     def test_signals_endpoint_and_settings(self):
         code, body, _ = self.get("/api/signals?symbol=BTCUSDT")
         self.assertEqual(code, 200)
         r = json.loads(body)
-        self.assertEqual(set(r), {"symbols", "desk", "on", "direction"})
+        self.assertEqual(set(r), {"symbols", "desk", "on", "direction", "radar"})
+        self.assertIsNone(r["radar"])                                                  # V72 : le radar ne lit que les données réelles
         self.assertEqual(r["direction"], "both")                                       # par defaut : achats et ventes (V13.1)
         code, body, _ = self.get("/api/history")
         self.assertEqual(code, 200)
         h = json.loads(body)
-        self.assertTrue({"trades", "stats", "week", "readings", "direction", "since", "bias", "opposite"} <= set(h))
-        self.assertEqual(h["opposite"], "hedge")                                       # V25.2 : idee dans l'autre sens envoyee en couverture
-        self.assertEqual(set(r["desk"]), {"week", "waiting", "stats", "trades", "bias", "outbox"})      # V68 : messages Telegram en attente
-        self.assertEqual(r["desk"]["week"]["cap"], 5)
+        self.assertTrue({"trades", "stats", "pace", "readings", "direction", "since", "bias"} <= set(h))
+        self.assertEqual(set(r["desk"]), {"pace", "waiting", "stats", "trades", "bias", "outbox"})      # V68 : messages Telegram en attente ; V72 : rythme sur 30 jours
+        self.assertEqual((r["desk"]["pace"]["cap"], r["desk"]["pace"]["days"]), (5, 30))
         sg = r["symbols"]["BTCUSDT"]
-        states = {"sent", "alert", "alertmode", "filtered", "warming", "blocked", "next", "unknown"}
-        for i in sg.get("ideas", []):                                                  # V25.3 : chaque configuration dit si elle est partie, sinon pourquoi
+        states = {"sent", "alert", "missed", "wait", "next"}
+        for i in sg.get("ideas", []):                                                  # V25.3 : chaque idée dit si elle est partie, sinon pourquoi
             self.assertIn(i["send"]["state"], states)
         lec = json.loads(self.get("/api/lecture?symbol=BTCUSDT")[1])
         self.assertIn("ideaSend", lec)
-        self.assertTrue(sg["ready"])
-        for k in ("ideas", "rejected", "minScore", "maxWeek", "status", "tfs", "validated", "table", "recent", "warm"):      # V32
+        for k in ("ready", "on", "why", "strategy", "facts", "ideas", "leverage", "covered"):                    # V72 : le radar ne lit que les données réelles, et le dit
             self.assertIn(k, sg)
+        self.assertEqual((sg["ready"], sg["strategy"], sg["why"]), (False, "swing", "le radar des idées ne lit que les données réelles"))
         self.assertEqual(self.get("/api/signals?symbol=XXX")[0], 404)
         self.assertEqual(list(json.loads(self.get("/api/signals")[1])["symbols"]), ["BTCUSDT"])
-        code, res = self.post("/api/settings", {"signalMinScore": 72, "signalMaxWeek": 2, "signalLeverage": 5, "signalOn": True})
+        code, res = self.post("/api/settings", {"signalDirection": "long", "signalLeverage": 5, "signalOn": True})
         self.assertEqual(code, 200, res)
-        self.assertEqual((res["signalMinScore"], res["signalMaxWeek"], res["signalLeverage"], res["signalOn"]), (72.0, 2, 5.0, True))
-        self.assertEqual(self.app.cfg.signal_max_week, 2)
-        self.assertEqual(self.app.desk.week(NOW)["cap"], 2)
-        self.assertIn("TERMINAL_SIGNAL_MAX_WEEK=2", self.env.read_text())
-        self.post("/api/settings", {"signalMinScore": 60, "signalMaxWeek": 5, "signalLeverage": 10})        # valeurs par defaut
+        self.assertEqual((res["signalDirection"], res["signalLeverage"], res["signalOn"]), ("long", 5.0, True))
+        self.assertEqual((self.app.cfg.signal_direction, self.app.desk.cfg.signal_direction), ("long", "long"))
+        self.assertIn("TERMINAL_SIGNAL_DIRECTION=long", self.env.read_text())
+        self.post("/api/settings", {"signalDirection": "both", "signalLeverage": 10})                             # valeurs par defaut
 
-    def test_per_pair_cap_setting(self):
-        code, res = self.post("/api/settings", {"signalMaxPerSymbol": 2})
+    def test_settings_of_the_old_rule_are_gone(self):
+        """V72 : note minimale, places par semaine, filtre de tendance… n'existent plus : la règle mesurée ne se règle pas. Un ancien .env reste lisible."""
+        s = json.loads(self.get("/api/settings")[1])
+        for k in ("signalMinScore", "signalMaxWeek", "signalMaxPerSymbol", "signalMinStruct", "signalValidHours", "signalOpposite", "signalTrendGate"):
+            self.assertNotIn(k, s)
+        code, res = self.post("/api/settings", {"signalMaxWeek": 2})                                               # une page restée ouverte ne casse rien
         self.assertEqual(code, 200, res)
-        self.assertEqual(res["signalMaxPerSymbol"], 2)
-        self.assertEqual(self.app.cfg.signal_max_per_symbol, 2)
-        self.assertIn("TERMINAL_SIGNAL_MAX_PER_SYMBOL=2", self.env.read_text())
-        self.post("/api/settings", {"signalMaxPerSymbol": 3})
-
-    def test_trend_gate_setting_and_signal_fields(self):
-        code, res = self.post("/api/settings", {"signalTrendGate": False})
-        self.assertEqual(code, 200, res)
-        self.assertFalse(res["signalTrendGate"])
-        self.assertFalse(self.app.cfg.signal_trend_gate)
-        self.assertIn("TERMINAL_SIGNAL_TREND_GATE=0", self.env.read_text())
-        code, res = self.post("/api/settings", {"signalTrendGate": True})
-        self.assertTrue(res["signalTrendGate"])
-        sg = json.loads(self.get("/api/signals?symbol=BTCUSDT")[1])["symbols"]["BTCUSDT"]
-        self.assertEqual(sg["strategy"], "divergences")                             # V32 : la tendance de fond ne filtre plus les idees
-        self.assertEqual(len(sg["table"]), 8)
-        for i in sg["ideas"]:
-            self.assertIn("state", i)
-            self.assertEqual(i["eligible"], sg["status"][i["tf"]]["send"], "une unite de temps rejetee par la mesure n'envoie jamais d'idee")
+        self.assertNotIn("SIGNAL_MAX_WEEK", self.env.read_text())
+        from config import load_config
+        with tempfile.TemporaryDirectory() as tmp:
+            env = Path(tmp) / ".env"
+            env.write_text("TERMINAL_SIGNAL_MAX_WEEK=3\nTERMINAL_SIGNAL_MIN_SCORE=70\nTERMINAL_SIGNAL_OPPOSITE=never\nTERMINAL_SIGNAL_DIRECTION=long\n", encoding="utf-8")
+            c = load_config(env)
+        self.assertEqual((c.signal_direction, hasattr(c, "signal_max_week"), hasattr(c, "signal_opposite")), ("long", False, False))
 
     def test_backtest_endpoint(self):
         code, body, _ = self.get("/api/backtest")
@@ -687,48 +677,14 @@ class ServerTests(unittest.TestCase):
         sol = json.loads(self.get("/api/strategy?symbol=SOLUSDT")[1])
         if sol.get("ready"):
             self.assertTrue(sol["report"]["proxy"])
-        self.assertEqual(self.app.cfg.signal_max_week, 5)
         code, res = self.post("/api/settings", {"signalOn": False})
         self.assertFalse(res["signalOn"])
-        self.assertFalse(json.loads(self.get("/api/signals?symbol=BTCUSDT")[1])["symbols"]["BTCUSDT"]["ready"])
+        self.assertFalse(json.loads(self.get("/api/signals?symbol=BTCUSDT")[1])["symbols"]["BTCUSDT"]["on"])
         self.post("/api/settings", {"signalOn": True})
 
-    def test_influencers_settings_endpoint_and_token_never_leaks(self):
-        from tests.test_social import FakeX
-        x = HTTPServer(("127.0.0.1", 0), FakeX)
-        threading.Thread(target=x.serve_forever, daemon=True).start()
-        try:
-            off = json.loads(self.get("/api/influencers?symbol=BTCUSDT&side=long")[1])
-            self.assertEqual(off, {"on": False, "configured": False})
-            self.assertFalse(self.app.settings()["x"]["configured"])
-            self.env.write_text(self.env.read_text() + f"TERMINAL_X_API_BASE=http://127.0.0.1:{x.server_address[1]}\n")
-            tok = "good-secret-1234567"
-            code, res = self.post("/api/settings", {"xToken": tok, "xAccounts": "@alice, bob, bad-handle", "xPosts": 5, "xOn": True})
-            self.assertEqual(code, 200, res)
-            self.assertEqual(res["x"], {"on": True, "configured": True, "tokenHint": "...4567", "accounts": ["alice", "bob"], "posts": 5})
-            self.assertNotIn(tok, json.dumps(res))
-            self.assertNotIn(tok, self.get("/api/config")[1].decode())
-            self.assertNotIn(tok, self.get("/api/settings")[1].decode())
-            self.assertIn(f"TERMINAL_X_BEARER_TOKEN={tok}", self.env.read_text())
-            on = json.loads(self.get("/api/influencers?symbol=BTCUSDT&side=short")[1])
-            self.assertTrue(on["on"])
-            self.assertEqual([a["handle"] for a in on["accounts"]], ["alice", "bob"])
-            self.assertEqual(set(on["summary"]), {"agree", "disagree", "neutral", "none", "total", "errors"})
-            self.assertTrue(self.post("/api/test/x", {})[1]["ok"])
-            self.assertFalse(self.post("/api/test/x", {"token": "bad"})[1]["ok"])
-            self.assertEqual(self.get("/api/influencers?symbol=XXX&side=long")[0], 404)
-            self.assertEqual(self.get("/api/influencers?symbol=BTCUSDT&side=up")[0], 400)
-            self.assertEqual(self.post("/api/test/x", {}, token=False)[0], 403)              # sans jeton de session
-            self.assertEqual(self.post("/api/settings", {"xToken": "a b"})[0], 400)
-        finally:
-            self.post("/api/settings", {"xClearToken": True, "xAccounts": "", "xOn": False})
-            self.assertFalse(self.app.settings()["x"]["configured"])
-            x.shutdown()
-            x.server_close()
-
-    def test_overview_has_ideas_and_week(self):
+    def test_overview_has_ideas_and_pace(self):
         o = json.loads(self.get("/api/overview")[1])
-        for k in ("week", "tradeStats", "openTrades"):
+        for k in ("pace", "tradeStats", "openTrades"):
             self.assertIn(k, o)
         self.assertIn("idea", o["symbols"][0])
 

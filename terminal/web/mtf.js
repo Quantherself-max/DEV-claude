@@ -67,8 +67,9 @@ const MTF = (() => {
       const sym = this.symbol(), tf = this.tf;
       if (!sym) return;
       let d;
-      try { d = await LT.api(`/api/mtf?symbol=${sym}&tf=${tf}`); } catch (e) { this.host.querySelector('.mfacts').textContent = 'indisponible : ' + e.message; return; }
-      if (sym !== this.symbol() || tf !== this.tf || !d.ready) return;
+      try { d = await LT.once('mtf' + (this.sym || this.idx), sym + '|' + tf, `/api/mtf?symbol=${sym}&tf=${tf}`); }
+      catch (e) { if (!LT.quiet(e) && !this.dead) this.host.querySelector('.mfacts').textContent = 'indisponible : ' + e.message; return; }
+      if (this.dead || sym !== this.symbol() || tf !== this.tf || !d.ready) return;           // V72 : réponse arrivée après la fermeture de ce graphique (autre vue, moins de graphiques)
       const first = !this.data;
       this.data = d;
       const live = this.bars.length ? this.bars[this.bars.length - 1] : null;
@@ -127,7 +128,7 @@ const MTF = (() => {
       const ref = d.vwapD || d.vwapW, refName = d.vwapD ? 'VWAP du jour' : 'VWAP de la semaine';    // en 1 jour, la VWAP du jour n'a pas de sens
       let vw = null; if (ref) for (let i = ref.length - 1; i >= 0; i--) if (ref[i] != null) { vw = ref[i]; break; }
       const f = {chg: (last.close / last.open - 1) * 100, ma: m20 == null || m50 == null ? 0 : last.close > m20 && last.close > m50 ? 1 : last.close < m20 && last.close < m50 ? -1 : 0,
-        vwap: vw == null ? 0 : last.close > vw ? 1 : -1, poc: d.session && d.session.poc ? (last.close > d.session.poc ? 1 : -1) : 0};
+        vwap: vw == null ? 0 : last.close > vw ? 1 : -1, poc: ((d.profiles || {}).D || {}).poc ? (last.close > d.profiles.D.poc ? 1 : -1) : 0};
       const el = this.host.querySelector('.mfacts'), tg = (v, l, yes, no, mid) => `<span class="tg ${v > 0 ? 'up' : v < 0 ? 'dn' : ''}" data-help="${esc(v > 0 ? yes : v < 0 ? no : mid)}">${v > 0 ? '▲ ' : v < 0 ? '▼ ' : ''}${l}</span>`;
       el.innerHTML = `<b class="${f.chg >= 0 ? 'up' : 'dn'}">${pct(f.chg)}</b>` + tg(f.ma, f.ma ? 'Tendance' : 'Sans tendance', 'Le prix est au-dessus de sa moyenne des 20 et des 50 dernières bougies.', 'Le prix est en dessous de sa moyenne des 20 et des 50 dernières bougies.', 'Le prix est entre ses moyennes des 20 et des 50 dernières bougies.') +
         (f.vwap ? tg(f.vwap, d.vwapD ? 'Prix moyen du jour' : 'Prix moyen de la semaine', `Le prix est au-dessus du prix moyen payé (${refName}).`, `Le prix est en dessous du prix moyen payé (${refName}).`, '') : '');
@@ -144,7 +145,7 @@ const MTF = (() => {
       const t = this.th(), o = LT.st.mainOpts, d = this.data;
       if (!d) return;
       const plotW = this.chart.timeScale().width(), kinds = Panel.profKinds(o).filter(k => ['D', 'W', 'M'].includes(k)), W = Math.round(this.profW(plotW) * (kinds.length > 1 ? 0.8 : 1));
-      const r = kinds.length ? Panel.drawProfiles(ctx, this.series, d.profiles || {D: d.session}, kinds, plotW - 1, W, h, t, true) : {used: 0, cols: []};
+      const r = kinds.length ? Panel.drawProfiles(ctx, this.series, d.profiles || {}, kinds, plotW - 1, W, h, t, true) : {used: 0, cols: []};
       const dc = r.cols.find(c => c.k === 'D');
       if (dc) {
         ctx.font = `500 10.5px ${t.font}`; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
@@ -158,7 +159,7 @@ const MTF = (() => {
       const ts = this.chart.timeScale();
       const xOf = ms => { const bt = LT.barStart(Math.floor(ms / 1000), this.tf), x = ts.timeToCoordinate(bt); return x != null ? x : (this.bars.length && bt < this.bars[0].time ? 0 : null); };
       Panel.drawTpo(ctx, this.series, xOf, d.tpo, Panel.tpoKinds(o), plotW - (r.cols.length ? r.used + 22 : 0) - 4, h, t, true);
-      if (o.absorb && d.absorb) Panel.absMarks(ctx, this.series, xOf, Panel.absShown(d.absorb, LT.st), plotW - (r.cols.length ? r.used + 22 : 0) - 4, h, t, true);   // V21
+      if (o.absorb && d.absorb) Carnet.mini(ctx, this.series, xOf, d.absorb, plotW - (r.cols.length ? r.used + 22 : 0) - 4, h);   // V21, V72
       const bot = h - this.chart.timeScale().height(), A = this.marks.map(k => ({...k})).concat((d.levels || []).filter(l => plotW > 480 || /veille/.test(l.name)).map(l => ({p: l.price, t: cap(l.name), c: '#7c879d'})))      // V69
         .map(k => ({...k, y: this.series.priceToCoordinate(k.p)})).filter(k => k.y != null && k.y > 2 && k.y < bot - 2);
       if (A.length) VIZ.pills(ctx, VIZ.spread(A, 19, 2, bot - 2), plotW - (r.cols.length ? r.used + 30 : 0) - 5, '600 11px ' + t.font);
@@ -173,7 +174,7 @@ const MTF = (() => {
       const txt = 'clôture dans ' + LT.leftTxt(left);
       if (txt !== this.cdKey) { this.cdKey = txt; this.host.querySelector('.mcd').textContent = txt; }
     }
-    destroy() { this.chart.remove(); this.host.remove(); }
+    destroy() { this.dead = true; this.chart.remove(); this.host.remove(); }
   }
 
   // reticule synchronise : l'instant survole devient, sur chaque autre graphique, la bougie de son unite qui le contient

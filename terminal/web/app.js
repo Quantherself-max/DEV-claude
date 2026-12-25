@@ -52,7 +52,7 @@ function oppOf(b, side) {
 const usdFmt = v => v >= 1e9 ? (v / 1e9).toFixed(2).replace('.', ',') + ' Md$' : v >= 1e6 ? (v / 1e6).toFixed(1).replace('.', ',') + ' M$' : Math.round(v / 1e3) + ' k$';
 const ageFmt = ms => { const h = ms / 3.6e6; return h < 1 ? Math.round(ms / 6e4) + ' min' : h < 48 ? Math.round(h) + ' h' : Math.round(h / 24) + ' j'; };
 const timeFr = ms => new Date(ms).toLocaleString('fr-FR', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'});
-const PER = {d: '#d28e05', w: '#00a888', m: '#338ced', y: '#e24d8b'};         // une couleur par période (jour, semaine, mois, année)
+const PER = {d: '#d28e05', w: '#00a888', m: '#338ced', q: '#8fa832', y: '#e24d8b'};         // une couleur par période (jour, semaine, mois, trimestre, année)
 const PN = {d:'du jour', w:'de la semaine', m:'du mois', y:"de l'année"};
 
 const periodOf = g => { const m = /^[pP]?([dwmyDWMY])/.exec(g); return m ? m[1].toLowerCase() : 'd'; };
@@ -86,24 +86,45 @@ const st = {logs: {}, hold: false, symbol: null, tf: '1h', data: null, mode: 'es
   liqOpts: {hours: 168, pools: true, sweeps: true, real: true, profile: true},
   vpOpts: {vD: true, vW: true, vM: false, vY: false, bands: false, avwap: true, profiles: true, range: false},
   layout: 'main', prevLayout: null, sideOpen: true, ws: {}, instTab: null, minGrade: 9, heatEx: ['binance', 'okx', 'bybit', 'coinbase'], bookHeat: null, liqMap: null, ind: null,
-  page: 'desk', sub: '', planOn: true, planKey: null, plans: [], planHide: [], planShow: [], planSig: '', sig: null,
-  theme: 'nuit', mainOpts: {sess: true, sessW: false, sessM: false, sessQ: false, sessPM: false, sessY: false, sessPY: false, sessA: false, vpDelta: 'side', nodes: true, dpoc: true, npoc: true, tpoM: true, tpoW: true, tpoD: true, tpo4: false, tpo1: false, vwap: true, dom: false, big: true, bigMin: 2, bigLabels: 'top', absorb: true, absorbMode: 'fortes', gex: true, gexScope: 'all', gexSrc: 'all', gexLevels: 'ess', gexZones: false, gexBars: 'net', optf: false, optc: false, optb: false, optMode: 'bars', optbMin: 250000, sizes: false, sizeMkt: 'both', sizeGroups: '3', sizeReset: 'all', sizeScale: 'own',
-    vwapW: false, vwapM: false, vwapY: false, avwap: false, vol: true, heat: false, liqmap: false, oi: false, fund: false, fundMode: '8h', delta: false, dspot: false, cvd: false, liq: false, deltaThr: false, deltaCvd: true, cvdMode: 'both', cvdReset: 'all', deltaUnit: 'coin', oiMode: 'candles', oiColor: 'dir', zones: true}, flow: null,
+  page: 'desk', sub: '', planOn: true, plans: [], planHide: [], planShow: [], planSig: '', sig: null,
+  theme: 'nuit', mainOpts: {sess: true, sessW: false, sessM: false, sessQ: false, sessPM: false, sessY: false, sessPY: false, sessA: false, vpDelta: 'side', nodes: true, dpoc: true, npoc: true, tpoM: true, tpoW: true, tpoD: true, tpo4: false, tpo1: false, vwapk: true, vwapSel: 'top', vwap: false, walls: true, dom: false, big: true, bigMin: 2, bigLabels: 'top', absorb: true, absorbMode: 'fortes', gex: true, gexScope: 'all', gexSrc: 'all', gexLevels: 'ess', gexZones: false, gexBars: 'net', optf: false, optc: false, optb: false, optMode: 'bars', optbMin: 250000, sizes: false, sizeMkt: 'both', sizeGroups: '3', sizeReset: 'all', sizeScale: 'own',
+    vwapW: false, vwapM: false, vwapQ: false, vwapY: false, avwap: false, vol: true, heat: false, liqmap: false, oi: false, fund: false, fundMode: '8h', delta: false, dspot: false, cvd: false, liq: false, deltaThr: false, deltaCvd: true, cvdMode: 'both', cvdReset: 'all', deltaUnit: 'coin', oiMode: 'candles', oiColor: 'dir', zones: true}, flow: null, walls: null,
   mtf: {n: 4, tfs: ['5m', '15m', '1h', '4h', '1d']}, tpoKinds: {M: true, W: true, D: true, '4h': false, '1h': false},
   tpoOpts: {mode: 'auto', fine: false, vol: true, comp: true, naked: true, ib: true, expand: false,
     kind: 'D', rv7: true, rv30: true, rv90: false, rv180: false, rv365: false, va: true, oc: true, poc: 'naked', hl: true},   // V59 : vue TPO comme TradingView (une séance, VWAP glissants)
   gexView: {scope: 'all', src: 'all', range: 10, bars: 'net', total: false},   // V40 : vue Gamma ; V69 : courbe du total en option
   tpoGroups: {}, utabs: [], tabOrder: [], tabHide: []};                                         // V35 : tes onglets de graphiques (nom, éléments, unité de temps)                                                    // V34 : séances TPO fusionnées et profils dépliés, par paire et type de séance
-async function api(path, body, timeoutMs) {
+async function api(path, body, timeoutMs, stop) {
   const opt = body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Terminal-Token': st.cfg ? st.cfg.csrf : ''}, body: JSON.stringify(body)};
   let tm = null;
-  if (timeoutMs && typeof AbortController !== 'undefined') { const ac = new AbortController(); opt.signal = ac.signal; tm = setTimeout(() => ac.abort(), timeoutMs); }   // V49
+  if (stop) opt.signal = stop;
+  else if (timeoutMs && typeof AbortController !== 'undefined') { const ac = new AbortController(); opt.signal = ac.signal; tm = setTimeout(() => ac.abort(), timeoutMs); }   // V49
   let r;
   try { r = await fetch(path, opt); } finally { if (tm) clearTimeout(tm); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
   return j;
 }
+// V72 : une seule lecture en route par sujet. Le navigateur n'en mène que six à la fois : en changeant vite de paire ou d'unité de temps, les
+// anciennes faisaient attendre les bougies qu'on vient de choisir. La lecture d'une autre paire ou d'une autre unité (« key ») est donc
+// abandonnée ; la même, encore en route, n'est pas envoyée deux fois : tous attendent la même réponse (une minute au plus, au cas où elle s'est perdue).
+const going = {}, quiet = e => !!e && e.name === 'AbortError';           // quiet : lecture abandonnée, pas une panne
+function slot(what, key, again) {
+  const old = going[what];
+  if (old && old.key === key && !again && Math.abs(Date.now() - old.at) < 60000) return null;
+  if (old && old.ac) old.ac.abort();
+  return going[what] = {key, at: Date.now(), ac: typeof AbortController !== 'undefined' ? new AbortController() : null, end() { if (going[what] === this) delete going[what]; }};
+}
+function once(what, key, path, again) {
+  const me = slot(what, key, again);
+  if (me) me.p = api(path, undefined, 0, me.ac && me.ac.signal).finally(() => me.end());
+  return going[what].p;
+}
+// V72 : les bougies d'abord. Après un changement, le reste (VWAP, profils, analyse, idées) n'est demandé qu'une fois les bougies arrivées, ou au
+// bout de trois secondes si elles tardent. Avant, tout partait ensemble et les bougies attendaient leur tour.
+let afterT = null, afterFn = null;
+function afterBars(fn) { afterFn = fn; clearTimeout(afterT); afterT = setTimeout(barsIn, 3000); }
+function barsIn() { const f = afterFn; clearTimeout(afterT); afterFn = null; if (f) f(); }
 
 // ---------- etat partage, aides de dessin, panneaux ----------
 const TF_SEC = {'1m': 60, '3m': 180, '5m': 300, '15m': 900, '1h': 3600, '4h': 14400, '1d': 86400, '1w': 604800, '1M': 2678400};   // V36 : 1M = 31 jours au plus
@@ -267,8 +288,10 @@ function loadPrefs() {
   } catch (e) { /* preferences illisibles : valeurs par defaut */ }
 }
 function syncAllTools() { panels.forEach(p => p.syncTools()); }
-const needsSeries = () => needs('vp') || (needs('main') && ['vwap', 'vwapW', 'vwapM', 'vwapY', 'avwap', 'vwapb'].some(k => st.mainOpts[k]));
-function refreshAll() { panels.forEach(p => { p.stamp = ''; p.rebuildLines(); }); st.version++; if (needs('liq')) { pollHeat(); pollLiqs(); } if (needsSeries()) pollVP(); pollXProf(); pollSpotProf(); }
+const needsSeries = () => needs('vp') || (needs('main') && ['vwapk', 'vwap', 'vwapW', 'vwapM', 'vwapQ', 'vwapY', 'avwap', 'vwapb'].some(k => st.mainOpts[k]));
+function redraw() { panels.forEach(p => { p.stamp = ''; p.rebuildLines(); }); st.version++; }
+function pollRest() { if (needs('liq')) { pollHeat(); pollLiqs(); } if (needsSeries()) pollVP(); pollXProf(); pollSpotProf(); }
+function refreshAll() { redraw(); if (!afterFn) pollRest(); }             // V72 : les bougies sont encore attendues : le reste suivra
 function syncRange() {
   const first = panels.find(p => p.visible()); if (!first) return;
   const r = first.chart.timeScale().getVisibleLogicalRange(); if (!r) return;
@@ -482,7 +505,7 @@ function banner(kind, html) {
   b.className = kind; b.hidden = false;
   if (b.innerHTML !== html) b.innerHTML = html;
 }
-const NEED_API = 71;                                                   // niveau d'interface attendu du programme (server.py, API_LEVEL) : le détail par version est dans README.md
+const NEED_API = 72;                                                   // niveau d'interface attendu du programme (server.py, API_LEVEL) : le détail par version est dans README.md
 const LAUNCHER = /Mac/.test(navigator.platform || navigator.userAgent) ? 'Lancer-Terminal-Mac.command' : 'Lancer-Terminal-Windows.bat';
 const serverOld = () => !!st.cfg && !(st.cfg.api >= NEED_API);
 function updateBanner(d) {
@@ -548,6 +571,7 @@ function apply(d) {
   pushBars(d); header(d); panels.forEach(p => p.rebuildLines());
   if (hasMod('Rail')) Rail.onData(d);
   Desk.renderLegend(); Desk.renderTabs();
+  if (needsSeries() && Vwaps.ask(st).join() !== st.vwAsk) pollVP();       // V72 : les VWAP à tracer ont changé (premier état, nouvelle semaine, nouveau mois…)
   st.version++;
 }
 // V46 : recolle les dernières bougies reçues à l'historique déjà affiché ; null s'il manque des bougies entre les deux. V70 : plus rien n'est
@@ -561,17 +585,17 @@ function mergeTail(prev, tail) {
   return prev.slice(0, i).concat(tail);
 }
 let timer = null;
-async function poll() {
+async function poll(again) {                                        // again : un réglage vient de changer, la lecture en route ne le connaît pas
   clearTimeout(timer);
   timer = setTimeout(poll, 2000);
   let d;
+  // V46 : la page dit quelle version elle affiche déjà (« v ») : rien de neuf -> réponse de quelques octets ; du neuf -> seules les
+  // dernières bougies reviennent, le reste est gardé ici. Avant : 310 Ko recalculés, renvoyés et redessinés toutes les 2 secondes.
+  const mo = st.mainOpts || {}, reqKey = [st.symbol, st.tf, mo.gexScope || 'all', mo.gexSrc || 'all'].join('|');
+  const have = st.data && st.data.v && st.stateKey === reqKey ? st.data : null, prev = have, me = slot('state', reqKey, again);
+  if (!me) return;                                                 // V72 : la même lecture est encore en route
   try {
-    // V46 : la page dit quelle version elle affiche déjà (« v ») : rien de neuf -> réponse de quelques octets ; du neuf -> seules les
-    // dernières bougies reviennent, le reste est gardé ici. Avant : 310 Ko recalculés, renvoyés et redessinés toutes les 2 secondes.
-    const mo = st.mainOpts || {}, key = [st.symbol, st.tf, mo.gexScope || 'all', mo.gexSrc || 'all'].join('|');
-    const have = st.data && st.data.v && st.stateKey === key ? st.data : null;
-    var reqKey = key, prev = have;
-    const r = await fetch(`/api/state?symbol=${st.symbol}&tf=${st.tf}&gexScope=${mo.gexScope || 'all'}&gexSrc=${mo.gexSrc || 'all'}${have ? '&v=' + have.v : ''}`);
+    const r = await fetch(`/api/state?symbol=${st.symbol}&tf=${st.tf}&gexScope=${mo.gexScope || 'all'}&gexSrc=${mo.gexSrc || 'all'}${have ? '&v=' + have.v : ''}`, me.ac ? {signal: me.ac.signal} : {});
     const boot = r.headers.get('X-Terminal-Boot');                 // le terminal a redemarre (mise a jour installee) : on recharge la page
     if (boot && st.boot && boot !== st.boot) { location.reload(); return; }
     if (boot) st.boot = boot;
@@ -580,7 +604,10 @@ async function poll() {
     const m2 = st.mainOpts || {};                                  // V70 : on a changé de paire ou d'unité de temps pendant la demande : cette réponse n'est plus la bonne
     if (reqKey !== [st.symbol, st.tf, m2.gexScope || 'all', m2.gexSrc || 'all'].join('|')) return;
   }
-  catch (e) { $('#status').textContent = 'terminal injoignable : redémarrage en cours, ou la fenêtre du programme est fermée'; $('#status').className = 'bad'; return; }
+  catch (e) {
+    if (quiet(e)) return;                                          // V72 : on est passé à une autre paire ou à une autre unité de temps
+    $('#status').textContent = 'terminal injoignable : redémarrage en cours, ou la fenêtre du programme est fermée'; $('#status').className = 'bad'; return;
+  } finally { me.end(); }
   try {
     if (d.same) {                                                  // rien de neuf : on ne recalcule ni ne redessine rien
       if (st.data && st.stateKey === reqKey) { st.data.error = d.error; if (d.now) st.clockOff = d.now - Date.now(); header(st.data); }
@@ -591,7 +618,7 @@ async function poll() {
       if (!full) { st.stateKey = null; clearTimeout(timer); timer = setTimeout(poll, 50); return; }      // trou : on redemande tout
       d.candles = full; delete d.tail;
     }
-    if (d.ready) { st.stateKey = reqKey; apply(d); }
+    if (d.ready) { st.stateKey = reqKey; apply(d); barsIn(); }
     else {
       const err = d.error && d.error !== 'chargement des donnees...';
       $('#status').textContent = err ? 'erreur' : 'chargement des données...';
@@ -609,13 +636,14 @@ function setTf(tf, aimed) {
   st.tf = tf; Desk.rememberTf(tf);
   document.querySelectorAll('#tfs button').forEach(x => x.classList.toggle('on', x.dataset.tf === tf));
   if (!changed) return;
-  st.sel = null; st.data = null; st.series = null; st.vpd = null; st.bookHeat = null; st.liqMap = null; st.ind = null; document.body.classList.add('swap'); poll(); refreshAll();
+  savePrefs();                                                           // V72 : retenue tout de suite (avant : la page rouverte revenait à l'ancienne unité si rien d'autre n'avait bougé)
+  st.sel = null; st.data = null; st.series = null; st.vpd = null; st.bookHeat = null; st.liqMap = null; st.ind = null; document.body.classList.add('swap'); poll(); afterBars(pollRest); redraw();
 }
 function resetSymbolData() {
   Passe.drop();
   document.body.classList.add('swap');                                   // V69 : l'ancien graphique s'efface en attendant les bougies de la nouvelle paire
   st.flow = null;
-  st.sel = null; st.data = null; st.heat = null; st.liqs = null; st.an = null; st.series = null; st.vpd = null; st.key = null; st.sig = null; st.planKey = null; st.planSig = ''; st.plans = [];
+  st.sel = null; st.data = null; st.heat = null; st.liqs = null; st.an = null; st.series = null; st.vpd = null; st.key = null; st.sig = null; st.planSig = ''; st.plans = [];
   st.bookHeat = null; st.liqMap = null; st.ind = null;
 }
 function buildControls(cfg) {
@@ -626,7 +654,7 @@ function buildControls(cfg) {
   const sel = $('#symbol'); sel.innerHTML = cfg.symbols.map(s => `<option${s === st.symbol ? ' selected' : ''}>${s}</option>`).join('');
   sel.onchange = () => {
     st.symbol = sel.value; st.instTab = st.symbol; st.layout = Desk.wsOf(st.symbol).layout || 'main';      // V28 : chaque instrument garde sa vue
-    resetSymbolData(); Desk.apply(); applyLayout(); liveConnect(); cbConnect(); poll(); pollAnalysis(); refreshAll(); pollPrices(); pollSignals(); MTF.refresh(); TPO.refresh();
+    resetSymbolData(); Desk.apply(); poll(); afterBars(() => { pollRest(); pollAnalysis(); pollSignals(); }); applyLayout(); redraw(); liveConnect(); cbConnect(); MTF.refresh(); TPO.refresh();
     if (st.page === 'quant' && hasMod('QUANTV')) QUANTV.refresh();
     if (window.Controle) Controle.onSymbol();
   };
@@ -634,7 +662,7 @@ function buildControls(cfg) {
   st.instTab = st.symbol;
   Desk.tidy69();
   st.layout = Desk.wsOf(st.symbol).layout || 'main';
-  const vt = Desk.isView(st.layout) ? Desk.curSet().tf : null;                    // la vue reprend son unité de temps
+  const vt = Desk.viewTf();                                                      // la vue reprend son unité de temps
   if (vt && cfg.tfs.includes(vt)) st.tf = vt;
   Desk.renderTabs();
   const box = $('#tfs');
@@ -746,7 +774,7 @@ async function pollHeat() {
   if (!needs('liq')) return;
   heatTimer = setTimeout(pollHeat, 45000);
   try {
-    const sym = st.symbol, h = await api(`/api/heat?symbol=${sym}&hours=${st.liqOpts.hours}`);
+    const sym = st.symbol, h = await once('heat', sym + '|' + st.liqOpts.hours, `/api/heat?symbol=${sym}&hours=${st.liqOpts.hours}`);
     if (sym !== st.symbol || !h.ready) return;
     const dec = b64 => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
     h.L = dec(h.long); h.S = dec(h.short); h.img = buildHeatImage(h);
@@ -757,18 +785,26 @@ async function pollLiqs() {
   clearTimeout(liqTimer);
   if (!needs('liq')) return;
   liqTimer = setTimeout(pollLiqs, 8000);
-  try { const sym = st.symbol, r = await api(`/api/liqs?symbol=${sym}&hours=24`); if (sym === st.symbol) { st.liqs = r; st.version++; } } catch (e) { /* rien */ }
+  try { const sym = st.symbol, r = await once('liqs', sym, `/api/liqs?symbol=${sym}&hours=24`); if (sym === st.symbol) { st.liqs = r; st.version++; } } catch (e) { /* rien */ }
 }
-async function pollVP() {
+// V72 : seules les courbes dessinées sont demandées : D, W, M, Q, Y (VWAP des périodes) et A (VWAP ancrés) selon les éléments affichés, plus les
+// VWAP importants (« bands »). Avant : toutes, à chaque changement, soit 290 Ko dont rien n'était dessiné.
+function curveKinds() {
+  const o = st.mainOpts, g = st.vpOpts, main = needs('main'), grid = needs('vp');
+  return ['D', 'W', 'M', 'Q', 'Y'].filter(k => (main && o[Vwaps.SOLO[k]]) || (grid && g['v' + k])).concat((main && o.avwap) || (grid && g.avwap) ? ['A'] : []);
+}
+async function pollVP(again) {
   clearTimeout(vpTimer);
   if (!needsSeries()) return;
   vpTimer = setTimeout(pollVP, 20000);
   try {
-    const sym = st.symbol, tf = st.tf, bands = st.mainOpts.vwapb ? (st.mainOpts.vbK || []).join(',') : '';      // V61 : VWAP ancrés avec bandes demandés
-    const sk = sym + '|' + tf + '|' + bands, hv = st.series && st.series.v && st.seriesKey === sk ? '&v=' + st.series.v : '';   // V46 : courbes inchangées -> réponse vide
-    const [S, V] = await Promise.all([api(`/api/series?symbol=${sym}&tf=${tf}${hv}${bands ? '&bands=' + bands : ''}`), api(`/api/vp?symbol=${sym}&tf=${tf}`)]);
+    const sym = st.symbol, tf = st.tf, want = Vwaps.ask(st), bands = [...new Set([...(st.mainOpts.vwapb ? st.mainOpts.vbK || [] : []), ...want])].join(',');      // V61 : VWAP ancrés avec bandes demandés ; V72 : et les VWAP importants
+    st.vwAsk = want.join();
+    const only = curveKinds().join(','), sk = [sym, tf, bands, only].join('|'), hv = st.series && st.series.v && st.seriesKey === sk ? '&v=' + st.series.v : '';   // V46 : courbes inchangées -> réponse vide
+    const [S, V] = await Promise.all([bands || only ? once('series', sk, `/api/series?symbol=${sym}&tf=${tf}${hv}${bands ? '&bands=' + bands : ''}&only=${only || '-'}`, again) : null,
+      once('vp', sym + '|' + tf, `/api/vp?symbol=${sym}&tf=${tf}`, again)]);
     if (sym !== st.symbol || tf !== st.tf) return;
-    if (!S.same) { S.stampN = ++st.serN; st.series = S; st.seriesKey = sk; }
+    if (S && !S.same) { S.stampN = ++st.serN; st.series = S; st.seriesKey = sk; Desk.vwapStatus(); }
     st.vpd = V;
     if (V.ready && !V.profiles.find(p => p.id === st.vpFocus)) st.vpFocus = V.profiles[0] ? V.profiles[0].id : null;
     st.version++;
@@ -781,7 +817,7 @@ const specText = s => s.kind === 'auto' ? 'Automatique, selon l\'unité de temps
   ({day: ['Aujourd\'hui', 'Veille'], week: ['Semaine en cours', 'Semaine dernière'], month: ['Mois en cours', 'Mois dernier'], quarter: ['Trimestre en cours', 'Trimestre dernier'], year: ['Année en cours', 'Année dernière']}[s.period] || [s.period, s.period])[s.back ? 1 : 0] + (s.back > 1 ? ` (−${s.back})` : '');
 const VP_CHOICES = [{kind: 'auto'}, ...[7, 30, 90, 180, 365, 730, 1460, 2920].map(days => ({kind: 'rolling', days})), {kind: 'since', date: '2010-07-17'}, ...[['week', 0], ['week', 1], ['month', 0], ['month', 1], ['quarter', 0], ['year', 0], ['year', 1]].map(([period, back]) => ({kind: 'period', period, back}))];
 async function saveVP(specs, anchors) {
-  try { const r = await api('/api/vps', {specs, anchors}); if (st.vpd) { st.vpd.specs = r.specs; st.vpd.anchors = r.anchors; } await pollVP(); poll(); return true; }
+  try { const r = await api('/api/vps', {specs, anchors}); if (st.vpd) { st.vpd.specs = r.specs; st.vpd.anchors = r.anchors; } await pollVP(true); poll(true); return true; }
   catch (e) { toast(e.message); return false; }
 }
 function vpMenu(btn) {
@@ -809,7 +845,7 @@ async function pollXProf() {
   if (pollXProf.key === key && Date.now() - pollXProf.at < 4000) return;     // même demande il y a moins de 4 s (démarrage) : inutile
   pollXProf.key = key; pollXProf.at = Date.now();
   try {
-    const r = await api(`/api/profiles?symbol=${sym}&kinds=${kinds.join(',')}${whole}`);
+    const r = await once('xprof', key, `/api/profiles?symbol=${sym}&kinds=${kinds.join(',')}${whole}`);
     if (sym !== st.symbol || !r.ready || pollXProf.key !== key) return;
     st.xprof = {symbol: sym, profiles: r.profiles || {}}; st.version++;
   } catch (e) { /* rien : la prochaine lecture réessaie */ }
@@ -824,11 +860,11 @@ async function pollSpotProf() {
   if (!needs('main') || !ks.length || !(o.spk || ['spot', 'both'].includes(o.vpMkt))) { st.sprof = null; return; }
   const sym = st.symbol;
   try {
-    const r = await api(`/api/spotprofiles?symbol=${sym}&kinds=${ks.join(',')}`);
+    const r = await once('sprof', sym + '|' + ks.join(), `/api/spotprofiles?symbol=${sym}&kinds=${ks.join(',')}`);
     if (sym !== st.symbol) return;
     st.sprof = {symbol: sym, ...r}; st.version++;
     sprofTimer = setTimeout(pollSpotProf, r.ready ? 30000 : 3000);          // première lecture du comptant en cours : on revient vite
-  } catch (e) { sprofTimer = setTimeout(pollSpotProf, 10000); }
+  } catch (e) { if (!quiet(e)) sprofTimer = setTimeout(pollSpotProf, 10000); }
 }
 
 // ---------- V15 : flux d'ordres (carnet aligne sur les prix, gros ordres, vitesse du ruban, latence) ----------
@@ -836,14 +872,19 @@ let flowTimer = null;
 async function pollFlow() {
   clearTimeout(flowTimer);
   const o = st.mainOpts, main = panels.find(p => p.kind === 'main');
-  if (!st.cfg || !needs('main') || !(o.dom || o.big || o.absorb) || !main || !main.visible() || document.hidden) { flowTimer = setTimeout(pollFlow, 1500); return; }
-  flowTimer = setTimeout(pollFlow, o.dom ? 400 : 2000);
+  const per = o.big ? Carnet.bigPer(st.tf) : 0, flow = o.dom || per, walls = o.walls || o.dom;                   // V72 : les murs, relus toutes les 5 secondes ; les gros ordres, une somme par bougie
+  if (!st.cfg || !needs('main') || !(flow || walls) || !main || !main.visible() || document.hidden) { flowTimer = setTimeout(pollFlow, 1500); return; }
+  flowTimer = setTimeout(pollFlow, o.dom ? 400 : flow ? 2000 : 5000);
   const g = main.flowGeom(), sym = st.symbol;
   if (!g || !st.data) return;
   const cs = st.data.candles, since = cs.length ? cs[Math.max(0, cs.length - 3000)][0] * 1000 : 0;      // V70 : pas les bougies remontées du passé (aucun ordre n'y est connu)
   try {
-    const f = await api(`/api/flow?symbol=${sym}&step=${g.step}&rows=${o.dom ? g.rows : 4}&center=${g.center}&since=${since}`);
-    if (sym === st.symbol) { st.flow = f; st.version++; }
+    const ask = walls && (!st.walls || st.walls.symbol !== sym || Date.now() - (st.walls.at || 0) > 4500);
+    const f = await once('flow', [sym, st.tf, !!o.dom, per].join('|'), `/api/flow?symbol=${sym}&step=${g.step}&rows=${o.dom ? g.rows : 4}&center=${g.center}${o.dom ? `&hours=${Carnet.hoursOf(st.tf)}` : ''}${per ? `&per=${per}&min=${Panel.bigMinUsd(st)}&since=${since}` : ''}${ask ? '&walls=1' : ''}`);
+    if (sym !== st.symbol) return;
+    f.bigPer = per; st.flow = f; st.version++;
+    if (f.walls) st.walls = {...f.walls, at: Date.now()};
+    if (f.walls || per) Desk.flowStatus();
   } catch (e) { /* le serveur repondra au prochain essai */ }
 }
 const fmtQty = q => q == null || isNaN(q) ? '-' : q >= 1e9 ? (q / 1e9).toFixed(1).replace('.', ',') + 'Md' : q >= 1e6 ? (q / 1e6).toFixed(1).replace('.', ',') + 'M' : q >= 1e4 ? Math.round(q / 1e3) + 'k' : q >= 1e3 ? (q / 1e3).toFixed(1).replace('.', ',') + 'k'
@@ -851,12 +892,8 @@ const fmtQty = q => q == null || isNaN(q) ? '-' : q >= 1e9 ? (q / 1e9).toFixed(1
 const fmtUsdShort = v => v >= 1e6 ? (v / 1e6).toFixed(v >= 1e7 ? 0 : 1).replace('.', ',') + 'M' : v >= 1e3 ? Math.round(v / 1e3) + 'k' : String(Math.round(v || 0));
 // ouvre une unite de la grille multi-unites dans le graphique principal (carnet, poches, zones…)
 function openTf(tf) {
-  if (!TF_SEC[tf]) return;
-  if (tf !== st.tf) {
-    st.tf = tf; st.sel = null; st.data = null; st.series = null; st.vpd = null; st.flow = null;
-    document.querySelectorAll('#tfs button').forEach(x => x.classList.toggle('on', x.dataset.tf === tf)); poll();
-  }
-  st.layout = '1'; applyLayout();
+  if (!st.cfg || !st.cfg.tfs.includes(tf)) return;
+  st.layout = 'main'; Desk.rememberTf(tf); Desk.onLayout('main'); applyLayout();       // V72 : la vue Graphique, avec cette unité, retenue comme si on l'avait choisie dans la barre
 }
 function applyTheme() {
   document.body.classList.toggle('theme-nuit', st.theme === 'nuit');
@@ -898,7 +935,7 @@ async function pollAnalysis() {
   anTimer = setTimeout(pollAnalysis, 15000);
   if (!st.symbol) return;
   try {
-    const sym = st.symbol, an = await api(`/api/analysis?symbol=${sym}`);
+    const sym = st.symbol, an = await once('analysis', sym, `/api/analysis?symbol=${sym}`);
     if (sym !== st.symbol || !an.ready) return;
     st.an = an; riskChip();
     if (hasMod('Rail')) Rail.onAnalysis(an);
@@ -919,8 +956,7 @@ $('#riskChip').onclick = () => { location.hash = '#/macro'; };
 
 // ---------- idees de trade ----------
 let sigTimer = null;
-// V25.3 : sur le graphique, les idées ENVOYÉES (niveaux figés, à partir de la bougie où elles sont parties) ; la configuration du moment
-// (recalculée sans cesse, donc mobile) n'apparaît que si tu la demandes, marquée « pas envoyée ».
+// V25.3 : sur le graphique, les idées ENVOYÉES (niveaux figés, à partir de la bougie où elles sont parties).
 const OPEN_ST = ['pending', 'active', 'tp1'], RECENT_MS = 2 * 3600e3;
 // V26 : chaque trait se masque ou se réaffiche, idée par idée (choix gardé). V28 (moins de bruit) : par défaut, seulement les idées en
 // cours, et celles exécutées puis terminées depuis moins de 2 heures (pour voir leur résultat) ; un ordre jamais exécuté disparaît dès
@@ -930,19 +966,12 @@ function planVisible(t, now = Date.now()) {
   return st.planShow.includes(t.id) || OPEN_ST.includes(t.status) || (!!t.filledAt && (t.endAt || t.closedAt || 0) > now - RECENT_MS);
 }
 function activePlans() {
-  const sig = st.sig, sg = sig && sig.symbols && sig.symbols[st.symbol];
+  const sig = st.sig;
   if (!st.planOn || !sig || !sig.desk) return [];
   const now = Date.now();
-  const plans = (sig.desk.trades || []).filter(t => t.symbol === st.symbol && t.mode !== 'alerte' && planVisible(t, now))
+  return (sig.desk.trades || []).filter(t => t.symbol === st.symbol && t.mode !== 'alerte' && planVisible(t, now))
     .slice(0, 8).map(t => ({kind: 'sent', key: t.id, symbol: t.symbol, side: t.side, entry: t.entry, stop: t.stop, tp1: t.tp1, tp2: t.tp2, score: t.score,
       solo: !!t.solo, until: t.until, created: t.created, n: t.n, status: t.status, result: t.result, end: t.status === 'closed' ? (t.endAt || t.closedAt) : null, sentOk: t.sent !== false}));
-  if (st.planKey && sg && sg.ready) {
-    const i = sg.ideas.find(x => x.key === st.planKey);
-    if (i && !(i.send && i.send.state === 'sent' && plans.some(p => p.key === i.send.id)))
-      plans.push({kind: 'live', key: i.key, symbol: st.symbol, side: i.side, entry: i.entry, stop: i.stop, tp1: i.tp1, tp2: i.tp2, score: i.score, solo: i.kind === 'divergence',
-        why: i.send && i.send.text, state: i.send && i.send.state});
-  }
-  return plans;
 }
 function updatePlan() {
   const ps = activePlans(), k = ps.map(p => [p.key, p.kind, p.status, p.entry, p.stop, p.tp1, p.tp2].join()).join('|');
@@ -985,23 +1014,17 @@ function fitTop(force) {
 if (typeof MutationObserver !== 'undefined') new MutationObserver(() => requestAnimationFrame(() => fitTop())).observe($('#top'), {childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['hidden']});
 window.addEventListener('resize', () => fitTop());
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => fitTop(true));
-async function pollSignals() {
+async function pollSignals(again) {
   clearTimeout(sigTimer);
   sigTimer = setTimeout(pollSignals, 6000);
   if (!st.symbol) return;
   try {
-    const sym = st.symbol, r = await api(`/api/signals?symbol=${sym}`);
+    const sym = st.symbol, r = await once('signals', sym, `/api/signals?symbol=${sym}`, again);
     if (sym !== st.symbol) return;
     st.sig = r; sigChip(); updatePlan();
     if (hasMod('Rail')) Rail.onSignals(r);
     if (hasMod('Ideas')) Ideas.onSignals(r);
   } catch (e) { /* le prochain passage reessaiera */ }
-}
-function setPlan(key) {                                               // 'off' : tout masquer ; 'on' : réafficher ; clé : configuration du moment ; null : la retirer
-  if (key === 'off') st.planOn = false;
-  else if (key === 'on') st.planOn = true;
-  else { st.planKey = key; if (key) st.planOn = true; }
-  savePrefs(); syncAllTools(); updatePlan();
 }
 
 // ---------- reglages ----------
@@ -1119,14 +1142,8 @@ async function openSettings(section) {
     $('#mmTg').checked = !!s.macroMonthTelegram;
     $('#aMode').value = s.alertMode === 'all' ? 'all' : 'ideas'; $('#aExtra').hidden = $('#aMode').value !== 'all';
     $('#aMacro').checked = s.alertMacro !== false;
-    const x = s.x || {}; $('#xOn').checked = x.on !== false; $('#xAccounts').value = (x.accounts || []).join(', '); $('#xPosts').value = String(x.posts || 10);
-    $('#xToken').value = ''; $('#xToken').placeholder = x.tokenHint ? `jeton enregistré (${x.tokenHint}) : laisse vide pour le garder` : 'Bearer token X (API officielle)'; $('#xRes').textContent = '';
-    $('#sOn').checked = s.signalOn !== false; $('#sMin').value = s.signalMinScore; $('#sMax').value = s.signalMaxWeek; $('#sMaxSym').value = s.signalMaxPerSymbol; $('#sLev').value = s.signalLeverage; $('#sTrend').checked = s.signalTrendGate !== false; $('#sDir').value = s.signalDirection || 'both'; $('#sOpp').value = s.signalOpposite || 'hedge';
-    const ch = s.chat || {}; $('#chatKey').value = ''; $('#chatKey').placeholder = ch.keyHint ? `clé enregistrée (${ch.keyHint}) : laisse vide pour la garder` : 'sk-ant-...';
-    $('#chatWeb').checked = ch.web !== false; $('#chatTg').checked = ch.telegram !== false; $('#chatBudget').value = ch.budget != null ? ch.budget : 20; $('#chatInstallRes').textContent = '';
-    try { const cs = await api('/api/chat'); $('#chatModel').innerHTML = cs.models.map(m => `<option value="${m.id}"${m.id === (ch.model || cs.model) ? ' selected' : ''}>${esc(m.name)} (${m.in} $ / ${m.out} $ par million de jetons)</option>`).join('');
-      $('#chatState').textContent = !cs.configured ? 'clé manquante' : !cs.sdk ? 'module à installer' : `prêt · ${num(cs.spent, 2)} $ ce mois-ci`; $('#chatState').className = cs.configured && cs.sdk ? 'up' : 'amb';
-      $('#chatInstall').hidden = cs.sdk; } catch (e) { /* ancien serveur */ }
+    $('#botOn').checked = s.botOn !== false;
+    $('#sOn').checked = s.signalOn !== false; $('#sLev').value = s.signalLeverage; $('#sDir').value = s.signalDirection || 'both';
     const ef = s.etf || {}; if ($('#etfKey')) { $('#etfKey').value = ''; $('#etfKey').placeholder = ef.keyHint ? `clé enregistrée (${ef.keyHint}) : laisse vide pour la garder` : 'facultatif : clé SoSoValue';
       $('#etfState').textContent = ef.configured ? 'Farside, puis SoSoValue' : 'Farside seulement'; $('#etfState').className = ef.configured ? 'up' : ''; }   // V65
     const u = s.update || {}; $('#updAuto').checked = u.auto !== false; $('#updBranch').value = u.branch || 'auto'; $('#updRes').textContent = '';
@@ -1134,14 +1151,6 @@ async function openSettings(section) {
     renderUpdate(await api('/api/update'));
   } catch (e) { $('#saveRes').textContent = 'Erreur : ' + e.message; }
 }
-// V54 : l'onglet Assistant est retiré de la page (les questions par Telegram passent toujours par le serveur)
-$('#chatInstall').onclick = () => busy($('#chatInstall'), $('#chatInstallRes'), async () => {
-  $('#chatInstallRes').textContent = 'installation (jusqu\'à une minute)…';
-  const r = await api('/api/chat/install', {});
-  $('#chatInstallRes').className = r.ok ? 'up' : 'dn';
-  $('#chatInstallRes').textContent = (r.ok ? '✓ ' : '✗ ') + r.detail;
-  $('#chatInstall').hidden = !!r.sdk;
-});
 // ---------- mise a jour automatique ----------
 const sha7 = s => s ? String(s).slice(0, 7) : '?';
 function renderUpdate(u) {
@@ -1230,23 +1239,14 @@ async function diagTelegram() {
   } catch (e) { $('#tgDiag').innerHTML = `<li class="dn">Diagnostic impossible : ${esc(e.message)}</li>`; }
 }
 $('#diagTg').onclick = diagTelegram;
-$('#testX').onclick = () => busy($('#testX'), $('#xRes'), async () => {
-  const r = await api('/api/test/x', {token: $('#xToken').value.trim(), handle: $('#xAccounts').value});
-  $('#xRes').className = r.ok ? 'up' : 'dn';
-  $('#xRes').textContent = (r.ok ? '✓ ' : '✗ ') + r.detail;
-});
 $('#saveSettings').onclick = () => busy($('#saveSettings'), $('#saveRes'), async () => {
   const src = (document.querySelector('input[name=source]:checked') || {}).value;
   const before = st.cfg ? st.cfg.source + '|' + st.cfg.symbols.join(',') + '|' + (st.cfg.historyYears || 0) : '';
   const body = {source: src, symbols: $('#symbols').value.split(/[\s,;]+/).filter(Boolean), telegramChatId: $('#tgChat').value.trim(),
     alertMinScore: +$('#aScore').value, alertTf: $('#aTf').value, alertCooldownHours: +$('#aCool').value, alertSweep: $('#aSweep').checked, alertMode: $('#aMode').value, alertZones: $('#aZones').checked, alertMacro: $('#aMacro').checked, macroWeekTelegram: $('#mwTg').checked, optionTelegram: $('#optTg').checked, macroMonthTelegram: $('#mmTg').checked, historyYears: +$('#histYears').value, footprintDays: +$('#fpDays').value, sizeHistDays: $('#sizeHistDays') ? +$('#sizeHistDays').value : undefined,
-    xOn: $('#xOn').checked, xAccounts: $('#xAccounts').value, xPosts: +$('#xPosts').value,
-    signalOn: $('#sOn').checked, signalMinScore: +$('#sMin').value, signalMaxWeek: +$('#sMax').value, signalMaxPerSymbol: +$('#sMaxSym').value, signalLeverage: +$('#sLev').value, signalTrendGate: $('#sTrend').checked, signalDirection: $('#sDir').value, signalOpposite: $('#sOpp').value};
+    botOn: $('#botOn').checked,
+    signalOn: $('#sOn').checked, signalLeverage: +$('#sLev').value, signalDirection: $('#sDir').value};
   if ($('#tgToken').value.trim()) body.telegramToken = $('#tgToken').value.trim();
-  if ($('#xToken').value.trim()) body.xToken = $('#xToken').value.trim();
-  if ($('#chatModel').value) body.chatModel = $('#chatModel').value;
-  body.chatWeb = $('#chatWeb').checked; body.chatTelegram = $('#chatTg').checked; body.chatBudget = +$('#chatBudget').value || 0;
-  if ($('#chatKey').value.trim()) body.chatKey = $('#chatKey').value.trim();
   if ($('#etfKey') && $('#etfKey').value.trim()) body.etfKey = $('#etfKey').value.trim();          // V65 : clé SoSoValue (flux des ETF)
   body.updateAuto = $('#updAuto').checked; body.updateBranch = $('#updBranch').value.trim() || 'auto';
   if ($('#updToken').value.trim()) body.updateToken = $('#updToken').value.trim();
@@ -1256,7 +1256,7 @@ $('#saveSettings').onclick = () => busy($('#saveSettings'), $('#saveRes'), async
   closeSettings();
   if (reloaded) { st.data = null; st.key = null; st.sel = null; }
   toast(reloaded ? (st.cfg.source === 'binance' ? 'Enregistré. Chargement des vraies données Binance (1 à 2 min)…' : 'Enregistré. Rechargement des données…') : 'Réglages enregistrés.');
-  poll(); pollPrices(); pollSignals();
+  poll(true); pollPrices(); pollSignals(true);
 });
 // V69 : l'image du bilan macro, telle qu'elle part sur Telegram
 function showCard(kind, ref) {
@@ -1292,7 +1292,7 @@ const MOD_WHY = {}, MODS = [['QUANTV', 'qtab.js'], ['GEXV', 'gex.js'], ['Dessins
 const MOD_OF = Object.fromEntries(MODS.map(([g, f]) => [f, g]));
 // V69 : fichiers dont toute la page a besoin (dessin des graphiques, icônes, formes). S'il en manque un, les fichiers suivants n'ont pas pu
 // démarrer non plus : les redemander ne suffit pas. La page se recharge une fois toute seule, puis elle dit clairement ce qui manque.
-const CORE = [['LightweightCharts', 'lightweight-charts.standalone.production.js', 'vendor/'], ['VIZ', 'viz.js'], ['Passe', 'passe.js'], ['PaneStack', 'panes.js'], ['Panel', 'panels.js'], ['Formes', 'formes.js'], ['Desk', 'desk.js'], ['MTF', 'mtf.js'], ['TPO', 'tpo.js']];
+const CORE = [['LightweightCharts', 'lightweight-charts.standalone.production.js', 'vendor/'], ['VIZ', 'viz.js'], ['Passe', 'passe.js'], ['Profil', 'profil.js'], ['PaneStack', 'panes.js'], ['Panel', 'panels.js'], ['Carnet', 'carnet.js'], ['Vwaps', 'vwaps.js'], ['Formes', 'formes.js'], ['Desk', 'desk.js'], ['MTF', 'mtf.js'], ['TPO', 'tpo.js']];
 async function coreLost() {
   const lost = CORE.filter(([g]) => !hasMod(g)), KEY = 'lt.again';
   if (!lost.length) { try { sessionStorage.removeItem(KEY); } catch (e) { /* navigation privée */ } return false; }
@@ -1355,7 +1355,7 @@ let pxTimer = null;
 async function pollPrices() {
   clearTimeout(pxTimer);
   pxTimer = setTimeout(pollPrices, document.hidden ? 15000 : 3000);
-  try { const r = await api('/api/prices'); st.ov = {symbols: r.symbols || []}; Desk.renderTabs(); sigChip(); if (hasMod('QUANTV')) QUANTV.prices(); } catch (e) { /* le prochain passage réessaiera */ }
+  try { const r = await once('prices', '', '/api/prices'); st.ov = {symbols: r.symbols || []}; Desk.renderTabs(); sigChip(); if (hasMod('QUANTV')) QUANTV.prices(); } catch (e) { /* le prochain passage réessaiera */ }
 }
 // V28 : un seul témoin d'état dans l'en-tête (le détail s'ouvre d'un clic) : source, prix en direct, Telegram, niveaux
 function headStatus() {
@@ -1409,8 +1409,8 @@ function openSymbol(sym, page) {
   await Promise.race([syncPull(true).catch(() => false), new Promise(r => setTimeout(r, 6000))]);
   loadPrefs();
   const cfg = await bootConfig();
-  window.LT = {serverNow: () => Date.now() + (st.clockOff || 0), st, api, fmtP, pxDec, pxFormat, fmtPct, num, sPct, pr, edgeOf, edgeChip, TF_SEC, TF_LABEL, TF_TITLE, barStart, barEnd, leftTxt, rgba, COL_L, COL_S, byId, ladderZones, essentialZones, shownZones,
-    serverOld, LAUNCHER, OPEN_ST, shownPools, impOf, fmtQty, fmtUsdShort, pollFlow, openTf, levelColor, livePrice, change24, linePts, placeLabels, usdFmt, biasHtml, oppOf, parisAt, select, savePrefs, syncAllTools, refreshAll, maximize, pollHeat, PER, openSymbol, setPlan, updatePlan, togglePlan, planReset, planVisible,
+  window.LT = {serverNow: () => Date.now() + (st.clockOff || 0), st, api, once, quiet, fmtP, pxDec, pxFormat, fmtPct, num, sPct, pr, edgeOf, edgeChip, TF_SEC, TF_LABEL, TF_TITLE, barStart, barEnd, leftTxt, rgba, COL_L, COL_S, byId, ladderZones, essentialZones, shownZones,
+    serverOld, LAUNCHER, OPEN_ST, shownPools, impOf, fmtQty, fmtUsdShort, pollFlow, openTf, levelColor, livePrice, change24, linePts, placeLabels, usdFmt, biasHtml, oppOf, parisAt, select, savePrefs, syncAllTools, refreshAll, maximize, pollHeat, PER, openSymbol, updatePlan, togglePlan, planReset, planVisible,
     panels: () => panels, switchSymbol, applyLayout, toast, syncSoon, setTf, showErr, icons, popMenu, closePop, openRail, cbGap, explain, ageFmt, ageTxt, timeFr, showCard, openSettings, poll, pollVP, pollSignals, saveVP, pollXProf};
   // V53.1 : chaque étape du démarrage est protégée : une erreur est affichée, et le chargement des données part quand même
   const step = (name, fn) => { try { fn(); } catch (e) { showErr(e, 'démarrage (' + name + ')'); } };
@@ -1433,7 +1433,7 @@ function openSymbol(sym, page) {
   step('carnet', () => pollFlow());
   step('mise en page', () => applyLayout());
   step('navigation', () => routeFromHash());
-  poll(); pollAnalysis(); pollSignals(); pollPrices(); requestAnimationFrame(loop); setTimeout(updateNotice, 2500);
+  poll(); pollPrices(); afterBars(() => { pollRest(); pollAnalysis(); pollSignals(); }); requestAnimationFrame(loop); setTimeout(updateNotice, 2500);
   setInterval(() => {
     livePoll(); liveBadge(); riskChip(); headStatus();
     if (hasMod('Rail')) Rail.tick();

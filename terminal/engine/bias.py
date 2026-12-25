@@ -19,8 +19,11 @@ import random
 import time
 from bisect import bisect_right
 from collections import deque
+from itertools import accumulate
+from operator import mul
 
-from .stats import Z90, atr_series, wilson
+from . import calme
+from .stats import atr_series, wilson
 
 FEATS = [
     ("mom4", "Momentum 4 h", "Rendement des 4 dernières heures, en unités de volatilité"),
@@ -59,6 +62,8 @@ def build_features(candles, funding=None):
     hi72, lo72 = deque(), deque()
     atr_q, atr_sum = deque(), 0.0
     for i, k in enumerate(candles):
+        if not i & 511:
+            calme.souffle()                                   # V72 : la page passe devant
         days = k.t // 86_400_000
         if days != day_key:
             day_key, pv_d, v_d = days, 0.0, 0.0
@@ -130,21 +135,25 @@ def _solve(A, b):
 
 
 def fit_logistic(X, y, lam=LAMBDA, iters=8):
-    """X : lignes deja standardisees (sans colonne constante). Retourne [intercept, b1..bp]."""
+    """X : lignes deja standardisees (sans colonne constante). Retourne [intercept, b1..bp].
+    V72 : les mêmes sommes, colonne par colonne (deux à trois fois plus vite)."""
     p = len(X[0]) + 1
+    cols = [[1.0] * len(X)] + [list(c) for c in zip(*X)]
     w = [0.0] * p
     for _ in range(iters):
+        z = [0.0] * len(X)
+        for wa, col in zip(w, cols):
+            z = [s + wa * v for s, v in zip(z, col)]
+        pr = [_sigmoid(v) for v in z]
+        r, wt = [q - yi for q, yi in zip(pr, y)], [max(q * (1 - q), 1e-6) for q in pr]
         g = [0.0] * p
         H = [[0.0] * p for _ in range(p)]
-        for xi, yi in zip(X, y):
-            row = [1.0] + xi
-            pr = _sigmoid(sum(a * b for a, b in zip(w, row)))
-            r, wt = pr - yi, max(pr * (1 - pr), 1e-6)
-            for a in range(p):
-                g[a] += r * row[a]
-                wa, Ha = wt * row[a], H[a]
-                for b in range(a, p):
-                    Ha[b] += wa * row[b]
+        for a, col in enumerate(cols):
+            calme.souffle()                                   # V72 : la page passe devant
+            g[a] = sum(map(mul, r, col))
+            wa = list(map(mul, wt, col))
+            for b in range(a, p):
+                H[a][b] = sum(map(mul, wa, cols[b]))
         for a in range(p):
             for b in range(a):
                 H[a][b] = H[b][a]
@@ -218,14 +227,31 @@ def _boot_ci(preds, ys, base_p, block, reps=200, seed=11):
     n = len(ys)
     nb = max(1, n // block)
     acc = {k: [] for k in ("auc", "skill", "edge")}
+    # V72 : même tirage et mêmes mesures que _metrics(), sans tout retrier 200 fois : le rang de chaque prévision, son écart et sa justesse sont
+    # calculés une fois ; chaque tirage n'a plus qu'à compter
+    ranks = {v: i for i, v in enumerate(sorted(set(preds)))}
+    at = [ranks[p] for p in preds]
+    miss, ref = [(p - y) ** 2 for p, y in zip(preds, ys)], [(base_p - y) ** 2 for y in ys]
+    good, same = [(p >= 0.5) == bool(y) for p, y in zip(preds, ys)], [bool(y) == (base_p >= 0.5) for y in ys]
     for _ in range(reps):
+        calme.souffle()                                       # V72 : la page passe devant
         idx = []
         for _ in range(nb):
             s = r.randrange(0, max(1, n - block))
             idx += range(s, min(n, s + block))
-        m = _metrics([preds[i] for i in idx], [ys[i] for i in idx], base_p)
-        for k in acc:
-            acc[k].append(m[k])
+        up, down = [0] * len(ranks), [0] * len(ranks)
+        for i in idx:
+            if ys[i]:
+                up[at[i]] += 1
+            else:
+                down[at[i]] += 1
+        n1, k = sum(up), len(idx)
+        n0 = k - n1
+        wins = sum(u * (2 * below + d) for u, d, below in zip(up, down, accumulate([0] + down))) if n1 and n0 else 0      # en demi-points : une égalité compte pour moitié
+        b0 = sum(map(ref.__getitem__, idx)) / k
+        acc["auc"].append(wins / 2 / (n1 * n0) if n1 and n0 else 0.5)
+        acc["skill"].append(1 - sum(map(miss.__getitem__, idx)) / k / b0 if b0 > 0 else 0.0)
+        acc["edge"].append(sum(map(good.__getitem__, idx)) / k - sum(map(same.__getitem__, idx)) / k)
     out = {}
     for k, v in acc.items():
         v.sort()
@@ -251,6 +277,7 @@ def walk_forward(X, ys, idx, h, stride=2, min_train_h=24 * 100, fold_h=None, max
     preds, labs, ts, folds = [], [], [], 0
     start = first_test
     while start <= idx[-1]:
+        calme.souffle()                                       # V72 : la page passe devant
         tr = [q for q in pos if start - h - max_train_h < idx[q] <= start - h and (idx[q] % stride == 0)]
         te = [q for q in pos if start <= idx[q] < start + fold_h and (idx[q] % stride == 0)]
         if len(tr) > 400 and te:

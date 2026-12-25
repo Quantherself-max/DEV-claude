@@ -1,71 +1,52 @@
 """V22 : mesures refaites sur l'historique Binance (perpetuels BTC et SOL, vrai volume acheteur agressif). Le rapport d'absorptions livre
-avec le terminal (outil, de 5 min a 4 h) est utilise quand tu n'as pas lance l'outil toi-meme."""
+avec le terminal (outil, de 5 min a 4 h) est utilise quand tu n'as pas lance l'outil toi-meme (V72 : et rien d'autre)."""
 from __future__ import annotations
 import json
-import random
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from engine import absorption as ab
-from engine.atr import Candle
-
-H = 3_600_000
-
-
-def synth(N, seed):
-    rnd = random.Random(seed)
-    out, p = [], 100.0
-    for i in range(N):
-        o = p
-        r = rnd.gauss(0, 0.004)
-        p = o * (1 + r)
-        v = 100 * (1 + abs(rnd.gauss(0, 0.6)))
-        share = 0.5 + 0.1 * (r / 0.004) + rnd.gauss(0, 0.06)
-        if rnd.random() < 0.01:
-            share = 0.5 - 0.35 * (1 if r > 0 else -1)
-        share = min(0.95, max(0.05, share))
-        out.append(Candle(i * H, o, max(o, p) * 1.001, min(o, p) * 0.999, p, v, v * share))
-    return out
 
 
 class ShippedAbsorptionReportTests(unittest.TestCase):
-    def test_shipped_tool_report_is_used_and_not_hidden(self):
+    """V72 : le terminal ne mesure plus lui-meme (ses bougies d'une heure ne disent pas ou, dans la bougie, les ordres sont arrives)."""
+
+    def test_which_report_is_used(self):
         from config import Config
         from server import App
+        from tests.test_v21 import market
         cfg = Config(source="simulated", symbols=("BTCUSDT",), data_dir=tempfile.mkdtemp(), port=0)
         app = App(cfg, env_path=None)
         app.service.refresh_all()
-        svc = app.service
-        m = svc.markets["BTCUSDT"]
-        candles = list(m.store.closed_h1())
-        svc.source.name = "binance"                                             # comme avec les vraies donnees
-        try:
-            empty = Path(tempfile.mkdtemp())
-            with mock.patch("service.ROOT", empty):                             # aucun rapport livre : le terminal mesure lui-meme et ecrit son rapport
-                svc.compute_absorb("BTCUSDT", candles)
-            mine = Path(cfg.data_dir) / "reports" / "absorption_BTC.json"
-            self.assertTrue(mine.exists())
-            self.assertEqual(json.loads(mine.read_text(encoding="utf-8"))["origin"], "terminal")
-            self.assertEqual(set(m.absorb_study), {"1h", "4h"})
-            shipped = Path(tempfile.mkdtemp())
-            st = ab.study(synth(9000, 3))
-            rep = ab.report("BTC", {"5m": st, "15m": st, "1h": st, "4h": {"ready": False}}, "Binance Vision (futures)", "outil", 1, 1.0)
-            (shipped / "reports").mkdir()
-            (shipped / "reports" / "absorption_BTC.json").write_text(json.dumps(rep), encoding="utf-8")
-            with mock.patch("service.ROOT", shipped):                           # rapport livre : il l'emporte et ta mesure plus courte s'efface
-                svc.compute_absorb("BTCUSDT", candles)
-            self.assertEqual(set(m.absorb_study), {"5m", "15m", "1h"})
-            self.assertFalse(mine.exists())
-            self.assertEqual(m.state("5m")["absorb"]["studyTf"], "5m")
-            old = dict(rep, version=ab.VERSION - 1)                             # rapport livre d'une version anterieure : ignore
-            (shipped / "reports" / "absorption_BTC.json").write_text(json.dumps(old), encoding="utf-8")
-            with mock.patch("service.ROOT", shipped):
-                svc.compute_absorb("BTCUSDT", candles)
-            self.assertEqual(set(m.absorb_study), {"1h", "4h"})
-        finally:
-            del svc.source.name
+        svc, m = app.service, app.service.markets["BTCUSDT"]
+        st, empty, shipped = ab.study(*market(6000, 3, 0.02)), Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+        self.assertTrue(st["ready"])
+        rep = ab.report("BTC", {"5m": st, "15m": st, "1h": st, "4h": {"ready": False}}, "Binance Vision (futures)", "outil", 1, 1.0)
+        mine, theirs = Path(cfg.data_dir) / "reports" / "absorption_BTC.json", shipped / "reports" / "absorption_BTC.json"
+        for f in (mine, theirs):
+            f.parent.mkdir(parents=True, exist_ok=True)
+        put = lambda f, r: f.write_text(json.dumps(r), encoding="utf-8")
+        with mock.patch("service.ROOT", empty):                                 # aucun rapport : aucune mesure affichee, et rien d'ecrit
+            svc.load_absorb("BTCUSDT")
+        self.assertEqual((m.absorb_study, mine.exists()), ({}, False))
+        put(theirs, rep)
+        put(mine, dict(rep, origin="terminal", version=ab.VERSION - 1, tfs={"1h": st}))      # ecrit par une ancienne version du terminal, avec l'ancienne regle
+        with mock.patch("service.ROOT", shipped):
+            svc.load_absorb("BTCUSDT")
+            self.assertFalse(mine.exists())                                     # retire : il parlait d'autre chose
+            self.assertEqual(set(m.absorb_study), {"5m", "15m", "1h"})          # et le rapport livre est utilise
+            self.assertEqual(m.state("5m")["absorb"]["study"]["unit"], "1 heure")      # (les bougies de l'essai sont d'une heure)
+            put(mine, dict(rep, tfs={"5m": st}))                                # ton rapport, fait avec l'outil : il passe devant
+            svc.load_absorb("BTCUSDT")
+            self.assertEqual((set(m.absorb_study), mine.exists()), ({"5m"}, True))
+            put(mine, dict(rep, version=ab.VERSION - 1, tfs={"5m": st}))        # ton rapport, mais avec l'ancienne regle : ignore, pas efface
+            svc.load_absorb("BTCUSDT")
+            self.assertEqual((set(m.absorb_study), mine.exists()), ({"5m", "15m", "1h"}, True))
+            put(theirs, dict(rep, version=ab.VERSION - 1))
+            svc.load_absorb("BTCUSDT")
+            self.assertEqual(m.absorb_study, {})
 
 
 class DeliveredReportsTests(unittest.TestCase):

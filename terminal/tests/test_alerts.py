@@ -69,7 +69,7 @@ class AlertRuleTests(unittest.TestCase):
         st = make_state([Z3, Z2])
         self.eng.run_cycle({"BTCUSDT": st})
         self.assertEqual(len(self.n.sent), 1)                   # un seul message : le resume
-        self.assertIn("Terminal demarre", self.n.sent[0])
+        self.assertIn("📍 Zones à surveiller", self.n.sent[0])
         self.assertIn("86 000", self.n.sent[0])
         self.assertNotIn("84 000", self.n.sent[0])              # 2 sources simples : pas qualifiante
         self.eng.run_cycle({"BTCUSDT": st})
@@ -134,7 +134,7 @@ class AlertRuleTests(unittest.TestCase):
         eng2 = AlertEngine(self.cfg, n2, now=self.clock)          # "redemarrage" : memoire rechargee
         eng2.run_cycle({"BTCUSDT": make_state([Z3])})
         self.assertEqual(len(n2.sent), 1)                         # uniquement le resume
-        self.assertIn("Terminal demarre", n2.sent[0])
+        self.assertIn("📍 Zones à surveiller", n2.sent[0])
 
     def test_probabilities_in_message(self):
         st = make_state([Z3])
@@ -270,15 +270,12 @@ class MacroAlertTests(unittest.TestCase):
         self.assertTrue(any("Annonce majeure" in x for x in self.n.sent))
 
     def test_default_mode_sends_only_trade_ideas(self):
-        """Par defaut (mode « ideas ») : ni alerte de zone, ni poche balayee, ni annonce ; un seul message court au demarrage."""
+        """Par defaut (mode « ideas ») : ni alerte de zone, ni poche balayee, ni annonce ; V72 : le mot de demarrage vient du pilote des idees."""
         cfg = Config(data_dir=self.tmp.name + "/ideas", symbols=("BTCUSDT",))
         self.assertEqual(cfg.alert_mode, "ideas")
         eng = AlertEngine(cfg, self.n, now=self.clock)
         eng.run_cycle({"BTCUSDT": make_state([Z3])}, {"upcoming": [self.ev(55)], "past": []})            # demarrage
-        self.assertEqual(len(self.n.sent), 1)
-        self.assertIn("idées de trade", self.n.sent[0])
-        self.assertNotIn("86", self.n.sent[0])
-        self.n.sent.clear()
+        self.assertEqual(self.n.sent, [])
         self.clock.t += 10
         eng.run_cycle({"BTCUSDT": make_state([Z3, Z3b])}, {"upcoming": [self.ev(55)], "past": []})       # nouvelle zone + annonce proche
         self.assertEqual(self.n.sent, [])

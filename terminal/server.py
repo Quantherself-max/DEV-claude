@@ -9,6 +9,8 @@ import mimetypes
 import os
 import re
 import secrets
+import select
+import socket
 import threading
 import time
 from bisect import bisect_right
@@ -16,20 +18,22 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from alerts.assistant import MODELS as CHAT_MODELS, Assistant, TelegramChat, install_sdk
 from alerts import notifier as notifier_mod
+from alerts.bot import TelegramBot
+from alerts.ideas import Ideas
 from alerts.notifier import ConsoleNotifier, TelegramNotifier
 from alerts import readings as readings_mod
 from alerts.rules import AlertEngine
-from alerts.trades import OPEN, TradeDesk
+from alerts.trades import TradeDesk
 from config import ROOT, chat_is_bot, chat_ok, clean_chat, clean_token, env_sources, load_config, test_doubles, token_ok, write_env
 from data import reports as reports_mod
 from data import heatbook as heat_mod
-from engine import vwapx
+from engine import calme, gros, vwapx
+from engine.piege import MAP_REAL
 from data.binance import BinanceSource
 from data.live import LiveFeed
+from data.murs import Murs
 from data.orderflow import OrderFlow, SimFlow
-from data.social import Influencers, clean_handles
 from data.simulated import SimulatedSource
 from service import ALERT_TFS, TFS, Service
 from prefsync import PrefSync, env_shareable
@@ -37,8 +41,10 @@ from updater import Updater, UpdateError
 
 mimetypes.add_type("font/woff2", ".woff2")                       # V69 : police de la page (inconnue des vieux Python)
 WEB = Path(__file__).resolve().parent / "web"
-VERSION = "71"                                                   # V68 : lu tel quel par updater.py (ce numero decide de la mise a jour) : garder cette forme, et l'augmenter a chaque version
-API_LEVEL = 71                                                   # adresses /api que les pages web de cette version attendent (la page compare)
+VERSION = "72"                                                   # V68 : lu tel quel par updater.py (ce numero decide de la mise a jour) : garder cette forme, et l'augmenter a chaque version
+API_LEVEL = 72                                                   # adresses /api que les pages web de cette version attendent (la page compare)
+READY_S, SCREEN_S = 120, 600                                     # V72 : les autres paires restent prêtes (recalculées toutes les 2 minutes) tant qu'une page a été ouverte dans les 10 dernières minutes
+OPENING_S = 90                                                   # V72 : à l'ouverture, les gros calculs laissent passer les prix, le graphique et les idées, ce temps au plus
 CODE_SKIP = {"data_local", "__pycache__", "tests", "serveur", ".update", ".git", "node_modules"}
 
 
@@ -79,6 +85,17 @@ def default_feed(cfg):
 def _sim_price(service, sym):
     m = service.markets.get(sym)
     return m.price() if m is not None and m.ready else None
+
+
+def _sim_at(service, sym):
+    """Prix simulé à un instant des dernières heures (bougies de 5 minutes), pour fabriquer des carnets."""
+    def at(t_ms):
+        m = service.markets.get(sym)
+        if m is None or not m.ready or not m.store.m5:
+            return None
+        cs = m.store.m5[-200:]
+        return cs[max(bisect_right([k.t for k in cs], t_ms) - 1, 0)].c
+    return at
 
 
 def default_flow(cfg, source, service, feed):
@@ -128,14 +145,7 @@ def default_heat(cfg, source, service, flow) -> dict:
         book = hb.HeatBook(sym)
         prices = lambda sym=sym: price_lookup(service, sym)
         if cfg.source != "binance":
-            def price_at(t_ms, sym=sym):
-                m = service.markets.get(sym)
-                if m is None or not m.ready or not m.store.m5:
-                    return None
-                cs = m.store.m5[-200:]
-                i = bisect_right([k.t for k in cs], t_ms) - 1
-                return cs[max(i, 0)].c
-            sim = hb.SimHeat(price_at)
+            sim = hb.SimHeat(_sim_at(service, sym))
             if days:
                 book.long = hb.HeatLong(sym, days)
             out[sym] = hb.HeatRecorder(book, hb.sim_sources(sim, lambda: source.now_ms() / 1000),
@@ -149,6 +159,26 @@ def default_heat(cfg, source, service, flow) -> dict:
                 book.long = hb.HeatLong(sym, days, str(Path(cfg.data_dir) / "heatmap" / sym))
             out[sym] = hb.HeatRecorder(book, hb.real_sources(sym, flow, http_json), str(Path(cfg.data_dir) / "heatmap" / f"{sym}.pkl"),
                                        prices=prices, archive=(lambda day, sym=sym: hb.fetch_depth(sym, day)) if days else None)
+    return out
+
+
+def default_shots(cfg, source, service, flow, heat) -> dict:
+    """V72 : photos légères du carnet pour les paires sans heatmap (SOL, PUMP), pour y voir aussi les murs : une toutes les 30 secondes, prise
+    dans les carnets en direct que le terminal suit déjà (Binance et OKX). Rien de plus à télécharger ; environ 1 Mo de mémoire par paire."""
+    from data import heatbook as hb
+    out = {}
+    for sym in cfg.symbols:
+        if sym in heat:
+            continue
+        book = hb.HeatBook(sym, thin=True)
+        if cfg.source != "binance":
+            sim = hb.SimHeat(_sim_at(service, sym))
+            src = {n: f for n, f in hb.sim_sources(sim, lambda: source.now_ms() / 1000).items() if n in ("binance", "okx")}
+        else:
+            src = {n: f for n, f in hb.real_sources(sym, flow, None).items() if n in ("binance", "okx")}
+        if src:
+            out[sym] = hb.HeatRecorder(book, src, str(Path(cfg.data_dir) / "heatmap" / f"{sym}.pkl") if cfg.source == "binance" else None,
+                                       now=time.time if cfg.source == "binance" else lambda: source.now_ms() / 1000, every={"binance": 30.0, "okx": 30.0})
     return out
 
 
@@ -251,6 +281,16 @@ def default_cex(cfg, source, service, feed):
     return cx
 
 
+def _trim(cache: dict, keep: int, old=None) -> None:
+    """V72 : retire d'une réserve de réponses celles qui ne servent plus (`old(valeur)` vrai), puis les plus anciennes au-delà de `keep`. La liste est
+    copiée d'un coup : une autre page peut y écrire en même temps."""
+    items = list(cache.items())
+    gone = [k for k, x in items if old is not None and old(x)]
+    left = [k for k, x in items if old is None or not old(x)]
+    for k in gone + left[:max(0, len(left) - keep)]:
+        cache.pop(k, None)
+
+
 def _slim(x):
     """Copie d'une reponse ou chaque nombre a virgule est ramene a 8 chiffres significatifs (affichage de courbes : moitie moins lourd)."""
     if isinstance(x, float):
@@ -279,6 +319,29 @@ def default_options(cfg, service):
     if p is not None and hasattr(p, "book"):
         p.book = flow.deribit.book
     return view
+
+
+def default_radar(cfg, service):
+    """V72 : radar des idées de trade (ingest/radar.py) : 31 cryptos lues à chaque clôture de 4 heures, rattrapées au démarrage. Il tourne même quand les
+    idées sont coupées (la page Quant montre ses vagues). Données réelles seulement : None en mode simulé."""
+    if cfg.source != "binance":
+        return None
+    from datetime import datetime, timezone
+
+    from data import fred
+    from ingest.binance import Binance
+    from ingest.radar import Radar
+    from ingest.venues import Deribit
+    base = getattr(getattr(service.ext, "p", None), "fred_base", None) or fred.FRED
+    deribit = service.options.f.deribit if service.options is not None else Deribit()
+
+    def spx(since_ms):
+        return fred.fetch("SP500", datetime.fromtimestamp(since_ms / 1000, timezone.utc).strftime("%Y-%m-%d"), base)
+
+    def dvol(since_ms):
+        return [(int(r[0]), float(r[4])) for r in deribit.dvol("BTC", since_ms, service.source.now_ms(), "1D")]
+    service.radar = Radar(cfg.data_dir, cfg.symbols, Binance(), service.hours, spx, dvol, now=lambda: service.source.now_ms() / 1000)
+    return service.radar
 
 
 def default_quant(cfg, source, service, feed, flow, cex, options=None):
@@ -355,6 +418,7 @@ class App:
         self.feed = None
         self.token = secrets.token_hex(16)
         self.started = time.time()
+        self.launched = 0.0                                          # V72 : heure de start_background (voir _opening)
         self.stop = threading.Event()
         self.wake = threading.Event()
         self.reload_lock = threading.Lock()
@@ -364,19 +428,23 @@ class App:
         self._env_check = 0.0
         self.etf = None                                # V65 : flux des ETF (ingest/etf.py), créé à la première demande de la page
         self.etf_lock = threading.Lock()
+        self.trap_lock = threading.Lock()
+        self.ideas_lock = threading.Lock()             # V72 : deux fils regardent les idées (la boucle principale et ideas_loop), un seul à la fois
         self.spotprof: dict = {}                       # V67 : profils du comptant (data/spotprof.py), un par paire, créés à la demande
         cfg = self._pull_env_at_start(cfg)
         self._install(cfg)
 
     def _install(self, cfg):
-        old, old_flow, old_heat = self.feed, getattr(self, "flow", None), getattr(self, "heat", {})
+        old, old_flow, old_books = self.feed, getattr(self, "flow", None), self._books()
         old_liq = getattr(self, "liqmaps", {})
         old_cex = getattr(self, "cex", None)
         old_quant = getattr(self, "quant", None)
         old_keep = getattr(self, "keeper", None)
-        old_options = getattr(self, "options", None)
+        old_options, old_radar = getattr(self, "options", None), getattr(self, "radar", None)
         if old_options:
             old_options.f.stop()                                 # V71 : enregistre avant que le nouveau relise les fichiers
+        if old_radar:
+            old_radar.stop()
         source, service, alerts, notifier, feed, flow = build_parts(cfg, self.make_source, self.make_feed, self.make_hub)
         self.flow = flow
         self.cex = default_cex(cfg, source, service, feed)
@@ -393,18 +461,28 @@ class App:
         except Exception as e:
             service.options, self.options_error = None, f"{type(e).__name__}: {str(e)[:160]}"
             service.errors["options"] = self.options_error
+        self.radar = None
+        try:                                                      # V72 : même prudence pour le radar des idées
+            self.radar = default_radar(cfg, service)
+            if self.radar is not None:
+                self.radar.on_judged = lambda born: self.wake.set() if born else None      # une idée vient de naître : le passage suivant est tout de suite
+        except Exception as e:
+            service.errors["radar des idées"] = f"{type(e).__name__}: {str(e)[:160]}"
         self.quant = default_quant(cfg, source, service, feed, flow, self.cex, self.options)
         self.longs = default_longs(cfg, source, service)          # V70 : toute la vie de chaque paire, livrée avec le terminal
         from data.longhist import LongKeeper
         self.keeper = LongKeeper(self.longs, service.markets.get, lambda s, a, b: source.candles(s, "1m", a, b), source.now_ms)
         self.heat = default_heat(cfg, source, service, flow)
+        self.shots = default_shots(cfg, source, service, flow, self.heat)     # V72 : photos légères des paires sans heatmap
+        self._traded = {}                                            # V72 : volumes échangés affichés à côté du carnet
+        self.murs = {s: Murs(s, r.book, lambda s=s: _sim_price(service, s), now=lambda: source.now_ms() / 1000) for s, r in {**self.heat, **self.shots}.items()}
         self.liqmaps = default_liqmaps(cfg, source, service)
-        for sym, kp in self.liqmaps.items():                  # V31 : intérêt ouvert archivé pour les idées (poches formées il y a plus de 29 jours)
-            service.oi_extra[sym] = kp.archive.points
+        self.traps = {}                                           # V72 : « Qui est piégé ? », une lecture par paire (engine/piege.py)
         service.listeners.append(self.alert_cycle)
+        service.opening = self._opening
         self.cfg, self.source, self.service, self.alerts, self.notifier = cfg, source, service, alerts, notifier
-        self.social = Influencers(cfg)
-        self.desk = TradeDesk(cfg, notifier, log=alerts._log, opinions=self.social.opinions, candles=service.recent_m5)
+        self.ideas = getattr(self, "ideas", None) or Ideas(self)
+        self._new_desk(cfg)
         self.feed = feed
         self.price_cache = {}
         self._ind_cache = {}
@@ -413,9 +491,6 @@ class App:
         self._size_cache = {}                             # V39 : flux par taille d'ordre par (symbole, unité de temps)
         self._watched = 0.0                               # V70 : heure du dernier contrôle en tâche de fond (watch_data)
         self._checks = {}                                 # V70 : dernier contrôle des données de chaque paire (checkup)
-        self.assistant = Assistant(cfg, lambda: self.service, cfg.data_dir)
-        from alerts.terminaltools import TerminalTools
-        self.assistant.tools = TerminalTools(self)                    # V52 : l'assistant lit lui-même chaque partie du terminal
         self.readings = readings_mod.ReadingLog(cfg)
         old_trades = getattr(self, "trades", {})
         self.trades = service.trades
@@ -423,7 +498,7 @@ class App:
             old.stop()
         if old_flow:
             old_flow.stop()
-        for hr in old_heat.values():
+        for hr in old_books:
             hr.stop()
         for kp in old_liq.values():
             kp.stop()
@@ -440,7 +515,7 @@ class App:
         if flow and self.running:
             flow.start()
         if self.running:
-            for hr in self.heat.values():
+            for hr in self._books():
                 hr.start()
             for kp in self.liqmaps.values():
                 kp.start()
@@ -450,10 +525,12 @@ class App:
                 self.cex.start()
             if self.options:
                 self.options.f.start()
+            if self.radar:
+                self.radar.start()
             if self.quant:
                 self.quant.start()
             self.keeper.start()
-        self._chat_restart()
+        self._bot_restart()
 
     def _liqbars(self, cfg, source, feed):
         """V55 : registre des liquidations par minute (data/liqbars.py), créé une fois par dossier de données (gardé quand les réglages
@@ -487,20 +564,20 @@ class App:
             f.tap_liq = lambda ex, t, side, usd: lb.add("BTCUSDT", ex, t, side, usd)
         return lb
 
-    def _chat_restart(self):
-        """(Re)lance l'ecoute des messages Telegram pour la discussion avec Claude, si elle est activee et configuree."""
+    def _bot_restart(self):
+        """(Re)lance l'écoute des commandes envoyées au bot Telegram, si elle est activée et configurée."""
         old = getattr(self, "tgchat", None)
         if old:
             old.close()
         self.tgchat = None
         c = self.cfg
-        if self.running and c.chat_telegram and c.telegram_on:          # V25 : le bot repond meme sans cle Claude (/etat, /idees, /aide)
-            self.tgchat = TelegramChat(c, self.assistant, c.data_dir, commands={"etat": self.bot_status, "idees": self.bot_ideas})
+        if self.running and c.bot_on and c.telegram_on:                 # V25 : /etat, /idees, /aide
+            self.tgchat = TelegramBot(c, c.data_dir, commands={"etat": self.bot_status, "idees": self.ideas.lines})
             self.tgchat.start()
 
-    # --- Telegram (V25) : reponses du bot sans Claude, etat du badge, diagnostic pas a pas ---
+    # --- Telegram (V25) : reponses du bot, etat du badge, diagnostic pas a pas ---
     def bot_status(self) -> str:
-        """/etat : le terminal en bref (prix, biais, idees de la semaine, tendance de fond)."""
+        """/etat : le terminal en bref (prix, tendance de fond, idées et vagues du radar, état des données)."""
         now = self.source.now_ms()
         L = [f"Terminal en marche ({'données simulées' if self.cfg.source == 'simulated' else 'Binance'}), version {VERSION}."]
         from engine.signals import fmt_price
@@ -510,16 +587,7 @@ class App:
             L.append(f"• {sym.replace('USDT', '')} : {fmt_price(px)}" if px else f"• {sym.replace('USDT', '')} : données en chargement")
             if reg and reg.get("ready"):
                 L[-1] += f" · tendance de fond {reg['label']}"
-        d = self.desk.public(now)
-        w, b = d["week"], d["bias"]
-        L.append(f"Idées cette semaine : {w['sent']} sur {w['cap']} au maximum.")
-        if not b:
-            L.append("Idées en cours : aucune (la prochaine peut être un achat ou une vente).")
-        else:
-            names = ", ".join(f"{'achat' if o['side'] == 'long' else 'vente'} {o['symbol'].replace('USDT', '')}" for o in b["open"])
-            L.append(f"Idées en cours : {names}" + (" (couverture : chaque idée garde son stop et ses objectifs)." if b["mixed"] else
-                                                    " (une idée dans l'autre sens peut arriver, en couverture)." if b["mode"] != "never" else
-                                                    " (rien dans l'autre sens tant qu'elles ne sont pas terminées)."))
+        L += self.ideas.status_lines(now)
         L.append("Données : " + self.data_line())
         return "\n".join(L)
 
@@ -565,36 +633,10 @@ class App:
             except Exception as e:                               # le contrôle ne doit jamais arrêter le terminal
                 self.service.errors[f"contrôle {s}"] = f"{type(e).__name__}: {str(e)[:120]}"
 
-    # --- idees du moment : envoyee ou pas, et pourquoi (V25.3) ---
-    def idea_state(self, sym: str, idea: dict, warm=None) -> dict:
-        """Etat d'envoi d'une configuration du moment (meme logique que l'envoi, rien n'est envoye ici)."""
-        try:
-            return self.desk.send_state(sym, idea, self.source.now_ms(), nsyms=len(self.service.markets),
-                                        warm=idea.get("warm", True) if warm is None else warm, price=self.service.last_price(sym))
-        except Exception as e:                                             # un etat illisible ne doit jamais casser l'affichage
-            return {"state": "unknown", "text": f"état indisponible ({type(e).__name__})"}
-
     def signals_with_state(self, sym: str) -> dict:
-        """Signaux du moment, chaque configuration avec son etat d'envoi (copie : le cache du service n'est pas modifie)."""
+        """Ce que le radar sait de la paire, chaque idée avec ce qu'elle est devenue (envoyée, manquée, en attente, et pourquoi)."""
         sg = self.service.signals(sym)
-        if not sg.get("ready"):
-            return sg
-        return {**sg, "ideas": [{**i, "send": self.idea_state(sym, i, warm=bool(sg.get("warm")))} for i in sg["ideas"]]}
-
-    def bot_ideas(self) -> str:
-        """/idees : les idees encore ouvertes (ordre en attente ou position en cours)."""
-        from alerts.trades import goal, plan_end
-        from engine.explain import paris
-        from engine.signals import fmt_price
-        opens = [t for t in self.desk.trades if t["status"] in OPEN and t.get("mode") != "alerte"]
-        if not opens:
-            return "Aucune idée en cours. Les idées sont rares (5 par semaine au plus) : tu les reçois ici dès qu'elles sont envoyées."
-        st = {"pending": "ordre en attente", "active": "en position", "tp1": "objectif 1 atteint, le reste court"}
-        return "Idées en cours :\n" + "\n".join(
-            f"• {t['symbol'].replace('USDT', '')} {'achat' if t['side'] == 'long' else 'vente'} du {paris(t['created'])} : entrée {fmt_price(t['entry'])}, "
-            f"stop {fmt_price(t['stop'])}, {goal(t)} {fmt_price(t['tp1'])}"
-            + (f", fin au plus tard le {paris(plan_end(t)).replace(' ', ' à ')} (sortie au prix du marché)" if plan_end(t) else "")
-            + f" — {st.get(t['status'], t['status'])}" for t in opens)
+        return {**sg, "ideas": [{**x, "send": self.desk.state_of(x["id"])} for x in sg["ideas"]]}
 
     def telegram_state(self) -> dict:
         """Etat du badge : configure ou non (et pourquoi), dernier envoi, ecoute des messages."""
@@ -661,9 +703,9 @@ class App:
             step("Conversation trouvée", okc, f"{ch.get('type', '')} {('@' + name) if name and ch.get('username') else name}".strip() if okc else str(ch),
                  "" if okc else notifier_mod.explain(str(ch)))
         t = getattr(self, "tgchat", None)
-        if not c.chat_telegram:
-            step("Lecture de tes messages", None, "désactivée (Réglages → Discussion Claude : « Répondre à mes messages sur Telegram »)",
-                 "Les idées partent quand même ; le bot ne répond simplement pas à tes messages.")
+        if not c.bot_on:
+            step("Lecture de tes messages", None, "désactivée (Réglages → Telegram : « Répondre aux commandes »)",
+                 "Les idées partent quand même ; le bot ne répond simplement pas à /etat et /idees.")
         elif not (c.telegram_on and tok == c.telegram_token and cid == c.telegram_chat_id):
             pass                                                     # rien a lire tant que ces valeurs ne sont pas enregistrees
         elif not self.running:
@@ -671,13 +713,55 @@ class App:
         elif t and t.last_error:
             step("Lecture de tes messages", False, t.last_error, notifier_mod.explain(t.last_error))
         else:
-            step("Lecture de tes messages", bool(t), ("le bot lit tes messages" + (" et Claude répond" if c.chat_key else " (/etat, /idees, /aide)")) if t else "pas démarrée",
+            step("Lecture de tes messages", bool(t), "le bot répond à /etat, /idees et /aide" if t else "pas démarrée",
                  "" if t else "Redémarre le terminal.")
         last = notifier_mod.last_for(tok, cid)
         if last:
             step("Dernier envoi", bool(last.get("ok")), ("réussi" if last.get("ok") else last.get("detail", "")) + f" ({time.strftime('%d/%m %H:%M', time.localtime(last['t']))})",
                  "" if last.get("ok") else last.get("help", ""))
         return {"steps": steps, "ok": all(x["ok"] is not False for x in steps)}
+
+    def traded(self, sym: str, hours: int, step: float):
+        """V72 : ce qui s'est échangé à chaque tranche de prix sur les dernières heures, d'après CHAQUE transaction : ({prix: (achats, ventes)}, début).
+        None si elles n'y sont pas toutes (rattrapage en cours) : le carnet montre alors la dernière heure reçue en direct. Relu toutes les 2 à
+        60 secondes selon la durée."""
+        m = self.service.markets[sym]
+        fp, now, span = m.fp, self.service.source.now_ms(), hours * 3_600_000
+        if fp is None or step <= 0 or fp.covered_ms(now - span, now) < 0.98 * span:
+            return None
+        key, every = (sym, hours, step), 2_000 if hours <= 1 else 15_000 if hours <= 24 else 60_000
+        hit = self._traded.get(key)
+        if hit and hit[0] == now // every:
+            return hit[1]
+        t0 = (now - span) // 300_000 * 300_000
+        ks = [k for k in m.store.fine_m5()[-(hours * 12 + 2):] if k.t >= t0]
+        if not ks:
+            return None
+        lo, hi = min(k.l for k in ks), max(k.h for k in ks)
+        k0 = int(lo / step + 1e-9)
+        n = int(hi / step + 1e-9) - k0 + 1
+        if n > 5000:
+            return None
+        vol, buy = [0.0] * n, [0.0] * n
+        fp.add_rows(t0, now + 1, k0, n, step, vol, buy)
+        got = ({(k0 + j + 0.5) * step: (buy[j], vol[j] - buy[j]) for j in range(n) if vol[j]}, t0)
+        if len(self._traded) > 8:
+            self._traded.clear()
+        self._traded[key] = (now // every, got)
+        return got
+
+    def big_orders(self, sym: str, per: int, least: float, since: int = 0) -> dict:
+        """V72 : gros ordres au marché par bougie (engine/gros.py) : ceux de CHAQUE transaction, sans trou, complétés par le direct."""
+        ts, tape = self.service.trades.get(sym), self.flow.tapes.get(sym)
+        main = ts.big if ts is not None and getattr(ts, "head_t", None) else None
+        live = tape.big if tape is not None else None
+        least = max(least, gros.floor_of(sym))
+        firsts = [x for x in (main.since() if main else None, live.since() if live else None) if x is not None]
+        return {"big": gros.rows(main, live, ts.head_t if main else None, per, least, since), "bigMin": least, "bigSince": min(firsts, default=None)}
+
+    def _books(self) -> list:
+        """Carnets photographiés : la heatmap (BTC) et les photos légères des autres paires."""
+        return [*getattr(self, "heat", {}).values(), *getattr(self, "shots", {}).values()]
 
     def start_background(self):
         """Demarre les flux temps reel (apres la creation : les tests n'ouvrent aucune connexion)."""
@@ -686,20 +770,43 @@ class App:
             self.feed.start()
         if self.flow:
             self.flow.start()
-        for hr in self.heat.values():
+        for hr in self._books():
             hr.start()
-        for kp in self.liqmaps.values():
-            kp.start()
-        for ts in self.trades.values():
-            ts.start()
         if self.cex:
             self.cex.start()
         if self.options:
             self.options.f.start()
+        if self.radar:
+            self.radar.start()
         if self.quant:
             self.quant.start()
         self.keeper.start()
-        self._chat_restart()
+        self._bot_restart()
+        self.launched = time.time()
+        if self._opening():
+            threading.Thread(target=self._start_archives, name="rattrapage", daemon=True).start()
+        else:
+            self._start_archives()
+        if self.cfg.signal_on:
+            try:
+                self.etf_page()                                  # V72 : les flux des ETF accompagnent chaque idée : lus dès l'ouverture, en tâche de fond
+            except Exception as e:
+                self.service.errors["ETF"] = f"{type(e).__name__}: {e}"
+
+    def _opening(self) -> bool:
+        """V72 : le terminal vient de s'ouvrir et tu attends encore quelque chose : les prix, ton graphique, ou une idée née terminal éteint. Les gros calculs
+        (statistiques, archives) passent après, OPENING_S secondes plus tard au plus. Avant, tout partait en même temps et se disputait le processeur : première
+        idée après plus de deux minutes, contre une vingtaine de secondes sur le même banc."""
+        s = self.service
+        return time.time() - self.launched < OPENING_S and not (s.last_update and s.wanted is None and self.ideas.caught_up())
+
+    def _start_archives(self) -> None:
+        """V72 : rattrapage des archives (transactions exactes, tailles d'ordres, carte des liquidations), une fois l'ouverture faite."""
+        while self._opening():
+            if self.stop.wait(0.25):
+                return
+        for x in (*self.trades.values(), *self.liqmaps.values()):
+            x.start()                                                # sans effet si déjà lancé (paires changées entre-temps)
 
     def shutdown(self):
         self.stop.set()
@@ -708,7 +815,7 @@ class App:
             self.feed.stop()
         if self.flow:
             self.flow.stop()
-        for hr in self.heat.values():
+        for hr in self._books():
             hr.stop()
         for kp in self.liqmaps.values():
             kp.stop()
@@ -724,6 +831,8 @@ class App:
             self.quant.stop()
         if getattr(self, "options", None):
             self.options.f.stop()
+        if getattr(self, "radar", None):
+            self.radar.stop()
         self.keeper.stop()
         if self.tgchat:
             self.tgchat.close()
@@ -894,31 +1003,34 @@ class App:
             pass
         return subcharts.aggregate_funding(rows)
 
-    def series_page(self, sym: str, tf: str, have: str = "", bands: str = "") -> dict:
+    def series_page(self, sym: str, tf: str, have: str = "", bands: str = "", only: str | None = None, gone=None) -> dict:
         """V46 : courbes des VWAP pour la page. Elles ne changent vraiment qu'a chaque nouvelle bougie : tant que la page a la version
         en cours (meme derniere bougie, meme minute), la reponse tient en quelques octets au lieu de 390 Ko toutes les 20 secondes.
-        Les nombres sont ecrits avec 8 chiffres significatifs (bien plus fin qu'un pixel) : la reponse pese moitie moins."""
+        Les nombres sont ecrits avec 8 chiffres significatifs (bien plus fin qu'un pixel) : la reponse pese moitie moins.
+        V72 : `only` : seulement ces courbes (D, W, M, Q, Y : VWAP des périodes ; A : VWAP ancrés) ; None : toutes."""
         svc = self.service
         m = svc.markets.get(sym)
         ok = m is not None and m.ready and tf in TFS and m.store.h1
         st_ = m.store if ok else None                                # version : dernieres bougies connues (1 h, 5 min, 1 min) et minute en cours
         bk = tuple(k for k in vwapx.BAND_KEYS if k in set((bands or "").split(",")))         # V61 : VWAP ancrés avec bandes demandés
+        kinds = None if only is None else tuple(k for k in (*vwapx.KIND_MS, "A") if k in set(only.split(",")))
         ver = (f"{st_.h1[-1].t}:{len(st_.h1)}:{st_.m5[-1].t if st_.m5 else 0}:{st_.m1[-1].t if tf in ('1m', '3m') and st_.m1 else 0}:"
-               f"{int(time.time() // 60)}:{getattr(self, '_epoch', 0)}:{','.join(bk)}") if ok else ""
+               f"{int(time.time() // 60)}:{getattr(self, '_epoch', 0)}:{','.join(bk)}{'' if kinds is None else ':' + ''.join(kinds)}") if ok else ""
         if have and ver and have == ver:
             return {"same": True, "ready": True, "v": ver}
         cache = self.__dict__.setdefault("_series_cache", {})
-        key = (id(svc), sym, tf, bk)
+        key = (id(svc), sym, tf, bk, kinds)
         c = cache.get(key)
         if c is not None and c[0] == ver and ver:
             return c[1]
-        d = svc.get_series(sym, tf, bk)
+        d = svc.get_series(sym, tf, bk, kinds, gone)
         if d.get("ready") and ver:
             d = _slim(d)
             d["v"] = ver
-            cache[key] = (ver, d)
-            if len(cache) > 12:
-                cache.pop(next(iter(cache)), None)
+            now = time.time()                                        # V72 : une réponse ne sert plus après une minute ; douze restaient en mémoire (11 Mo)
+            cache.pop(key, None)
+            cache[key] = (ver, d, now)
+            _trim(cache, 4, lambda x: now - x[2] > 60)
         return d
 
     def forget_states(self) -> None:
@@ -929,13 +1041,14 @@ class App:
 
     STATE_TAIL = 80                                                  # bougies renvoyees a une page qui a deja l'historique
 
-    def state_page(self, sym: str, tf: str, scope: str = "all", src: str = "all", have: str = "") -> dict:
+    def state_page(self, sym: str, tf: str, scope: str = "all", src: str = "all", have: str = "", gone=None) -> dict:
         """V46 : etat d'un graphique pour la page, sans travail inutile.
         - `have` : version que la page affiche deja (champ « v » de sa derniere reponse, pour le meme instrument et la meme unite de
           temps). Rien de neuf depuis : reponse de quelques octets {"same": true} (avant : 310 Ko recalcules et renvoyes toutes les
           2 secondes). Du neuf : seules les dernieres bougies sont renvoyees (« tail »), la page garde le reste.
         - deux demandes du meme etat entre deux rafraichissements (autre onglet, telephone, changement d'unite) : calcule une seule fois."""
         svc = self.service
+        self.page_at, self.page_sym = time.monotonic(), sym          # V72 : une page est ouverte, sur cette paire (voir keep_ready)
         ver = f"{svc.last_update:.3f}.{getattr(self, '_epoch', 0)}"
         m = svc.markets.get(sym)
         ready = m is not None and m.ready
@@ -948,13 +1061,13 @@ class App:
         if c is not None and c[0] == ver and time.time() - c[2] < 6.0:
             st = c[1]
         else:
-            st = svc.get_state(sym, tf, scope, src)
+            st = svc.get_state(sym, tf, scope, src, gone)
             if st.get("ready"):
                 st["v"] = ver
-                cache[key] = (ver, st, time.time())
-                if len(cache) > 16:
-                    for k in sorted(cache, key=lambda k: cache[k][2])[:len(cache) - 16]:
-                        cache.pop(k, None)
+                now = time.time()                                    # V72 : un état ne sert plus après 6 secondes ; seize restaient en mémoire
+                cache.pop(key, None)
+                cache[key] = (ver, st, now)
+                _trim(cache, 6, lambda x: now - x[2] > 6.0)
         if have and st.get("ready") and len(st.get("candles") or ()) > self.STATE_TAIL:
             return {**st, "candles": st["candles"][-self.STATE_TAIL:], "tail": True}
         return st
@@ -1005,7 +1118,8 @@ class App:
         except Exception as e:                                       # la page ne doit jamais casser le terminal
             return {"ok": False, "why": f"{type(e).__name__}: {e}"}
         if out.get("ok", True) is not False:
-            out = {**out, "lever": self._lever_safe(sym, out)}         # V56 : copie (la photo du moteur est gardée en mémoire)
+            wall = self.murs.get(sym)
+            out = {**out, "lever": self._lever_safe(sym, out), "walls": wall.read() if wall else None}      # V56 : copie (la photo du moteur est gardée en mémoire) ; V72 : les murs du graphique
         return out
 
     def etf_page(self) -> dict:
@@ -1068,16 +1182,36 @@ class App:
         except Exception as e:                                       # une erreur ici ne prive pas la page du reste
             return {"error": f"{type(e).__name__}: {e}"}
 
-    LEVER_BANDS = (0.0, 0.01, 0.02, 0.03, 0.05, 0.08, 0.12)
+    def trap_page(self, sym: str) -> dict:
+        """V72 : « Qui est piégé ? » (engine/piege.py) : quel côté perd, à quels prix ses positions sont fermées de force, et ce que ça annonce
+        d'habitude (reports/piege_ALL.json, tools/mesure_piege.py)."""
+        m = self.service.markets.get(sym)
+        if m is None or not getattr(m, "ready", False):
+            return {"ready": False, "symbol": sym, "why": "marché pas encore prêt" if m is not None else f"paire non suivie : {sym}"}
+        from engine import piege
+        with self.trap_lock:
+            s = self.traps.get(sym)
+            if s is None:
+                def oi_at(sym=sym):
+                    kp = self.liqmaps.get(sym)
+                    if kp is not None:
+                        return kp._oi_at()
+                    live = dict(self.service.markets[sym].store.oi)            # carte des liquidations coupée : les 29 jours de Binance
+                    return lambda t: live.get(t - 300_000)
+
+                def ratios(sym=sym):
+                    r, now = getattr(self, "radar", None), self.service.markets[sym].store.ctx.get("ls_global") or []
+                    ser = r.series.get(sym) if r is not None else None         # un mois de relevés, toutes les 4 heures, puis celui de maintenant
+                    return (list(ser.ls) if ser is not None else []) + ([float(now[-1][1])] if now else [])
+                s = self.traps[sym] = piege.Suivi(lambda since, sym=sym: self.service.hours(sym, since), oi_at, ratios, self.source.now_ms)
+        out = s.page(self.service.last_price(sym))
+        rep = reports_mod.load(self.service.report_dirs, "ALL", "piege")
+        return {**out, "symbol": sym, "after": {k: rep.get(k) for k in ("rows", "coins", "period", "lever")} if rep else None}
 
     def lever_view(self, sym: str, snap: dict | None = None) -> dict:
-        """V56 : les STOPS des perpétuels et leur LEVIER.
-        Stops : prix de liquidation ESTIMÉS par le moteur des poches (engine/liquidity.py : chaque hausse de l'intérêt ouvert = nouvelles
-        positions au prix du moment, réparties longs / shorts par le volume acheteur agressif, puis par levier 10x, 25x, 50x, 100x ; un
-        niveau s'éteint quand le prix le touche). Rangés par distance au prix (bandes de 0-1 %, 1-2 %, 2-3 %, 3-5 %, 5-8 %, 8-12 %) et
-        les plus gros paquets de chaque côté. Une estimation : ni les leviers réels ni les prix d'entrée ne sont publics.
-        Levier, mesuré : intérêt ouvert (et son rang sur 30 jours), financement, part des comptes longs (Binance), liquidations réelles
-        des dernières 24 heures (notées par le terminal), intérêt ouvert rapporté au volume du comptant."""
+        """V56 : le LEVIER des perpétuels, mesuré : intérêt ouvert (et son rang sur 30 jours), financement, part des comptes longs (Binance),
+        liquidations réelles des dernières 24 heures (notées par le terminal), intérêt ouvert rapporté au volume du comptant.
+        V72 : les prix où les positions sont fermées de force viennent de trap_page (avant : toute position finissait liquidée, 6 à 15 fois trop)."""
         m = self.service.markets.get(sym)
         if m is None or not getattr(m, "ready", False):
             return {"error": "marché pas encore prêt"}
@@ -1085,37 +1219,11 @@ class App:
         now = self.source.now_ms()
         with self.service.lock:
             price = m.price()
-            eng = m.liq
-            res = eng.pools(price, price * self.LEVER_BANDS[-1], 0.4, 0.0, 10 ** 6, 101.0, m.live_range(price))   # paquets de 0,4 %
             oi_pts = sorted(m.store.oi.items())
             oi_now = m.store.oi_now
             d1, d7 = m.oi_change(86_400_000), m.oi_change(7 * 86_400_000)      # V70 : même mesure que le panneau Marché
             prem, fund_rows = dict(m.store.ctx.get("premium") or {}), list(m.store.ctx.get("funding") or [])
-            levs, wts, mmr = tuple(eng.levs), tuple(eng.wts), eng.mmr
-        pools = res.get("pools") or []
         unit = sym.replace("USDT", "")
-
-        def bands(side):
-            out = []
-            for a, b in zip(self.LEVER_BANDS, self.LEVER_BANDS[1:]):
-                sel = [p for p in pools if p["side"] == side and a <= abs(p["price"] / price - 1) < b]
-                out.append({"from": a, "to": b, "usd": sum(p["size"] * p["price"] for p in sel), "coins": sum(p["size"] for p in sel)})
-            return out
-
-        def top(side):                                               # les plus gros paquets, à plus de 1 % l'un de l'autre (des zones distinctes)
-            sel = []
-            for p in sorted((p for p in pools if p["side"] == side), key=lambda p: -p["size"] * p["price"]):
-                if all(abs(p["price"] / q["price"] - 1) > 0.01 for q in sel):
-                    sel.append(p)
-                if len(sel) == 4:
-                    break
-            return [{"price": p["price"], "lo": p["lo"], "hi": p["hi"], "dist": p["price"] / price - 1, "usd": p["size"] * p["price"],
-                     "coins": p["size"], "born": p.get("born")} for p in sel]
-        wsum = sum(wts) or 1
-        stops = {"price": price, "longs": {"bands": bands("long"), "top": top("long"), "usd": sum(p["size"] * p["price"] for p in pools if p["side"] == "long")},
-                 "shorts": {"bands": bands("short"), "top": top("short"), "usd": sum(p["size"] * p["price"] for p in pools if p["side"] == "short")},
-                 "tiers": [{"lev": lv, "dist": max(0.0, 1.0 / lv - mmr), "weight": w / wsum} for lv, w in zip(levs, wts)],
-                 "span": self.LEVER_BANDS[-1], "steps": eng.steps}
         # intérêt ouvert : maintenant, variations, rang parmi les relevés des 30 derniers jours
         cur = (int(oi_now[0]), float(oi_now[1])) if oi_now else (oi_pts[-1] if oi_pts else None)
         oi = None
@@ -1134,7 +1242,7 @@ class App:
         sp = (((snap or {}).get("spotPerp") or {}).get("windows") or {}).get("24h") or {}
         spot_vol = (sp.get("spot") or {}).get("volUsd")
         perp_vol = (sp.get("perp") or {}).get("volUsd")
-        return {"stops": stops, "oi": oi,
+        return {"oi": oi,
                 "funding": {"binance": fu, "annual": fu * 24 / fund_h * 365 if fu is not None else None, "next": prem.get("next_funding"),
                             "okx": (others.get("okx") or {}).get("funding"), "bybit": (others.get("bybit") or {}).get("funding")},
                 "longShare": drv.get("longShare"), "longShort": drv.get("longShort"),
@@ -1245,7 +1353,9 @@ class App:
                 out["liqOk"] = out["liqSince"] is not None
             else:
                 out.update(liqOk=False, liqLong=[], liqShort=[], liqEx=[], liqSince=None)
+        self._ind_cache.pop((sym, tf, fund, spot, liq), None)
         self._ind_cache[(sym, tf, fund, spot, liq)] = (key, out)
+        _trim(self._ind_cache, 4)                                    # V72 : seulement les derniers graphiques ouverts (avant : tous ceux déjà vus)
         return out
 
     def size_flow(self, sym: str, tf: str) -> dict:
@@ -1335,37 +1445,62 @@ class App:
                 self.notifier = TelegramNotifier(cfg.telegram_token, cfg.telegram_chat_id, cfg.telegram_api_base) \
                     if cfg.telegram_on else ConsoleNotifier()
                 self.alerts = AlertEngine(cfg, self.notifier)
-                self.social = Influencers(cfg)
-                self.desk = TradeDesk(cfg, self.notifier, log=self.alerts._log, opinions=self.social.opinions, candles=self.service.recent_m5)
+                self._new_desk(cfg)
                 self.cfg = cfg
-                self.service.cfg = cfg                       # les reglages d'idees (seuil, levier, quota) s'appliquent tout de suite
+                self.service.cfg = cfg                       # les reglages d'idees (sens, levier) s'appliquent tout de suite
                 for m in self.service.markets.values():
                     m.cfg = cfg
-                self.service._sig_cache.clear()
-                self.assistant.cfg = cfg
                 for k, ts in self.trades.items():                # V40.1 : jours d'historique du flux par taille, sans redemarrer
                     if ":hist:" in k:
                         ts.days = getattr(cfg, "sizeflow_history_days", ts.days)
                         if self.running:
                             ts.start()
-                self._chat_restart()
+                self._bot_restart()
+
+    def _new_desk(self, cfg) -> None:
+        """Bureau des idées refait avec les nouveaux réglages. V72 : une idée en train de partir finit d'abord (20 s au plus) ; sinon le nouveau bureau, relu
+        trop tôt sur le disque, ne la connaîtrait pas et l'enverrait une deuxième fois."""
+        got = self.ideas_lock.acquire(timeout=20)
+        try:
+            self.desk = TradeDesk(cfg, self.notifier, log=self.alerts._log, candles=self.service.since, compose=self.ideas.compose)
+        finally:
+            if got:
+                self.ideas_lock.release()
 
     def alert_cycle(self, service):
         if service is not self.service:          # ancien service (apres un changement de reglages)
             return
-        states = {s: service.get_state(s, self.cfg.alert_tf) for s, m in service.markets.items() if m.ready}
-        if not states:
+        ready = [s for s, m in service.markets.items() if m.ready]
+        if not ready:
             return
+        self.trade_cycle(service, ready)                         # V72 : les idées d'abord, le reste ne doit pas les retarder
         self.watch_data()
-        macro = None
-        if self.cfg.alert_macro and self.cfg.alert_mode == "all":
+        # V72 : l'état complet de chaque paire ne sert ici qu'aux alertes de zones, de poches et d'annonces. Avant, il était recalculé à chaque passage même
+        # quand elles sont coupées (le réglage par défaut) : peu de chose ensuite, mais de 5 à 15 secondes de plus à l'ouverture.
+        if any(self.alerts.extras_on(k) for k in ("alert_zones", "alert_sweep", "alert_macro")):
+            states, macro = {s: service.get_state(s, self.cfg.alert_tf) for s in ready}, None
+            if self.cfg.alert_macro:
+                try:
+                    macro = service.analysis(ready[0])["macro"]
+                except Exception:
+                    macro = None
+            self.alerts.run_cycle(states, macro)
+        self.reading_cycle(service, ready)
+        self.keep_ready(service, ready)
+
+    def keep_ready(self, service, symbols) -> None:
+        """V72 : toutes les paires restent prêtes à s'afficher tant qu'une page est ouverte, celle que l'on regarde en dernier (elle l'est déjà presque)."""
+        done = self.__dict__.setdefault("_warm_at", {})
+        for s in sorted(symbols, key=lambda x: x == getattr(self, "page_sym", None)):
+            now = time.monotonic()
+            if now - getattr(self, "page_at", -1e9) > SCREEN_S or now - done.get((id(service), s), -1e9) < READY_S:
+                continue
             try:
-                macro = service.analysis(next(iter(states)))["macro"]
-            except Exception:
-                macro = None
-        self.alerts.run_cycle(states, macro)
-        self.trade_cycle(service, list(states))
-        self.reading_cycle(service, list(states))
+                service.warm(s)
+                service.errors.pop("préparation", None)
+            except Exception as e:                                   # le même calcul dira son erreur à la page si elle demande cette paire
+                service.errors["préparation"] = f"{s} : {type(e).__name__}: {e}"
+            done[(id(service), s)] = time.monotonic()
 
     def reading_cycle(self, service, symbols):
         """Une lecture par jour et par paire (historique des analyses), puis le prix 24 h / 3 j / 7 j apres les lectures passees."""
@@ -1380,24 +1515,24 @@ class App:
             service.errors["lectures"] = f"{type(e).__name__}: {e}"
 
     def trade_cycle(self, service, symbols):
-        """Idees de trade : suit les idees ouvertes sur les bougies 5 min, puis envoie les nouvelles (quota hebdomadaire)."""
-        if not self.cfg.signal_on:
+        """Idées de trade : suit celles qui sont ouvertes, puis envoie les nouvelles, y compris celles nées terminal éteint (alerts/ideas.py)."""
+        if not self.ideas_lock.acquire(blocking=False):          # l'autre fil s'en occupe déjà
             return
         try:
-            now = self.source.now_ms()
-            sigs = {s: service.signals(s) for s in symbols}
-            m5s = {}
-            for s in symbols:
-                open_ = [t["checked"] for t in self.desk.trades if t["symbol"] == s and t["status"] in OPEN]
-                if open_:
-                    m5s[s] = service.recent_m5(s, min(open_))
-            for s in symbols:                                       # fiches d'une version d'avant : completees (V24) ou refaites avec la regle mesuree (V68)
-                if any(t["symbol"] == s and self.desk.outdated(t) for t in self.desk.trades):
-                    self.desk.backfill(s, service.all_m5(s), now)
-            self.desk.run_cycle(sigs, m5s, now)
+            self.ideas.cycle(service, symbols)
             service.errors.pop("idees", None)
         except Exception as e:
             service.errors["idees"] = f"{type(e).__name__}: {e}"
+        finally:
+            self.ideas_lock.release()
+
+    def ideas_loop(self, every: float = 2.0):
+        """V72 : les idées ont leur propre fil : elles n'attendent pas la boucle principale, occupée à relire les paires. Dès que le radar et les prix sont lus,
+        celle qui est née terminal éteint part ; ensuite, chaque nouvelle idée part dans les secondes qui suivent son jugement."""
+        while not self.stop.wait(every):
+            s = self.service
+            if s.last_update and self.ideas.due():               # last_update : chaque paire a été lue au moins une fois
+                self.trade_cycle(s, [k for k, m in s.markets.items() if m.ready])
 
     def refresh_loop(self):
         while not self.stop.is_set():
@@ -1411,7 +1546,9 @@ class App:
     # --- bilan macro de la semaine (V18) ---
     def macro_week_tick(self, force: bool = False) -> None:
         """Toutes les 30 minutes : le bilan de la semaine en cours est recalcule et archive (une version par semaine, meme sans ouvrir la page).
-        Si l'option est cochee, il part sur Telegram le samedi a partir de 8 h UTC (les chiffres americains de la semaine sont sortis)."""
+        Si l'option est cochee, il part sur Telegram le samedi a partir de 8 h UTC (les chiffres americains de la semaine sont sortis).
+        V72 : terminal éteint tout le week-end, il part à la réouverture, tant que le bilan suivant n'est pas dû."""
+        from engine import macroweek
         now = time.time()
         ext = self.service.ext
         fred_t = (ext.updated.get("fred"), ext.updated.get("calendar")) if ext else None
@@ -1424,8 +1561,14 @@ class App:
             self.service.errors["bilan macro"] = f"{type(e).__name__}: {str(e)[:120]}"
             return
         self.service.errors.pop("bilan macro", None)
-        due = rep["start"] + 5 * 86_400_000 + 8 * 3_600_000
-        if self.cfg.macro_week_telegram and self.cfg.telegram_on and not rep.get("sentAt") and self.service.source.now_ms() >= due and self._macro_ready(rep, "_mw_tick"):
+        if not (self.cfg.macro_week_telegram and self.cfg.telegram_on):
+            return
+        if self.service.source.now_ms() < rep["start"] + 5 * 86_400_000 + 8 * 3_600_000:
+            try:
+                rep = self.service.macro_week(macroweek.week_key(rep["start"] - macroweek.WEEK))
+            except (KeyError, ValueError):
+                return
+        if not self.service.macro_was_sent("week", rep) and self._macro_ready(rep, "_mw_tick"):
             self.send_macro("week", rep["week"])
 
     # --- bilans macro en image (V69) ---
@@ -1512,30 +1655,8 @@ class App:
             rep = self.service.macro_month(key)
         except (KeyError, ValueError):
             return
-        if not rep.get("sentAt") and self._macro_ready(rep, "_mm_tick"):
+        if not self.service.macro_was_sent("month", rep) and self._macro_ready(rep, "_mm_tick"):
             self.send_macro("month", key)
-
-    def macro_month_research(self, key: str | None) -> dict:
-        """Recherche de Claude pour le mois : rapports des grandes banques, discussion au sein de la Fed, projections ; tableau des banques."""
-        from alerts.assistant import MONTH_PROMPT
-        from engine import macromonth
-        rep = self.service.macro_month(key)
-        res = self.assistant.ask(MONTH_PROMPT, src="mois", context=rep["summary"], web_uses=10)
-        if res.get("ok"):
-            text, rows = macromonth.parse_banks(res["answer"])
-            self.service.macro_month_banks(rep["month"], {"text": text, "rows": rows, "t": int(time.time() * 1000), "usd": round(res.get("usd", 0.0), 4),
-                                                          "model": res.get("model")})
-        return {**res, "month": rep["month"]}
-
-    def macro_week_comment(self, key: str | None) -> dict:
-        """Commentaire de Claude sur une semaine : rapports, geopolitique, institutionnels (recherche web), a partir du bilan chiffre."""
-        from alerts.assistant import WEEK_PROMPT
-        rep = self.service.macro_week(key)
-        res = self.assistant.ask(WEEK_PROMPT, src="bilan", context=rep["summary"], web_uses=6)
-        if res.get("ok"):
-            self.service.macro_week_comment(rep["week"], {"text": res["answer"], "t": int(time.time() * 1000), "usd": round(res.get("usd", 0.0), 4),
-                                                         "model": res.get("model")})
-        return {**res, "week": rep["week"]}
 
     # --- mise a jour automatique (updater.py) ---
     def start_updates(self):
@@ -1650,7 +1771,7 @@ class App:
         expect = {}
         for s in syms:
             try:
-                expect[s] = reports_mod.div_expect(self.service.report_dirs, s) or reports_mod.terminal_expect(self.service.report_dirs, s)
+                expect[s] = reports_mod.swing_expect(self.service.report_dirs, s)
             except Exception:
                 expect[s] = None
         prices = {s: self.service.last_price(s) for s in syms}
@@ -1681,15 +1802,11 @@ class App:
                 "alertMinScore": c.alert_min_score, "alertTf": c.alert_tf, "alertCooldownHours": c.alert_cooldown_hours,
                 "alertMode": c.alert_mode, "alertSweep": c.alert_sweep, "alertMacro": c.alert_macro, "alertZones": c.alert_zones, "historyYears": c.history_years,
                 "footprintDays": c.footprint_days, "sizeHistDays": getattr(c, "sizeflow_history_days", 90), "trades": {s: t.status() for s, t in getattr(self, "trades", {}).items()},
-                "signalOn": c.signal_on, "signalMinScore": c.signal_min_score, "signalMaxWeek": c.signal_max_week, "signalMaxPerSymbol": c.signal_max_per_symbol,
-                "signalLeverage": c.signal_leverage, "signalTrendGate": c.signal_trend_gate, "signalDirection": c.signal_direction, "signalOpposite": c.signal_opposite,
+                "signalOn": c.signal_on, "signalLeverage": c.signal_leverage, "signalDirection": c.signal_direction,
                 "macroWeekTelegram": c.macro_week_telegram, "macroMonthTelegram": c.macro_month_telegram, "optionTelegram": c.option_telegram,
-                "x": {"on": c.x_on, "configured": bool(c.x_token and c.x_accounts), "tokenHint": ("..." + c.x_token[-4:]) if c.x_token else "",
-                      "accounts": list(c.x_accounts), "posts": c.x_posts},
+                "botOn": c.bot_on,
                 "etf": {"on": getattr(c, "etf_on", True), "configured": bool(getattr(c, "etf_key", "")),
                         "keyHint": ("..." + c.etf_key[-4:]) if getattr(c, "etf_key", "") else ""},
-                "chat": {"configured": bool(c.chat_key), "keyHint": ("..." + c.chat_key[-4:]) if c.chat_key else "", "model": c.chat_model, "web": c.chat_web,
-                         "telegram": c.chat_telegram, "budget": c.chat_budget},
                 "update": {"auto": c.update_auto, "branch": c.update_branch, "repo": c.update_repo, "configured": bool(c.update_token),
                            "tokenHint": ("..." + c.update_token[-4:]) if c.update_token else ""}}
 
@@ -1736,46 +1853,16 @@ class App:
             upd["TERMINAL_ALERT_MACRO"] = "1" if body["alertMacro"] else "0"
         if body.get("signalOn") is not None:
             upd["TERMINAL_SIGNALS"] = "1" if body["signalOn"] else "0"
-        if body.get("signalMinScore") is not None:
-            upd["TERMINAL_SIGNAL_MIN_SCORE"] = str(max(40, min(95, float(body["signalMinScore"]))))
-        if body.get("signalMaxWeek") is not None:
-            upd["TERMINAL_SIGNAL_MAX_WEEK"] = str(max(1, min(10, int(body["signalMaxWeek"]))))
-        if body.get("signalMaxPerSymbol") is not None:
-            upd["TERMINAL_SIGNAL_MAX_PER_SYMBOL"] = str(max(1, min(10, int(body["signalMaxPerSymbol"]))))
         if body.get("signalLeverage") is not None:
             upd["TERMINAL_SIGNAL_LEVERAGE"] = str(max(1, min(125, float(body["signalLeverage"]))))
         if body.get("signalDirection") in ("long", "short", "both"):
             upd["TERMINAL_SIGNAL_DIRECTION"] = body["signalDirection"]
-        if body.get("signalOpposite") in ("hedge", "never"):
-            upd["TERMINAL_SIGNAL_OPPOSITE"] = body["signalOpposite"]
-        if body.get("signalTrendGate") is not None:
-            upd["TERMINAL_SIGNAL_TREND_GATE"] = "1" if body["signalTrendGate"] else "0"
-        if body.get("xToken"):
-            tok = str(body["xToken"]).strip()
-            if len(tok) > 400 or re.search(r"\s", tok):
-                raise ValueError("jeton X invalide (une seule chaîne, sans espace)")
-            upd["TERMINAL_X_BEARER_TOKEN"] = tok
-        if body.get("xClearToken"):
-            upd["TERMINAL_X_BEARER_TOKEN"] = ""
-        if "xAccounts" in body:
-            upd["TERMINAL_X_ACCOUNTS"] = ",".join(clean_handles(body["xAccounts"]))
-        if body.get("xPosts") is not None:
-            upd["TERMINAL_X_POSTS"] = str(max(5, min(20, int(body["xPosts"]))))
-        if body.get("xOn") is not None:
-            upd["TERMINAL_X_ON"] = "1" if body["xOn"] else "0"
         if body.get("macroWeekTelegram") is not None:
             upd["TERMINAL_MACRO_WEEK_TELEGRAM"] = "1" if body["macroWeekTelegram"] else "0"
         if body.get("optionTelegram") is not None:
             upd["TERMINAL_OPTION_TELEGRAM"] = "1" if body["optionTelegram"] else "0"
         if body.get("macroMonthTelegram") is not None:
             upd["TERMINAL_MACRO_MONTH_TELEGRAM"] = "1" if body["macroMonthTelegram"] else "0"
-        if body.get("chatKey"):
-            key = str(body["chatKey"]).strip()
-            if not re.fullmatch(r"[A-Za-z0-9_\-]{20,300}", key):
-                raise ValueError("clé API Claude invalide (une seule chaîne, du type sk-ant-...)")
-            upd["TERMINAL_ANTHROPIC_API_KEY"] = key
-        if body.get("chatClearKey"):
-            upd["TERMINAL_ANTHROPIC_API_KEY"] = ""
         if body.get("etfKey"):                                       # V65 : clé SoSoValue (seconde source des flux des ETF)
             key = str(body["etfKey"]).strip()
             if not re.fullmatch(r"[A-Za-z0-9_\-]{8,300}", key):
@@ -1783,14 +1870,8 @@ class App:
             upd["TERMINAL_SOSOVALUE_API_KEY"] = key
         if body.get("etfClearKey"):
             upd["TERMINAL_SOSOVALUE_API_KEY"] = ""
-        if body.get("chatModel") in CHAT_MODELS:
-            upd["TERMINAL_CHAT_MODEL"] = body["chatModel"]
-        if body.get("chatWeb") is not None:
-            upd["TERMINAL_CHAT_WEB"] = "1" if body["chatWeb"] else "0"
-        if body.get("chatTelegram") is not None:
-            upd["TERMINAL_CHAT_TELEGRAM"] = "1" if body["chatTelegram"] else "0"
-        if body.get("chatBudget") is not None:
-            upd["TERMINAL_CHAT_BUDGET"] = str(max(0.0, min(1000.0, float(body["chatBudget"]))))
+        if body.get("botOn") is not None:
+            upd["TERMINAL_CHAT_TELEGRAM"] = "1" if body["botOn"] else "0"
         if body.get("updateToken"):
             tok = str(body["updateToken"]).strip()
             if len(tok) > 255 or not re.fullmatch(r"[A-Za-z0-9_]+", tok):
@@ -1911,7 +1992,24 @@ def make_handler(app: App):
 
         def do_GET(self):
             with SLOW.track("GET " + self.path):
-                return self._do_get()
+                return self._quiet(self._do_get)
+
+        def _quiet(self, answer):
+            """V72 : page fermée ou rechargée pendant la réponse : plus personne n'écoute. Avant, une longue trace d'erreur s'affichait dans la fenêtre du terminal."""
+            try:
+                with calme.page:                                     # V72 : pendant une réponse, les gros calculs de fond s'écartent
+                    return answer()
+            except ConnectionError:
+                self.close_connection = True
+
+        def _gone(self) -> bool:
+            """V72 : la page a abandonné cette demande (paire ou unité de temps changée entre-temps) : le navigateur a fermé la connexion."""
+            try:
+                return bool(select.select([self.connection], [], [], 0)[0]) and not self.connection.recv(1, socket.MSG_PEEK)
+            except OSError:
+                return True
+            except ValueError:                                       # trop de connexions pour select : on ne sait pas, on répond
+                return False
 
         def _do_get(self):
             if not self._host_ok():
@@ -1923,7 +2021,7 @@ def make_handler(app: App):
                     sym = (q.get("symbol") or [app.cfg.symbols[0]])[0].upper()
                     tf = (q.get("tf") or ["1h"])[0]
                     return self._json(app.state_page(sym, tf, (q.get("gexScope") or ["all"])[0], (q.get("gexSrc") or ["all"])[0],
-                                                     (q.get("v") or [""])[0]))
+                                                     (q.get("v") or [""])[0], self._gone))
                 if u.path == "/api/config":
                     c = app.cfg
                     return self._json({"symbols": list(c.symbols), "tfs": list(TFS), "alertTfs": list(ALERT_TFS), "source": c.source,
@@ -1937,7 +2035,11 @@ def make_handler(app: App):
                                        "version": VERSION, "api": API_LEVEL, "supervised": app.updates_on, "stale": app.code_stale})
                 if u.path == "/api/vp":
                     sym = (q.get("symbol") or [app.cfg.symbols[0]])[0].upper()
-                    return self._json(app.service.get_vp(sym, (q.get("tf") or ["1h"])[0]))
+                    return self._json(app.service.get_vp(sym, (q.get("tf") or ["1h"])[0], self._gone))
+                if u.path == "/api/vprange":                          # V72 : profil exact d'une période (secondes) : partie visible, outils de dessin
+                    sym = (q.get("symbol") or [app.cfg.symbols[0]])[0].upper()
+                    a, b = (int(float((q.get(k) or ["0"])[0] or 0)) * 1000 for k in ("from", "to"))
+                    return self._json(app.service.get_range(sym, a, b))
                 if u.path == "/api/profiles":                         # V50 : profils longs (trimestre, année, mois et année précédents, tout)
                     sym = (q.get("symbol") or [app.cfg.symbols[0]])[0].upper()
                     kinds = [k for k in (q.get("kinds") or [""])[0].split(",") if k][:8]
@@ -1960,6 +2062,9 @@ def make_handler(app: App):
                     return self._json(app.service.macro_month((q.get("month") or [None])[0] or None))
                 if u.path == "/api/macromonths":
                     return self._json(app.service.macro_months())
+                if u.path == "/api/ideacard.png":                    # V72 : l'image envoyée pour une idée
+                    png = app.desk.png((q.get("id") or [""])[0])
+                    return self._png(png) if png else self._json({"error": "image introuvable (seules les plus récentes sont gardées)"}, 404)
                 if u.path == "/api/macrocard.png":                   # V69 : l'image du bilan macro, la même que sur Telegram
                     png, _ = app.macro_card("month" if (q.get("kind") or [""])[0] == "month" else "week", (q.get("key") or [None])[0] or None)
                     return self._png(png) if png else self._json({"error": "le dessin a échoué : " + app.service.errors.get("image du bilan", "")}, 500)
@@ -1972,7 +2077,7 @@ def make_handler(app: App):
                     return self._json(app.service.get_mtf(sym, (q.get("tf") or ["1h"])[0]))
                 if u.path == "/api/series":
                     sym = (q.get("symbol") or [app.cfg.symbols[0]])[0].upper()
-                    return self._json(app.series_page(sym, (q.get("tf") or ["1h"])[0], (q.get("v") or [""])[0], (q.get("bands") or [""])[0]))
+                    return self._json(app.series_page(sym, (q.get("tf") or ["1h"])[0], (q.get("v") or [""])[0], (q.get("bands") or [""])[0], (q.get("only") or [None])[0], self._gone))
                 if u.path == "/api/overview":
                     o = app.service.overview()
                     o["alerts"] = [{"t": a["t"], "text": a["text"].split("\n")[0], "sent": a.get("sent")} for a in app.alerts.log[-6:][::-1]]
@@ -1981,11 +2086,11 @@ def make_handler(app: App):
                     o["trades"] = {s: t.status() for s, t in app.trades.items()}
                     o["errors"] = app.service.errors
                     d = app.desk.public(app.source.now_ms())
-                    o["week"], o["tradeStats"], o["openTrades"] = d["week"], d["stats"], [t for t in d["trades"] if t["status"] in ("pending", "active", "tp1")]
+                    o["pace"], o["tradeStats"], o["openTrades"] = d["pace"], d["stats"], [t for t in d["trades"] if t["status"] in ("pending", "active", "tp1")]
                     o["bias"] = d["bias"]
                     for card in o.get("symbols") or []:                         # V25.3 : l'idee du moment est-elle partie ? sinon pourquoi
                         if card.get("idea") and card["idea"].get("side"):
-                            card["idea"] = {**card["idea"], "send": app.idea_state(card["symbol"], card["idea"])}
+                            card["idea"] = {**card["idea"], "send": app.desk.state_of(card["idea"]["key"])}
                     return self._json(o)
                 if u.path == "/api/signals":
                     syms = [(q.get("symbol") or [""])[0].upper()] if (q.get("symbol") or [""])[0] else list(app.service.markets)
@@ -1993,7 +2098,7 @@ def make_handler(app: App):
                         if sy not in app.service.markets:
                             raise KeyError(f"symbole inconnu : {sy}")
                     return self._json({"symbols": {sy: app.signals_with_state(sy) for sy in syms}, "desk": app.desk.public(app.source.now_ms()),
-                                       "on": app.cfg.signal_on, "direction": app.cfg.signal_direction})
+                                       "radar": app.ideas.radar_view(), "on": app.cfg.signal_on, "direction": app.cfg.signal_direction})
                 if u.path == "/api/backtest":
                     lab = (q.get("label") or [""])[0]
                     if not lab:
@@ -2010,18 +2115,10 @@ def make_handler(app: App):
                     lec = app.service.lecture(sym)
                     idea = lec.get("idea")
                     return self._json({**lec, "deskBias": app.desk.bias(app.source.now_ms()),
-                                       "ideaSend": app.idea_state(sym, idea) if idea and idea.get("side") else None})
+                                       "ideaSend": app.desk.state_of(idea["key"]) if idea and idea.get("side") else None})
                 if u.path == "/api/strategy":
                     sym = (q.get("symbol") or [app.cfg.symbols[0]])[0].upper()
                     return self._json(app.service.strategy(sym))
-                if u.path == "/api/influencers":
-                    sym = (q.get("symbol") or [app.cfg.symbols[0]])[0].upper()
-                    side = (q.get("side") or ["long"])[0]
-                    if sym not in app.service.markets:
-                        raise KeyError(f"symbole inconnu : {sym}")
-                    if side not in ("long", "short"):
-                        raise ValueError("sens invalide (long ou short)")
-                    return self._json(app.social.opinions(sym, side))
                 if u.path == "/api/analysis":
                     sym = (q.get("symbol") or [app.cfg.symbols[0]])[0].upper()
                     return self._json(app.service.analysis(sym))
@@ -2048,6 +2145,8 @@ def make_handler(app: App):
                     except ValueError:
                         wmin = None
                     return self._json(app.quant_page((q.get("symbol") or [app.cfg.symbols[0]])[0].upper(), wmin))
+                if u.path == "/api/piege":                           # V72 : « Qui est piégé ? » (page Quant)
+                    return self._json(_slim(app.trap_page((q.get("symbol") or [app.cfg.symbols[0]])[0].upper())))
                 if u.path == "/api/etf":                             # V65 : flux des ETF (onglet Quant)
                     return self._json(app.etf_page())
                 if u.path == "/api/options":                         # V71 : page Options (flux d'options du Bitcoin)
@@ -2068,7 +2167,7 @@ def make_handler(app: App):
                     mp = kp.map
                     out = mp.query(int(f1("t0", 0)), int(f1("t1", 0)), f1("lo", 0), f1("hi", 0), int(f1("cols", 300)), int(f1("rows", 250)),
                                    app.service.last_price(sym)) if mp else {"ready": False, "why": "carte en préparation"}
-                    out.update(symbol=sym, status=kp.status(), unit=sym.upper().replace("USDT", ""))
+                    out.update(symbol=sym, status=kp.status(), unit=sym.upper().replace("USDT", ""), real=MAP_REAL)      # V72 : montants ramenés à la réalité
                     return self._json(out)
                 if u.path == "/api/heat":
                     sym = (q.get("symbol") or [app.cfg.symbols[0]])[0].upper()
@@ -2092,7 +2191,16 @@ def make_handler(app: App):
                                            "why": "flux d'ordres désactivé (TERMINAL_ORDERFLOW=0 ou flux temps réel coupé)"})
                     f1 = lambda k, d: float((q.get(k) or [d])[0] or d)
                     center = f1("center", 0.0) or None
-                    return self._json(app.flow.ladder(sym, f1("step", 0.0), int(f1("rows", 60)), center, int(f1("since", 0))))
+                    wall = app.murs.get(sym)
+                    hours = max(1, min(168, int(f1("hours", 1))))
+                    got = app.traded(sym, hours, f1("step", 0.0))
+                    out = app.flow.ladder(sym, f1("step", 0.0), int(f1("rows", 60)), center, wall.deep() if wall else None, got)
+                    out["hours"] = hours if got else 1
+                    if f1("per", 0):                                                           # V72 : gros ordres, une somme par bougie
+                        out.update(app.big_orders(sym, int(f1("per", 0)), f1("min", 0.0), int(f1("since", 0))))
+                    if wall and (q.get("walls") or ["0"])[0] == "1":                            # V72 : murs d'achat et de vente (relus toutes les 5 s)
+                        out["walls"] = wall.read()
+                    return self._json(out)
                 if u.path == "/api/price":
                     return self._json(app.live_price((q.get("symbol") or [app.cfg.symbols[0]])[0].upper()))
                 if u.path == "/api/prices":                          # V69 : pastilles de la barre du haut
@@ -2107,14 +2215,9 @@ def make_handler(app: App):
                     return self._json(app.update_status())
                 if u.path == "/api/history":
                     return self._json({**app.history(), "readings": app.readings.public(), "direction": app.cfg.signal_direction,
-                                       "opposite": getattr(app.cfg, "signal_opposite", "hedge"),
                                        "since": int(app.started * 1000), "source": app.cfg.source, "symbols": list(app.cfg.symbols)})
                 if u.path == "/api/history/trade":
                     return self._json(app.trade_detail((q.get("id") or [""])[0]))
-                if u.path == "/api/chat":
-                    t = app.tgchat
-                    return self._json({**app.assistant.status(), "history": app.assistant.history(),
-                                       "telegramListening": bool(t), "telegramError": t.last_error if t else None})
                 if u.path == "/api/alerts":
                     return self._json({"telegram": app.cfg.telegram_on, "log": app.alerts.log[-20:][::-1],
                                        "errors": app.service.errors})
@@ -2138,7 +2241,7 @@ def make_handler(app: App):
 
         def do_POST(self):
             with SLOW.track("POST " + self.path.split("?")[0]):
-                return self._do_post()
+                return self._quiet(self._do_post)
 
         def _do_post(self):
             if not self._host_ok() or self.headers.get("X-Terminal-Token") != app.token:
@@ -2158,33 +2261,12 @@ def make_handler(app: App):
                     return self._json(app.prefs_sync_dir(body))
                 if path == "/api/prefs/import":
                     return self._json(app.prefs_import(body))
-                if path == "/api/chat":
-                    fo = body.get("focus") if isinstance(body.get("focus"), dict) else None
-                    focus = {k: str(fo[k])[:20] for k in ("symbol", "tf", "layout") if fo and fo.get(k)} if fo else None
-                    return self._json(app.assistant.ask(str(body.get("question") or ""), src="web", focus=focus))
-                if path == "/api/macroweek/comment":
-                    return self._json(app.macro_week_comment(str(body.get("week") or "") or None))
-                if path == "/api/macromonth/research":
-                    return self._json(app.macro_month_research(str(body.get("month") or "") or None))
                 if path == "/api/options/depth":                     # V71 : mesurer le flux d'options sur deux ans au lieu de 30 jours
                     return self._json(app.options_depth(int(body.get("days") or 30)))
-                if path == "/api/chat/reset":
-                    app.assistant.reset()
-                    return self._json({"ok": True})
-                if path == "/api/chat/install":
-                    ok, msg = install_sdk()
-                    if ok:
-                        app._chat_restart()
-                    return self._json({"ok": ok, "detail": msg, **app.assistant.status()})
                 if path == "/api/update/check":
                     return self._json(app.update_check(install=False))
                 if path == "/api/update/apply":
                     return self._json(app.update_check(install=True))
-                if path == "/api/flow/reset":
-                    sym = str(body.get("symbol") or app.cfg.symbols[0]).upper()
-                    if app.flow:
-                        app.flow.reset(sym)
-                    return self._json({"ok": bool(app.flow), "symbol": sym})
                 if path == "/api/vps":
                     return self._json({**app.service.set_vp(body.get("specs"), body.get("anchors", app.service.vp_state["anchors"])), "ok": True})
                 if path == "/api/test/binance":
@@ -2203,8 +2285,6 @@ def make_handler(app: App):
                         app.save_settings({"telegramToken": tok, "telegramChatId": cid})      # V25 : un test reussi enregistre tout seul
                         saved = True
                     return self._json({"ok": ok, "detail": detail if ok else notifier_mod.explain(detail), "raw": detail, "saved": saved})
-                if path == "/api/test/x":
-                    return self._json(app.social.test(str(body.get("token") or "").strip() or None, body.get("handle")))
                 if path == "/api/telegram/diagnose":
                     return self._json(app.telegram_diagnose(str(body.get("token") or "").strip() or None, str(body.get("chatId") or "").strip() or None))
                 if path == "/api/telegram/chatid":

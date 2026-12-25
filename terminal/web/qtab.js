@@ -1,19 +1,20 @@
-// Page « Quant » (V69) : trois questions, toujours dans le même ordre.
+// Page « Quant » (V69) : des questions, toujours dans le même ordre.
 //   1. Qui achète, qui vend ?    pression du marché, prix et achats nets, qui fait bouger le prix, carnet d'ordres
-//   2. Où est le levier ?        positions ouvertes, funding et foule, qui ouvre et qui ferme, liquidations, positions menacées
-//   3. Que font les gros ?       ETF, gros ordres au marché, options, puis (replié) détenteurs, gros ordres d'options, bourse par bourse
+//   2. Qui est piégé ? (V72)     quel côté perd depuis un mois, à quel prix il doit fermer (/api/piege), et les vraies fermetures de force
+//   3. Où est le levier ?        positions ouvertes, funding et foule, qui ouvre et qui ferme
+//   4. Que font les gros ?       ETF, gros ordres au marché, options, puis (replié) détenteurs, gros ordres d'options, bourse par bourse
 // Une seule période pour tous les graphiques (24 h, 7 jours, 30 jours). Les séries viennent de /api/indicators (historique), l'instant présent
 // de /api/quant (moteur exact, il ne tourne que tant que cette page est ouverte), de /api/etf, de /api/gex et de /api/cexflow (V44 : gros
 // ordres et liquidations du Bitcoin bourse par bourse, venus de l'ancien onglet Gamma).
 var QUANTV = (() => {                                                    // rechargeable (voir app.js, loadMissing)
   'use strict';
-  const V = VIZ, {C, esc, ok, num, sgn, pct, pc, usd, day, until, ago, icon, help, tiltPos, tiltWord} = V;
+  const V = VIZ, {C, esc, ok, num, sgn, pct, pc, usd, day, ago, help, tiltPos, tiltWord} = V;
   const WIN = {
     d: {l: '24 h', say: 'sur 24 heures', tf: '15m', per: 9e5, n: 96, g: 4, k: 16, bar: 'par heure', pt: 'un point = 4 heures'},
     w: {l: '7 jours', say: 'sur 7 jours', tf: '1h', per: 36e5, n: 168, g: 6, k: 24, bar: 'par tranche de 6 heures', pt: 'un point = 1 jour'},
     m: {l: '30 jours', say: 'sur 30 jours', tf: '1h', per: 36e5, n: 720, g: 24, k: 120, bar: 'par jour', pt: 'un point = 5 jours'}};
   const KEY = 'lt.quantWin';
-  let LT = null, box = null, on = false, win = 'd', q = null, etf = null, gex = null, cex = null, opts = null, err = {}, tm = {};
+  let LT = null, box = null, on = false, win = 'd', q = null, trap = null, etf = null, gex = null, cex = null, opts = null, err = {}, tm = {};
   const ind = {}, sig = {}, KEEP = ['open', 'exl', 'wex', 'fund'];                                              // ind : 'BTCUSDT|1h' → séries du serveur
   try { win = WIN[localStorage.getItem(KEY)] ? localStorage.getItem(KEY) : 'd'; } catch (e) { win = 'd'; }
   const sym = () => LT.st.symbol, base = s => String(s || '').replace('USDT', ''), isBtc = () => sym() === 'BTCUSDT', fp = v => LT.fmtP(v);
@@ -46,7 +47,7 @@ var QUANTV = (() => {                                                    // rech
       P.push({label, sub, v: k, txt: usd(v, true), help: `${label} : ${v >= 0 ? 'achats' : 'ventes'} nets plus forts que ${pc(Math.abs(k))} des périodes de 4 heures du dernier mois.`}); H.push(r.slice(-48).map(z => force(r, z))); };
     if (d.spotOk) one('Comptant', 'argent réel', d.spotDeltaUsd);
     one('Perpétuels', 'levier', d.deltaUsd);
-    const o = b && b.obi && b.obi['0.005'];
+    const D = b && b.depth && b.depth['0.005'], o = D && D.bid + D.ask > 0 ? (D.bid - D.ask) / (D.bid + D.ask) : null;      // V72 : la même part que la carte « Carnet d'ordres » (avant : une part pondérée, donc un autre chiffre sous le même nom)
     if (ok(o)) P.push({label: 'Carnet', sub: 'ordres en attente', v: clamp(o / 0.4 * 100, -100, 100), txt: pc((1 + o) * 50) + ' achat', help: `À moins de 0,5 % du prix, ${pc((1 + o) * 50)} des ordres en attente sont des achats.`});
     return P.length ? {P, v: sum(P.map(p => p.v)) / P.length, x: d.times.slice(-48).map(t => t * 1000), h: H.length ? H[0].map((_, i) => sum(H.map(a => a[i])) / H.length) : null} : null;
   }
@@ -69,11 +70,10 @@ var QUANTV = (() => {                                                    // rech
       foot: 'Une photo du moment, pas une prévision.'});
   }
   function kpis() {
-    const L = lev(), o = L && L.oi, S = L && L.stops, A = etfOf(), out = [], w7 = A && A.windows.find(x => x.k === 'w'), rk = o && o.rank30;
+    const L = lev(), o = L && L.oi, T = trp(), z = T && T.ready && SIDE[T.side], A = etfOf(), out = [], w7 = A && A.windows.find(x => x.k === 'w'), rk = o && o.rank30;
     out.push(o ? V.stat({label: 'Levier en place', value: rk == null ? usd(o.usd) : rk >= 80 ? 'Élevé' : rk <= 20 ? 'Bas' : 'Normal', tone: rk >= 80 ? 'amb' : '', sub: rk == null ? 'positions ouvertes' : `plus haut que ${pc(rk)} du mois`,
       help: 'Total des positions à levier ouvertes sur Binance, comparé aux 30 derniers jours. Élevé : un choc de prix fait sauter plus de monde.'}) : V.stat({label: 'Levier en place', value: '–', sub: 'lecture…'}));
-    const T = S ? S.longs.top.concat(S.shorts.top).filter(t => Math.abs(t.dist) < 0.06).sort((a, b) => b.usd - a.usd)[0] : null;
-    out.push(T ? V.stat({label: 'Zone la plus chargée', value: fp(T.price), sub: `à ${pct(T.dist * 100)} · ${usd(T.usd)} ${T.dist < 0 ? 'd\'acheteurs' : 'de vendeurs'}`, help: 'Prix où le plus de positions à levier seraient fermées de force (estimation, à moins de 6 % du prix).'}) : V.stat({label: 'Zone la plus chargée', value: '–', sub: S ? 'rien de gros à moins de 6 %' : 'lecture…'}));
+    out.push(T && T.ready ? V.stat({label: 'Qui est piégé ?', value: z ? 'Les ' + z.n.toLowerCase() : 'Personne', tone: z ? z.t : '', sub: z ? `${pc(lossOf(T))} de leurs positions perdent` : 'gains et pertes partagés', help: 'Positions à levier prises depuis 30 jours, au prix du moment. Le détail est plus bas.'}) : V.stat({label: 'Qui est piégé ?', value: '–', sub: T || err.trap ? 'pas encore mesuré' : 'lecture…'}));
     out.push(w7 ? V.stat({label: `ETF ${A.asset}, 7 jours`, value: usd(w7.usd, true), tone: tone(w7.usd), sub: w7.usd > 0 ? 'les fonds achètent' : w7.usd < 0 ? 'les fonds vendent' : 'à l\'équilibre', help: 'Entrées moins sorties des ETF américains au comptant sur 7 jours.'}) : V.stat({label: 'ETF, 7 jours', value: '–', sub: etf && etf.ok === false ? 'pas de données ici' : 'lecture…'}));
     return `<div class="sts qk">${out.join('')}</div>`;
   }
@@ -111,13 +111,78 @@ var QUANTV = (() => {                                                    // rech
     const b = live() && live().book, t = 'Carnet d\'ordres';
     if (!b || !b.depth) return V.card({title: t, body: b && b.error ? V.empty('Carnet pas encore lu', b.error) : offWhy()});
     const R = [['0.001', '0,1 %'], ['0.005', '0,5 %'], ['0.01', '1 %']].filter(([k]) => b.depth[k]).map(([k, l]) => ({label: 'à ' + l, a: b.depth[k].bid, b: b.depth[k].ask, ta: usd(b.depth[k].bid), tb: usd(b.depth[k].ask)}));
-    const m = R[1] || R[0], sh = m ? m.a / (m.a + m.b) * 100 : null, W = b.walls || {}, wl = ['bid', 'ask'].map(k => (W[k] || [])[0] && {...W[k][0], k}).filter(Boolean);
+    const m = R[1] || R[0], sh = m ? m.a / (m.a + m.b) * 100 : null, W = live().walls, by = k => W && W.ready ? W.walls.filter(w => w.side === k).sort((x, y) => y.usd - x.usd)[0] : null, wl = [by('ask'), by('bid')].filter(Boolean);      // V72 : les mêmes murs que sur le graphique
     return V.card({title: t, help: 'Ordres d\'achat et de vente posés autour du prix sur Binance, pas encore exécutés. Ils peuvent être retirés à tout moment.',
-      read: ok(sh) ? (Math.abs(sh - 50) < 4 ? 'Autant d\'acheteurs que de vendeurs en attente.' : `<b class="${sh > 50 ? 'up' : 'dn'}">${pc(sh > 50 ? sh : 100 - sh)}</b> des ordres proches sont ${sh > 50 ? 'des achats : le prix a du soutien.' : 'des ventes : le prix a de la résistance.'}`) : '',
-      body: (ok(sh) ? V.seg([{label: 'Achats en attente', v: sh, color: C.up}, {label: 'Ventes en attente', v: 100 - sh, color: C.dn}], {legend: false}) + '<div class="qh">Par distance au prix</div>' : '') + V.fly(R, {left: 'achats en attente', right: 'ventes en attente'}) + (wl.length ? wl.map(x => `<div class="kv"><span>${x.k === 'bid' ? 'Mur d\'achat' : 'Mur de vente'} ${help('Un ordre bien plus gros que ses voisins : le prix ralentit souvent en arrivant dessus, s\'il n\'est pas retiré avant.')}</span><b>${fp(x.price)}</b><em class="muted">${usd(x.usd)}</em></div>`).join('') : '')});
+      read: ok(sh) ? (Math.abs(sh - 50) < 4 ? 'Tout près du prix (0,5 %), autant d\'achats que de ventes en attente.' : `<b class="${sh > 50 ? 'up' : 'dn'}">${pc(sh > 50 ? sh : 100 - sh)}</b> des ordres proches sont ${sh > 50 ? 'des achats : le prix a du soutien.' : 'des ventes : le prix a de la résistance.'}`) : '',
+      body: (ok(sh) ? V.seg([{label: 'Achats en attente', v: sh, color: C.up}, {label: 'Ventes en attente', v: 100 - sh, color: C.dn}], {legend: false}) + '<div class="qh">Par distance au prix</div>' : '') + V.fly(R, {left: 'achats en attente', right: 'ventes en attente'}) + (wl.length ? `<div class="qh">Les plus gros murs</div>` + wl.map(x => `<div class="kv"><span>${x.side === 'bid' ? 'Mur d\'achat' : 'Mur de vente'} ${help(`${pc(x.share * 100)} de tous les ordres ${x.side === 'bid' ? 'd\'achat' : 'de vente'} à moins de ${Math.round(W.range * 100)} % du prix. Un mur montre où l'argent attend, pas un rebond : il peut être retiré d'un coup.`)}</span><b>${fp(x.price)}</b><em class="muted">${usd(x.usd)}</em></div>`).join('') : '')});
   }
 
-  // ---------- 2. le levier ----------
+  // ---------- 2. qui est piégé (V72, engine/piege.py) ----------
+  // couleur : le sens où ils poussent le prix en fermant. Un vendeur doit racheter (vert, vers le haut), un acheteur doit revendre (rouge, vers le bas)
+  const SIDE = {'1': {n: 'Acheteurs', c: C.dn, t: 'dn', k: 'long', of: 'd\'acheteurs'}, '-1': {n: 'Vendeurs', c: C.up, t: 'up', k: 'short', of: 'de vendeurs'}};
+  const trp = () => (trap && trap.symbol === sym() ? trap : null), lossOf = T => (T.side > 0 ? T.loss : 1 - T.loss) * 100, CLOSE = 'À quel prix ils doivent fermer';
+  const noTrap = t => { const T = trp(); return T && T.ready ? null : T || err.trap ? V.card({title: t, body: V.empty('Pas encore mesuré', T ? T.why : err.trap)}) : wait(t); };
+  function after(T) {                                                    // ce que ce signe a annoncé, mesuré (reports/piege_ALL.json) : seulement quand le côté piégé est aussi plus nombreux
+    const A = T.after, d = T.verdict === 'fort' && A && A.rows && (A.rows[SIDE[T.side].k] || {}).d7; if (!d) return '';
+    return `<div class="qh">Et ensuite ?</div><p class="rd">Mesuré sur ${num(A.coins)} cryptos depuis ${day(A.period.start, 'y')} : dans ce cas, le prix a fait <b class="${tone(d.avg)}">${pct(d.avg * 100)}</b> en moyenne sur 7 jours, contre ${pct(d.base * 100)} d'habitude. Mais il n'a ${T.side > 0 ? 'baissé' : 'monté'} que ${num(d.right * 100)} fois sur 100 : un vent, pas un signal.</p>`;
+  }
+  function trapCard() {
+    const t = 'En ce moment', no = noTrap(t); if (no) return no;
+    const T = trp(), z = SIDE[T.side], c = T.crowd, L = T.lever, rk = L.rank == null ? null : L.rank * 100, H = T.after && T.after.lever, h = T.since ? (Date.now() - T.since) / 36e5 : null;
+    const far = v => Math.abs(v / T.price - 1), w = far(T.trapLong) < far(T.trapShort) ? 1 : -1, v = w > 0 ? T.trapLong : T.trapShort;
+    const say = !z ? `Aucun des deux côtés ne perd nettement. Le plus proche : les ${SIDE[w].n.toLowerCase()}, ${w > 0 ? 'sous' : 'au-dessus de'} <b>${fp(v)}</b> (${pct((v / T.price - 1) * 100)}).` : !c ? 'Ils perdent. On ne sait pas encore s\'ils sont plus nombreux que d\'habitude.' : {fort: 'Ils perdent, et ils sont plus nombreux que d\'habitude : c\'est là que leur sortie peut pousser le prix.', simple: 'Ils perdent, mais ils ne sont pas plus nombreux que d\'habitude.', peu: 'Ils perdent, mais ils sont moins nombreux que d\'habitude.'}[T.verdict];
+    const kv = (l, b, e, hp) => `<div class="kv"><span>${l}${hp ? ' ' + help(hp) : ''}</span><b>${b}</b><em class="muted">${e}</em></div>`;
+    return V.card({title: t, cls: z ? (T.side < 0 ? 'tup' : 'tdn') : 'tmid', help: 'Chaque position à levier a un acheteur et un vendeur. On regarde celles prises depuis 30 jours : un côté est piégé quand au moins 70 % de ses positions perdent au prix du moment.',
+      body: `<div class="hero ${z ? z.t : ''}">${z ? z.n + ' piégés' : 'Personne n\'est piégé'}</div><p class="rd ctr">${say}</p>` +
+        V.hbars([{label: 'Vendeurs en perte', v: (1 - T.loss) * 100, color: C.up, txt: pc((1 - T.loss) * 100)}, {label: 'Acheteurs en perte', v: T.loss * 100, color: C.dn, txt: pc(T.loss * 100)}], {max: 100}) +
+        '<div class="qh">Les faits</div>' + kv('Entrée moyenne', fp(T.entry), `prix ${pct(T.gap * 100)}`, 'Prix d\'entrée moyen des positions prises depuis 30 jours, le même pour les deux côtés.') +
+        (c ? kv('La foule', `${pc(c.share * 100)} à l'achat`, `d'habitude ${pc(c.usual * 100)}`, 'Part des comptes Binance qui sont à l\'achat, comparée à sa moyenne du dernier mois. Le chiffre seul ne dit rien : il y a presque toujours plus d\'acheteurs.') : '') +
+        (ok(L.d7) ? kv('Levier ajouté en 7 jours', pct(L.d7 * 100), rk == null ? '' : rk >= 80 ? 'exposés' : rk <= 20 ? 'peu exposés' : 'normal', (rk == null ? 'Variation des positions ouvertes.' : `Plus que ${pc(rk)} des 180 derniers jours.`) + (H ? ` Quand il est très haut, une baisse de 5 à 12 % fait fermer ${pc(Math.abs(H.hot.oi) * 100, 1)} des positions en trois jours ; le reste du temps, presque aucune.` : '')) : '') +
+        (z && h != null ? kv('En perte depuis', h >= 48 ? `${num(h / 24)} jours` : `${num(Math.max(1, h))} h`, '') : '') + after(T),
+      foot: `Positions prises sur Binance${T.days < 29 ? `, ${num(T.days)} jours de relevés` : ''}. Estimation : les vraies entrées ne sont pas publiques.`});
+  }
+  // le même axe des prix pour tout : en haut les zones, au milieu la part de chaque côté en perte, en bas ce qui serait fermé de force
+  function scissors(el, s, W, H) {
+    const T = s.T, M = T.map, n = M.loss.length, hi = M.lo + (n - 1) * M.step, ml = 2, mr = 58, pw = W - ml - mr, r = v => Math.round(v * 10) / 10, px = v => r(ml + clamp((v - M.lo) / (hi - M.lo), 0, 1) * pw), X = i => px(M.lo + i * M.step);
+    const top = 34, mid = Math.round(H * 0.56), low = mid + 30, bot = H - 24, py = v => r(top + (1 - v) * (mid - top)), mx = Math.max(...M.usd) || 1, a = px(T.trapLong), b = px(T.trapShort), p = px(T.price), e = px(T.entry), k0 = (n - 1) / 2, left = e < p || e > ml + pw - 92;
+    const zone = (x0, x1, col, name) => (x1 - x0 < 2 ? '' : `<rect x="${x0}" y="4" width="${r(x1 - x0)}" height="21" rx="4" fill="${col}" fill-opacity=".26"/><rect x="${x0}" y="${top - 4}" width="${r(x1 - x0)}" height="${bot - top + 4}" fill="${col}" fill-opacity=".055"/>` + [name, name.split(' ')[0]].filter(t => x1 - x0 > t.length * 6.4 + 8).slice(0, 1).map(t => `<text x="${r((x0 + x1) / 2)}" y="18.5" text-anchor="middle" class="lb">${t}</text>`).join(''));
+    const line = f => M.loss.map((v, i) => `${X(i)},${py(f(v))}`).join('L'), fill = (f, c) => `<path d="M${X(0)},${py(0)}L${line(f)}L${X(n - 1)},${py(0)}Z" fill="${c}" fill-opacity=".1"/><path d="M${line(f)}" class="ln" stroke="${c}"/>`;
+    let h = zone(ml, a, C.dn, 'Acheteurs piégés') + zone(b, ml + pw, C.up, 'Vendeurs piégés') + [0, 0.5, 1].map(v => `<line x1="${ml}" x2="${ml + pw}" y1="${py(v)}" y2="${py(v)}" class="gl"/><text x="${ml + pw + 7}" y="${py(v) + 3.5}" class="ax">${pc(v * 100)}</text>`).join('') + fill(v => v, C.dn) + fill(v => 1 - v, C.up);
+    h += `<text x="${ml + 3}" y="${low - 7}" class="ax">Fermés de force en arrivant à ce prix</text><line x1="${ml}" x2="${ml + pw}" y1="${bot}" y2="${bot}" class="gl"/><text x="${ml + pw + 7}" y="${low + 8}" class="ax">${usd(mx)}</text>`;
+    M.usd.forEach((v, i) => { const x = X(i), w = Math.max(1, X(i + 1) - x - 1.5), y = v / mx * (bot - low); if (y > 0.3) h += `<path d="M${x},${bot}V${r(bot - y)}h${r(w)}V${bot}Z" fill="${i < k0 ? C.dn : C.up}" fill-opacity=".85"/>`; });
+    if (Math.abs(e - p) > 3) h += `<line x1="${e}" x2="${e}" y1="${top}" y2="${mid}" stroke="${C.line}" stroke-width="1.2" stroke-dasharray="4 4"/><text x="${e + (left ? -5 : 5)}" y="${top + 11}" class="lb"${left ? ' text-anchor="end"' : ''}>entrée moyenne</text>`;
+    const lab = fp(T.price), pw2 = lab.length * 6.9 + 14;
+    V.ticks(M.lo, hi, Math.min(8, Math.floor(pw / 95))).forEach(v => { const x = px(v), w = fp(v); if (Math.abs(x - p) > pw2 / 2 + w.length * 3.4 && x > 24 && x < ml + pw - 20) h += `<text x="${x}" y="${H - 6}" class="ax" text-anchor="middle">${esc(w)}</text>`; });
+    h += `<line x1="${p}" x2="${p}" y1="${top - 6}" y2="${bot}" stroke="#fff" stroke-width="1.4"/><rect x="${r(p - pw2 / 2)}" y="${bot + 3}" width="${r(pw2)}" height="18" rx="4" fill="#fff"/><text x="${p}" y="${H - 7.5}" text-anchor="middle" style="fill:#0b0e14;font-weight:650;font-size:12px">${esc(lab)}</text>`;
+    el.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${h}<g class="hv" style="display:none"><line y1="${top}" y2="${bot}" class="ch"/><circle r="4.5" fill="${C.dn}" class="dt"/><circle r="4.5" fill="${C.up}" class="dt"/></g></svg>`;
+    const g = el.querySelector('.hv'), [ln, d1, d2] = g.children;
+    el.onpointermove = ev => {
+      const i = clamp(Math.round((ev.clientX - el.getBoundingClientRect().left - ml) / pw * (n - 1)), 0, n - 1), v = M.lo + i * M.step, x = X(i), w = i < k0 ? '1' : '-1', q = M.loss[i];
+      g.style.display = ''; ln.setAttribute('x1', x); ln.setAttribute('x2', x); [[d1, q], [d2, 1 - q]].forEach(([d, y]) => { d.setAttribute('cx', x); d.setAttribute('cy', py(y)); });
+      V.tip(`<div class="hd">${esc(fp(v))} (${pct((v / T.price - 1) * 100)})</div>` + V.tipRow(C.up, 'Vendeurs en perte', pc((1 - q) * 100)) + V.tipRow(C.dn, 'Acheteurs en perte', pc(q * 100)) + (i === k0 ? '' : V.tipRow(SIDE[w].c, `${SIDE[w].n} fermés de force`, '≈\u00a0' + usd(M.cum[i]).replace(' ', '\u00a0'))), ev.clientX, ev.clientY);
+    };
+    el.onpointerleave = () => { g.style.display = 'none'; V.tip(null); }; V.touch(el);
+  }
+  function stopsCard() {
+    const t = CLOSE, no = noTrap(t); if (no) return no;
+    const T = trp(), p = T.price, d = v => pct((v / p - 1) * 100), at = (v, s) => (s * (v - p) >= 0 ? '<td class="muted">déjà passé</td>' : `<td><b>${fp(v)}</b> <span class="muted">${d(v)}</span></td>`), M = T.map, k = (M.usd.length) / 2, near = x => { const v = M.cum[k + x]; return v >= 1e7 ? num(v / 1e6) + ' M$' : usd(v); };                 // un ordre de grandeur : pas de fausse précision
+    const one = (s, v) => (s * (v - p) >= 0 ? `<b class="${SIDE[s].t}">${SIDE[s].n}</b> : déjà piégés (${s > 0 ? 'sous' : 'au-dessus de'} ${fp(v)})` : `<b class="${SIDE[s].t}">${SIDE[s].n}</b> : piégés ${s > 0 ? 'sous' : 'au-dessus de'} <b>${fp(v)}</b> (${d(v)})`);
+    return V.card({title: t, right: '<span class="muted small">estimation</span>', read: `${one(1, T.trapLong)}. ${one(-1, T.trapShort)}.`,
+      help: 'Les courbes : à chaque prix, la part des positions du mois qui perdent. Les barres : ce que la bourse fermerait de force en arrivant à ce prix, un ordre de grandeur calé sur les vraies liquidations de Binance. Un vendeur fermé de force rachète, un acheteur fermé de force revend.',
+      body: V.legend([[C.up, 'Vendeurs en perte (ils rachètent en sortant)'], [C.dn, 'Acheteurs en perte (ils revendent)']]) + V.slot({draw: scissors, T, h: 316, aria: 'Part des acheteurs et des vendeurs en perte selon le prix'}) +
+        `<p class="rd">Jusqu'à <b>±5 %</b> : environ <b>${near(-10)}</b> d'acheteurs fermés de force en baisse, <b>${near(10)}</b> de vendeurs en hausse. Une petite part : la plupart ferment d'eux-mêmes avant.</p>` +
+        `<table class="tb trpt"><thead><tr><th>Entré au prix moyen, levier de</th>${T.tiers.map(x => `<th>×${x.lev}</th>`).join('')}</tr></thead><tbody><tr><td>Acheteur fermé de force à</td>${T.tiers.map(x => at(x.long, 1)).join('')}</tr><tr><td>Vendeur fermé de force à</td>${T.tiers.map(x => at(x.short, -1)).join('')}</tr></tbody></table>`});
+  }
+  function entryCard() {
+    const t = 'Le prix face à l\'entrée moyenne', no = noTrap(t); if (no) return no;
+    const T = trp(), h = T.hist, g = T.gap * 100, px = h.px.concat(T.price), e = h.e.concat(T.entry), x = h.t.concat(Date.now()), both = (f, i) => (ok(e[i]) && ok(px[i]) ? f(e[i], px[i]) : null);
+    return V.card({title: t, right: '<span class="muted small">90 jours</span>', read: Math.abs(g) < 1 ? 'Le prix est revenu à l\'entrée moyenne : personne n\'a d\'avance.' : `Le prix est <b>${pc(Math.abs(g), 1)}</b> ${g > 0 ? 'au-dessus : les vendeurs du mois perdent en moyenne.' : 'en dessous : les acheteurs du mois perdent en moyenne.'}`,
+      help: 'L\'entrée moyenne est celle des positions prises pendant les 30 jours d\'avant chaque point. Quand le prix y revient, le côté qui perdait peut sortir sans perte : le prix y ralentit souvent.',
+      body: V.slot({h: 214, x, series: [{name: 'Prix', color: C.line, y: px}, {name: 'Entrée moyenne du mois', color: C.acc, y: e}], ranges: [{lo: e, hi: e.map((_, i) => both(Math.max, i)), color: C.up, op: 0.2}, {lo: e.map((_, i) => both(Math.min, i)), hi: e, color: C.dn, op: 0.2}], fmtY: fp, aria: t}) +
+        V.legend([[C.line, 'Prix'], [C.acc, 'Entrée moyenne du mois']]).replace('</div>', `<span><i style="background:${C.up}"></i>les vendeurs perdent</span><span><i style="background:${C.dn}"></i>les acheteurs perdent</span></div>`)});
+  }
+
+  // ---------- 3. le levier ----------
   function oiCard() {
     const w = WIN[win], s = cut(w), L = lev(), o = L && L.oi, t = 'Positions ouvertes'; if (!s) return wait(t);
     const lo = s.oi.filter(ok).pop(), chg = o ? {d: o.chg24h, w: o.chg7d}[win] : null;                     // V70 : même variation que le panneau Marché
@@ -168,18 +233,8 @@ var QUANTV = (() => {                                                    // rech
       (top ? `<p class="rd">La plus grosse : <b>${usd(top.usd)}</b> ${top.side === 'long' ? 'd\'acheteurs' : 'de vendeurs'} vers ${num(top.px, 0)} sur ${nm(top.ex)}, ${ago(top.t)}.</p>` : '') +
       `<p class="muted small">Binance n'envoie qu'une liquidation par seconde au plus : son total est un minimum.${low.length ? ` Enregistrement incomplet pour ${esc(low.join(', '))} : le terminal n'a pas tourné toute la journée.` : ''}</p>`, sig.exl);
   }
-  function stopsCard() {
-    const L = lev(), S = L && L.stops, t = 'Positions menacées'; if (!S) return q ? V.card({title: t, body: V.empty('Pas encore estimées', (q.lever && q.lever.error) || '')}) : wait(t);
-    const R = S.longs.top.slice(0, 3).map(z => ({...z, side: 'long'})).concat(S.shorts.top.slice(0, 3).map(z => ({...z, side: 'short'}))).filter(z => z.usd > 0);
-    if (!R.length) return V.card({title: t, body: V.empty('Aucun gros paquet proche du prix')});
-    const lo = sum(S.longs.bands.slice(0, 4).map(b => b.usd)), hi = sum(S.shorts.bands.slice(0, 4).map(b => b.usd)), n = R.slice().sort((a, b) => Math.abs(a.dist) - Math.abs(b.dist))[0];
-    return V.card({title: t, right: '<span class="muted small">estimation</span>', help: 'Prix où des positions à levier seraient fermées de force. Estimé à partir des positions ouvertes et des leviers courants (10x à 100x) : ni les vrais leviers ni les vrais prix d\'entrée ne sont publics.',
-      read: `Le plus proche : <b>${fp(n.price)}</b> (${pct(n.dist * 100)}), ${usd(n.usd)} ${n.side === 'long' ? 'd\'acheteurs qui seraient vendus de force' : 'de vendeurs qui seraient rachetés de force'}.`,
-      body: V.slot({type: 'ladder', h: 210, rows: R.map(z => ({price: z.price, v: z.usd, color: z.side === 'long' ? C.dn : C.up, name: z.side === 'long' ? 'Acheteurs à levier' : 'Vendeurs à levier'})), price: S.price, fmtP: fp, fmtV: v => usd(v)}) +
-        (lo + hi > 0 ? `<div class="qh">À moins de 5 % du prix</div>` + V.seg([{label: 'Vendeurs, au-dessus', v: hi, color: C.up}, {label: 'Acheteurs, en dessous', v: lo, color: C.dn}]) : '')});
-  }
 
-  // ---------- 3. les gros acteurs ----------
+  // ---------- 4. les gros acteurs ----------
   function etfOf() { const A = etf && etf.ok && etf.assets, a = A && (A[base(sym())] || A.BTC); return a && a.windows && a.windows.length ? a : null; }
   function etfCard() {
     const A = etfOf(), t = `Flux des ETF ${A ? A.name || A.asset : ''}`.trim();
@@ -226,7 +281,7 @@ var QUANTV = (() => {                                                    // rech
           `<div class="sts s3">${wall('Plancher', B.putWall, -1)}${wall('Plafond', B.callWall, 1)}${V.stat({label: 'D\'ici demain', value: r ? `${num(r[0] / 1000, 1)}–${num(r[3] / 1000, 1)}\u00a0k` : '–', sub: '8 chances sur 10', help: r ? `Entre ${num(r[0], 0)} et ${num(r[3], 0)} $, d'après le prix des options.` : ''})}</div>`,
         foot: `Échanges de Deribit, ${B.measured ? 'positions mesurées' : 'positions supposées'}${isBtc() ? '' : ' · le Bitcoin sert de repère pour ' + base(sym())} · <button type="button" class="lk" data-gamma>vue Gamma</button>`});
     }
-    const p = B.price || B.spot, S = (B.strikes || []).filter(z => Math.abs(z.strike / p - 1) <= 0.13), up = B.callWall, dn = B.putWall, em = (B.em || {}).day, ref = B.zones || [];
+    const p = B.price || B.spot, S = (B.strikes || []).filter(z => Math.abs(z.strike / p - 1) <= 0.13), up = B.callWall, dn = B.putWall, em = (B.em || {}).day;
     const at = v => { const i = S.findIndex(z => z.strike >= v); if (i < 0) return null; if (!i) return 0.5; const a = S[i - 1].strike, b = S[i].strike; return i - 0.5 + (v - a) / (b - a); };   // position d'un prix entre deux barres
     return V.card({title: t, right: '<button type="button" class="lk" data-gamma>vue Gamma complète</button>', help: 'Les vendeurs d\'options doivent acheter et vendre du Bitcoin pour se couvrir. Là où les barres sont bleues, ils freinent le prix ; là où elles sont orange, ils accélèrent ses mouvements.',
       read: `${B.sign >= 0 ? 'Les vendeurs d\'options <b>freinent</b> les mouvements' : 'Les vendeurs d\'options <b>accélèrent</b> les mouvements'}${ok(B.flip) ? ` ; ça s'inverse vers <b>${num(B.flip, 0)}</b>` : ''}.`,
@@ -251,42 +306,48 @@ var QUANTV = (() => {                                                    // rech
     let h; try { h = fn(); } catch (e) { LT.showErr(e, 'page Quant'); h = V.card({body: V.empty('Cette partie a rencontré une erreur', e.message)}); }
     const key = h.replace(/data-vz="\d+"/g, ''); if (sig[k] === key && !force) return;
     if (!force && el.matches(':hover') && el.querySelector('.vz:hover')) return;                    // la souris lit une valeur : on ne redessine pas dessous
-    sig[k] = key; el.innerHTML = h; V.paint(el);
+    sig[k] = key; V.swap(el, h, force);
   }
-  const SER = {flow: flowCard, oi: oiCard, crowd: crowdCard, quad: quadCard, liqs: liqCard}, NOW = {press: pressCard, kpi: kpis, movers: moversCard, book: bookCard, stops: stopsCard}, BIG = {etf: etfCard, whale: whaleCard, opt: optCard, more: moreCards};
+  const SER = {flow: flowCard, oi: oiCard, crowd: crowdCard, quad: quadCard, liqs: liqCard}, NOW = {press: pressCard, kpi: kpis, movers: moversCard, book: bookCard}, TRAP = {trap: trapCard, stops: stopsCard, entry: entryCard}, BIG = {etf: etfCard, whale: whaleCard, opt: optCard, more: moreCards};
   function head() {
     const Q = live(), bad = Q ? Object.keys(Q.errors || {}) : [], e = err.ind || err.q;
     const say = e ? `<span class="tg amb" title="${esc(e)}">lecture en retard, nouvel essai…</span>` : bad.length ? `<span class="tg amb" data-help="${esc('Sans réponse : ' + bad.join(', '))}">${bad.length} source${bad.length > 1 ? 's' : ''} sans réponse</span>` : '';
     return `<h1>Quant</h1><span class="s">Qui achète, où est le levier, que font les gros · ${esc(base(sym()))}</span><div class="rt">${say}${V.pick('Période', Object.entries(WIN).map(([k, w]) => [k, w.l]), win, 'win')}</div>`;
   }
   const SKEL = '<div class="ph" data-part="head"></div><div class="gr"><div class="c4" data-part="press"></div><div class="c8 qcol"><div data-part="kpi"></div><div class="qfill" data-part="flow"></div></div><div class="c6" data-part="movers"></div><div class="c6" data-part="book"></div></div>' +
-    '<h2 class="sec">Le levier <small>les positions à crédit : elles amplifient les mouvements, et sautent quand le prix va trop loin</small></h2><div class="gr"><div class="c4" data-part="oi"></div><div class="c4" data-part="crowd"></div><div class="c4" data-part="quad"></div><div class="c6" data-part="liqs"></div><div class="c6" data-part="stops"></div></div>' +
+    '<h2 class="sec">Qui est piégé ? <small>les positions à levier prises depuis un mois : qui perd, et à quel prix il doit fermer</small></h2><div class="gr"><div class="c4" data-part="trap"></div><div class="c8" data-part="stops"></div><div class="c6" data-part="entry"></div><div class="c6" data-part="liqs"></div></div>' +
+    '<h2 class="sec">Le levier <small>les positions à crédit : elles amplifient les mouvements, et sautent quand le prix va trop loin</small></h2><div class="gr"><div class="c4" data-part="oi"></div><div class="c4" data-part="crowd"></div><div class="c4" data-part="quad"></div></div>' +
     '<h2 class="sec">Les gros acteurs <small>fonds, gros ordres et vendeurs d\'options</small></h2><div class="gr"><div class="c4" data-part="etf"></div><div class="c4" data-part="whale"></div><div class="c4" data-part="opt"></div></div><div class="qmore" data-part="more"></div>';
   function render(which, force) {
     if (!on) return;
     if (!box.querySelector('[data-part]')) { Object.keys(sig).forEach(k => { if (!KEEP.includes(k)) delete sig[k]; }); box.innerHTML = SKEL; which = null; }
-    put('head', head, force); Object.entries(which || {...NOW, ...SER, ...BIG}).forEach(([k, f]) => put(k, f, force));
+    put('head', head, force); Object.entries(which || {...NOW, ...TRAP, ...SER, ...BIG}).forEach(([k, f]) => put(k, f, force));
   }
   const later = (k, f, s) => { clearTimeout(tm[k]); if (on) tm[k] = setTimeout(f, s * 1000); };
   async function pullInd() {                                             // historique : l'heure (30 jours) toujours, le quart d'heure pour la vue 24 h
     const s = sym(), L = win === 'd' ? ['1h', '15m'] : ['1h'];
     try {
-      const R = await Promise.all(L.map(tf => LT.api(`/api/indicators?symbol=${s}&tf=${tf}&fund=1&spot=1&liq=1`)));
+      const R = await Promise.all(L.map(tf => LT.once('quant' + tf, s, `/api/indicators?symbol=${s}&tf=${tf}&fund=1&spot=1&liq=1`)));      // V72 : la lecture de l'ancienne paire est abandonnée
       if (!on || s !== sym()) return;
       R.forEach((r, i) => { ind[s + '|' + L[i]] = r; }); err.ind = ''; render({...SER, press: pressCard});
       later('ind', pullInd, R.every(r => r.ready) ? 30 : 4);
-    } catch (e) { err.ind = e.message; render(SER); later('ind', pullInd, 8); }
+    } catch (e) { if (LT.quiet(e)) return; err.ind = e.message; render(SER); later('ind', pullInd, 8); }
   }
   async function pullQuant() {
     const s = sym(), first = !lev();
-    try { const r = await LT.api('/api/quant?symbol=' + s); if (!on || s !== sym()) return; r._sym = s; q = r; err.q = ''; render({...NOW, more: moreCards, ...(first ? {oi: oiCard, crowd: crowdCard} : {})}); prices(); } catch (e) { err.q = e.message; put('head', head); }
+    try { const r = await LT.once('quant', s, '/api/quant?symbol=' + s); if (!on || s !== sym()) return; r._sym = s; q = r; err.q = ''; render({...NOW, more: moreCards, ...(first ? {oi: oiCard, crowd: crowdCard} : {})}); prices(); } catch (e) { if (LT.quiet(e)) return; err.q = e.message; put('head', head); }
     later('q', pullQuant, q && q.ok === false ? 20 : 5);
+  }
+  async function pullTrap() {
+    const s = sym();
+    try { const r = await LT.once('piege', s, '/api/piege?symbol=' + s); if (!on || s !== sym()) return; trap = r; err.trap = ''; } catch (e) { if (LT.quiet(e)) return; err.trap = e.message; }
+    render({...TRAP, kpi: kpis}); later('trap', pullTrap, trp() && trap.ready && !err.trap ? 20 : 8);
   }
   async function pullBig() {
     const [a, b, c, o] = await Promise.all(['etf', 'gex', 'cexflow', 'options?part=resume'].map(u => LT.api('/api/' + u).catch(e => ({ok: false, why: e.message}))));
     if (!on) return; etf = a; gex = b; cex = c; opts = o; render({...BIG, kpi: kpis, liqs: liqCard}); later('big', pullBig, a.loading || (b.ok === false && /pas encore/.test(b.why || b.error || '')) ? 6 : 60);
   }
-  function pull() { pullInd(); pullQuant(); pullBig(); }
+  function pull() { pullInd(); pullQuant(); pullTrap(); pullBig(); }
   function init(lt, el) {
     LT = lt; box = el; if (!box) return;
     box.addEventListener('click', e => {
@@ -299,6 +360,6 @@ var QUANTV = (() => {                                                    // rech
       if (f) { sig[f] = d.open; if (d.open) V.paint(d); }
     }, true);
   }
-  return {init, show: () => { on = true; render(); pull(); }, hide: () => { on = false; Object.values(tm).forEach(clearTimeout); }, refresh: () => { q = null; render(null, true); pull(); }, prices, _: {force, roll, pack, cum, word, sayFlow, set: o => { if (o.LT) LT = o.LT; if (o.ind) Object.assign(ind, o.ind); if ('q' in o) q = o.q; if ('etf' in o) etf = o.etf; if ('cex' in o) cex = o.cex; if ('gex' in o) gex = o.gex; if ('opts' in o) opts = o.opts; if (o.win) win = o.win; }, press, etfOf, bigs, whaleCard, optCard, exLiq, flowCard, oiCard, moversCard}};
+  return {init, show: () => { on = true; render(); pull(); }, hide: () => { on = false; Object.values(tm).forEach(clearTimeout); }, refresh: () => { q = null; render(null, true); pull(); }, prices, _: {force, roll, pack, cum, word, sayFlow, set: o => { if (o.LT) LT = o.LT; if (o.ind) Object.assign(ind, o.ind); if ('q' in o) q = o.q; if ('trap' in o) trap = o.trap; if ('etf' in o) etf = o.etf; if ('cex' in o) cex = o.cex; if ('gex' in o) gex = o.gex; if ('opts' in o) opts = o.opts; if (o.win) win = o.win; }, press, pressCard, bookCard, etfOf, bigs, whaleCard, optCard, exLiq, flowCard, oiCard, moversCard, kpis, trapCard, stopsCard, entryCard, scissors}};
 })();
 if (typeof module !== 'undefined') module.exports = QUANTV;

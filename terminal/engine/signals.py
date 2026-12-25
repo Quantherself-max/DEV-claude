@@ -649,6 +649,24 @@ def to_text(idea: dict, d: dict, n_week: int, max_week: int) -> str:
     return "\n".join(lines)
 
 
+def size16(s: str) -> int:
+    """Longueur d'un texte comme Telegram la compte (UTF-16 : un émoji vaut 2)."""
+    return len(s.encode("utf-16-le")) // 2
+
+
+def clip(text: str, limit: int = 1024) -> str:
+    """V72 : légende d'une image, coupée à une fin de ligne si elle dépasse la limite de Telegram (sinon l'envoi est refusé)."""
+    if size16(text) <= limit:
+        return text
+    lines = text.split("\n")
+    while len(lines) > 1 and size16("\n".join(lines) + "\n…") > limit:
+        lines.pop()
+    out = "\n".join(lines) + "\n…"
+    while size16(out) > limit:
+        out = out[:-2] + "…"
+    return out
+
+
 def split_message(text: str, limit: int = 3800) -> list[str]:
     """Decoupe un long message en plusieurs, SANS rien perdre, aux frontieres de sections (lignes vides) ; chaque morceau tient dans la limite
     de Telegram (4 096 caracteres, prudence : 3 800). Les morceaux suivants sont annonces par « (suite 2/3) »."""

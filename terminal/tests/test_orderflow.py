@@ -107,19 +107,14 @@ class TapeTests(unittest.TestCase):
         self.assertEqual(sp["perSec"], 10.0)                                    # 50 transactions en 5 secondes
         self.assertAlmostEqual(sp["buyShare"], 0.5, delta=0.05)
         self.assertEqual(tp.latency(), 30)
-        tp.on_trade(150.0, 1000.0, False, 1_005_000, None, 1005.0)            # 150 000 $ > plancher SOL (50 000 $)
-        self.assertEqual(tp.big[-1]["side"], "buy")
-        self.assertEqual(tp.big[-1]["usd"], 150000)
-        self.assertEqual(len(tp.big), 1)
+        tp.on_trade(150.0, 1000.0, False, 1_005_000, None, 1005.0)            # 150 000 $ > plancher SOL (100 000 $)
+        tp.on_trade(150.0, 0.1, True, 1_005_200, None, 1005.2)                # V72 : l'ordre suivant ferme le precedent (ses lignes sont reunies)
+        self.assertEqual(tp.big.after(0), [(1_005_000, 150.0, 150_000.0)])
         self.assertAlmostEqual(tp.foot[150.0][0], 1000.0 + 2.0 * 8)            # achats agressifs a 150,00
-        tp.reset()
-        self.assertEqual(tp.foot, {})
 
-    def test_threshold_adapts_to_the_market(self):
-        tp = of.Tape("XYZUSDT", now=lambda: 1.0)
-        for i in range(2000):
-            tp.on_trade(10.0, 100.0 + (i % 100) * 50, False, i, None, 1.0)   # 1 000 a 50 500 $
-        self.assertGreater(tp.thr, 40000)                                     # 99,7e centile, au-dessus du plancher divise par deux
+    def test_big_means_the_same_size_all_day(self):
+        """V72 : une taille fixe par paire (avant : un seuil qui bougeait avec les dernieres transactions, donc des bulles qui changeaient de sens)."""
+        self.assertEqual([of.Tape(s).big.floor for s in ("BTCUSDT", "ETHUSDT", "SOLUSDT", "PUMPUSDT", "XYZUSDT")], [5e5, 2e5, 1e5, 1e4, 1e4])
 
 
 class LadderTests(unittest.TestCase):
@@ -236,8 +231,8 @@ class SessionProfileTests(unittest.TestCase):
         bars = [Candle(0, 100, 101, 99, 100.5, 10.0, 8.0), Candle(1, 100.5, 100.6, 100.4, 100.5, 30.0, 6.0), Candle(2, 100, 100.2, 99.8, 100, 5.0, 2.5)]
         r = sessionvp.build(bars, target_rows=20)
         self.assertEqual(r["step"], 0.1)
-        self.assertAlmostEqual(sum(x[1] for x in r["rows"]), 45.0)
-        self.assertAlmostEqual(sum(x[2] for x in r["rows"]), 16.5)
+        self.assertAlmostEqual(sum(x[1] for x in r["rows"]), 45.0, delta=45.0 * 1e-5)   # V72 : cinq chiffres par ligne envoyée à la page
+        self.assertAlmostEqual(sum(x[2] for x in r["rows"]), 16.5, delta=16.5 * 1e-5)
         self.assertTrue(100.4 <= r["poc"] <= 100.6)                           # la bougie de 30 de volume sur 100,4 - 100,6
         self.assertTrue(r["val"] <= r["poc"] <= r["vah"])
         self.assertTrue(r["marks"] and all(dv < 0 for _, dv in r["marks"]))  # la ou les vendeurs dominent (6 achats sur 30)

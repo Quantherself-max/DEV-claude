@@ -15,7 +15,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from alerts.terminaltools import TerminalTools
 from config import Config
 from data import checkup as ck
 from data import fred as fred_mod
@@ -368,10 +367,6 @@ class WholeTerminalTest(unittest.TestCase):
         line = next(x for x in self.app.bot_status().split("\n") if x.startswith("Données : "))
         self.assertIn("à surveiller (BTC)", line)
         self.assertIn("écart", line)
-        r = json.loads(TerminalTools(self.app).run("controle_des_donnees", {"paire": "BTCUSDT"}))
-        self.assertIn("à surveiller", r["conclusion"])
-        self.assertTrue(any(v.startswith("ÉCART") for v in r["recoupements"].values()))
-        self.assertIn("Prix et bougies", r["sources"])
 
     def test_the_first_seconds(self):
         """Juste après le démarrage : « chargement », pas « erreur »."""

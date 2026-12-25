@@ -14,11 +14,13 @@ from config import Config, ROOT
 from data import listing
 from data import reports as reports_mod
 from data.files import write_text
+from data.net import together
 from data.store import DataStore, H1, M5, DAY, OI_DAYS, REREAD
 from engine.atr import CALENDAR, INTERVAL_MS, avg_price, resample, resample_cal, rma_atr
 from engine import bias as bias_engine
+from engine import calme
 from engine import cvd as cvd_engine
-from engine import fine, liqsweep, pocketrank, rollvwap, sessionvp
+from engine import fine, footprint, liqsweep, pocketrank, rollvwap, sessionvp
 from engine import absorption as absorb_engine
 from engine import tpo as tpo_engine
 from engine import tpostudy
@@ -27,8 +29,6 @@ from engine import dominance as dominance_engine
 from engine import macro as macro_engine
 from engine import macromonth, macroview, macroweek
 from engine import signals as signals_engine
-from engine import flowstrat
-from engine import sigtest
 from engine import synth as synth_engine
 from engine import trend as trend_engine
 from engine import vpx, vwapx
@@ -38,6 +38,7 @@ from engine import squeeze as squeeze_engine
 from engine import swingavwap, vap, vwapstrat
 from engine.confluence import Level, find_zones, grade as confluence_grade
 from engine.liquidity import LiqEngine
+from engine.piege import MAP_REAL
 from engine.periods import AnchoredVWAP, KINDS, NakedPocs, PeriodTracker
 from engine.stats import atr_series, reach_prob, reach_table, reaction_stats, round_step, sweep_outcomes
 
@@ -99,6 +100,7 @@ def chart_bars(tf: str) -> int:
 
 DAYS_TF = ("1d", "1w", "1M")      # V70 : unités faites avec les bougies d'un jour de tout l'historique
 PAGE_MAX = 5000            # V70 : bougies anciennes rendues au plus par demande
+PAGE_FIRST_S = 8.0         # V72 : à l'ouverture, les autres paires attendent au plus ce temps que la paire affichée soit à l'écran
 PAGE_NET = 1500            # ... quand elles viennent de Binance (une seule requête)
 
 
@@ -110,7 +112,9 @@ class Market:
         self.recount()
         self.rank_error = None       # derniere erreur du classement des poches (V14), affichee dans « liquidity.rankError »
         self.faults: dict = {}       # V70 : calculs en erreur, remplacés par un calcul plus simple : nom -> (heure ms, texte) (voir attempt)
-        self.absorb_study: dict = {}  # V21 : mesure des absorptions par unite de temps (rapport de l'outil, sinon calcul du terminal)
+        self.absorb_study: dict = {}  # V21 : mesure des absorptions par unite de temps (rapport de l'outil)
+        self._absorb: dict = {}      # V72 : unité -> (clé, absorptions)
+        self._ends: dict = {}        # V72 : unité -> {ouverture d'une bougie : ordres agressifs à ses deux bouts}
         self.ready = False
         self.feed = None             # flux temps reel (prix exact, vraies liquidations), optionnel
         self.trades = None           # V23 : transactions exactes (data/trades.py), empreinte au prix pres ; None sans Binance
@@ -120,7 +124,6 @@ class Market:
         self.vp_cfg = {"specs": [{"kind": "auto"}], "anchors": []}      # volume profiles choisis + ancrages VWAP (partages)
         self.bias = None             # biais statistique valide hors echantillon (calcule en tache de fond)
         self.bias_fund: list = []
-        self.sigval = None            # rejeu historique des idees (structure seule), calcule en tache de fond
         self.long = None                        # V70 : historique long livré avec le terminal (data/longhist.py) ; None : calculs sur les seules bougies d'une heure
 
     def recount(self) -> None:
@@ -146,7 +149,7 @@ class Market:
         self._day = None                        # V70 : bougies d'un jour de tout l'historique, sauf la journée en cours (_daily)
         self._live: dict = {}                   # V70 : volume à chaque prix des jours pas encore rangés dans l'historique long (live_days)
         self._long_cache: dict = {}             # V70 : profils longs : période -> (clé, résultat, heure jusqu'à laquelle il suffit)
-        for k in ("_mom", "_naked_cache", "_ref_pools", "_rv_cache", "_sq_cache", "_swing_cache", "_tmarks", "_vtape", "_zone_fine"):
+        for k in ("_mom", "_naked_cache", "_ref_pools", "_rv_cache", "_sq_cache", "_swing_cache", "_tmarks", "_vtape", "_vwaps_cache", "_day_closes", "_zone_fine"):
             self.__dict__.pop(k, None)          # caches créés à la première utilisation
 
     def attempt(self, what: str, fn, default=None):
@@ -194,14 +197,36 @@ class Market:
         hi, lo = self._day_span(a, b) if days and len(days) == b - a else (None, None)
         if not lo:
             return None
-        step = sessionvp.nice_step(max(hi - lo, 1e-9) / self.LEVEL_ROWS)
+        step = sessionvp.row_step(hi - lo, unit=self.tick())
         k0 = math.floor(lo / step + 1e-9)
         n = math.floor(hi / step + 1e-9) - k0 + 1
         ex, vol, buy = self.long.exacts(a, b), [0.0] * n, [0.0] * n
         for x in days:
             if x.s:
                 ex.get(x.d, x).add_rows(k0, n, step, vol, buy)
-        return (k0 + max(range(n), key=vol.__getitem__) + 0.5) * step, all(x.x for x in days)
+        return sessionvp.points(vol, k0, step)["poc"], all(x.x for x in days)
+
+    def tick(self):
+        """V72 : pas de cotation de la paire : celui des transactions gardées, sinon le plus fin que montrent les dernières bougies."""
+        if self.fp is not None:
+            return self.fp.tick
+        got = self.__dict__.get("_tick")
+        if got is None:
+            cs = (self.store.m5 or self.store.h1)[-400:]
+            got = footprint.finest([("%.10f" % k.c).rstrip("0") for k in cs]) if cs else None
+            if len(cs) >= 200:
+                self._tick = got
+        return got
+
+    def minutes(self, k, span: int = M5):
+        """V72 : les bougies d'une minute de la bougie k (fermée, longue de `span`), None s'il en manque une. Elles disent où le volume s'est échangé bien
+        mieux qu'une seule bougie de 5 minutes, en attendant les transactions elles-mêmes."""
+        m1 = self.store.m1
+        if not m1 or k.t < m1[0].t or k.t + span > m1[-1].t:
+            return None
+        i = bisect_left_t(m1, k.t)
+        ks = m1[i:i + span // 60_000]
+        return ks if ks[-1].t == k.t + span - 60_000 and abs(sum(x.v for x in ks) - k.v) <= 1e-6 * k.v else None
 
     def vwap_exact(self, start: int, acc=None):
         """(VWAP, ecart-type, exact) de [start, maintenant]. VWAP : chaque bougie a son prix moyen EXACT (volume en dollars / volume),
@@ -279,7 +304,7 @@ class Market:
             s0 = self._prev_start(kd, e)
             got = self.period_poc(s0, e)
             if got is None and fp is not None and fine and fine[0].t <= s0 and fp.complete(s0, e):
-                r = sessionvp.build(fine[bisect_left_t(fine, s0):bisect_left_t(fine, e)], self.LEVEL_ROWS, developing=False, fp=fp, span=M5)
+                r = sessionvp.build(fine[bisect_left_t(fine, s0):bisect_left_t(fine, e)], developing=False, fp=fp, span=M5)
                 got = (r["poc"], True) if r else None
             if got is not None:
                 if not any(k.l <= got[0] <= k.h for k in h1[bisect_left_t(h1, e):]):
@@ -293,15 +318,19 @@ class Market:
         self._naked_cache = cache
         return out
 
-    def update(self, lock=None) -> None:
+    def update(self, lock=None, turn=None) -> None:
         """V46 : les echanges avec Binance se font AVANT de prendre le verrou du service ; le verrou ne couvre plus que la mise en
-        memoire et le calcul des niveaux. Avant, chaque graphique attendait la fin des requetes reseau de chaque instrument."""
+        memoire et le calcul des niveaux. Avant, chaque graphique attendait la fin des requetes reseau de chaque instrument.
+        turn : appelé juste avant de prendre le verrou (V72 : voir Service._page_first)."""
         fresh = self.store.fetch()
+        if turn is not None:
+            turn()
         if lock is None:
             self._apply(fresh)
         else:
             with lock:
                 self._apply(fresh)
+        self.store.save_cache()                                  # V72 : disque, hors verrou aussi
         self.store.refresh_context()                             # reseau, hors verrou (simples affectations)
 
     def _apply(self, fresh: dict) -> None:
@@ -752,8 +781,6 @@ class Market:
         m = d.year * 12 + d.month - 2
         return int(datetime(m // 12, m % 12 + 1, 1, tzinfo=timezone.utc).timestamp() * 1000)
 
-    LEVEL_ROWS = 100                                             # V70 : lignes des profils du jour et de la semaine, et de leurs traits
-
     def _fine_vp(self, kind: str, snap: dict):
         """POC, zone de valeur et pic de volume de la période en cours et de la précédente : {'cur': niveaux ou None, 'prev': niveaux ou None}.
         V70 : lus sur les profils DESSINÉS (session_profile, extra_profile), mêmes lignes et mêmes volumes. Avant, les traits avaient leur propre
@@ -784,8 +811,8 @@ class Market:
             if len(self._fvp) > 12:
                 self._fvp.clear()
             now = self.source.now_ms()
-            hit = self._fvp[(start, end)] = (key, sessionvp.build(m5[i:j], self.LEVEL_ROWS, developing=False, fp=self.fp, span=M5, now=now if end is None else None,
-                                                                  past=self.past_days(start, end or now, False)))
+            hit = self._fvp[(start, end)] = (key, sessionvp.build(m5[i:j], developing=False, fp=self.fp, span=M5, now=now if end is None else None,
+                                                                  past=self.past_days(start, end or now, False), unit=self.tick(), mins=self.minutes))
         return hit[1]
 
     def strategy_view(self) -> dict:
@@ -1057,8 +1084,8 @@ class Market:
         above = [z for k, z in enumerate(above) if k < 3 or z["id"] in ess_set]         # les zones essentielles sont toujours listees
         below = [z for k, z in enumerate(below) if k < 3 or z["id"] in ess_set]
         inside = [z for z in zones if z["side"] == "in"]
-        try:                                                     # V21 : absorptions (delta fort contre le sens de la bougie)
-            absorb = self.absorptions(tf, zones, tol, cs)
+        try:                                                     # V21, V72 : absorptions (gros ordres encaissés à un bout de la bougie)
+            absorb = self.absorptions(tf, zones, tol)
         except Exception as e:                                   # jamais au prix de l'etat
             absorb = {"real": False, "events": [], "error": f"{type(e).__name__}: {e}"}
         t = self.store
@@ -1071,7 +1098,8 @@ class Market:
                        "below": [z["id"] for z in below], "essential": essential},
             "liquidity": {"pools": liq["pools"], "extraPools": self._extra_pools(liq["pools"], price), "rankError": self.rank_error, "pricePools": pprices, "total": liq["total"], "sumLong": liq["sum_long"],
                           "sumShort": liq["sum_short"], "steps": self.liq.steps, "oiPoints": len(t.oi)},
-            "sweeps": sweeps, "context": self.context(), "session": self.session_profile(), "profiles": self.profiles(), "tpo": tmarks,
+            "sweeps": sweeps, "context": self.context(), "profiles": self.profiles(), "tpo": tmarks,
+            "vwaps": self.attempt("VWAP importants", self.vwaps, []),
             "vp": [{k: pf[k] for k in ("id", "label", "kind", "start", "end", "poc", "vah", "val", "hvn", "bars")} for pf in vps],
             "stats": self.stats_summary(), "history": self.history(tf),
         }
@@ -1163,7 +1191,8 @@ class Market:
             bars = [k for k in m5 if k.t >= start]
             label = "depuis hier 00 h UTC (la séance du jour vient de commencer)"
         memo = self.__dict__.setdefault("_sess_memo", {}).setdefault((kind, src is not h1), {})
-        res = sessionvp.build(bars, self.LEVEL_ROWS, fp=self.fp, span=H1 if src is h1 else M5, now=now, memo=memo, memo_sig=self.fp_sig(M5), past=self.past_days(start, now, False))
+        res = sessionvp.build(bars, fp=self.fp, span=H1 if src is h1 else M5, now=now, memo=memo, memo_sig=self.fp_sig(M5), past=self.past_days(start, now, False),
+                              unit=self.tick(), mins=None if src is h1 else self.minutes)
         if res is not None:
             res["label"] = label
             vw, sd, sd_exact = self.vwap_exact(start)
@@ -1178,21 +1207,20 @@ class Market:
         return {k: self.session_profile(k) for k in ("D", "W", "M")}
 
     # V50 : profils de volume longs, demandés à part (/api/profiles) quand ils sont affichés : trimestre et année en cours, mois et année
-    # précédents, tout l'historique. Plus de lignes que les profils courts : un profil d'un an couvre une large fourchette de prix, il lui faut
-    # plus de lignes pour rester précis. V70 : lus dans l'historique livré avec le terminal (chaque jour y est rangé au pas de 0,03 % d'après ses
+    # précédents, tout l'historique. V70 : lus dans l'historique livré avec le terminal (chaque jour y est rangé au pas de 0,03 % d'après ses
     # bougies d'UNE MINUTE) ; sans lui (autre paire, tests), bougies d'une heure comme avant.
-    EXTRA_PROFILES = {"Q": ("trimestre en cours (depuis le 1er jour du trimestre, 00 h UTC)", "quarter", 0, 150),
-                      "PM": ("mois précédent (mois calendaire complet, UTC)", "month", 1, 120),
-                      "Y": ("année en cours (depuis le 1er janvier, 00 h UTC)", "year", 0, 200),
-                      "PY": ("année précédente (année calendaire complète, UTC)", "year", 1, 200),
-                      "A": ("tout l'historique chargé", None, 0, 300)}
+    EXTRA_PROFILES = {"Q": ("trimestre en cours (depuis le 1er jour du trimestre, 00 h UTC)", "quarter", 0),
+                      "PM": ("mois précédent (mois calendaire complet, UTC)", "month", 1),
+                      "Y": ("année en cours (depuis le 1er janvier, 00 h UTC)", "year", 0),
+                      "PY": ("année précédente (année calendaire complète, UTC)", "year", 1),
+                      "A": ("tout l'historique chargé", None, 0)}
     ALL_ROWS = 600                                               # V70 : profil de tout l'historique : lignes de 250 $ pour le BTC (regroupées à l'écran quand on dézoome)
 
     def long_profile(self, kind: str, mode: str = "rel", log: bool = False, live=None):
         """V70 : profil long lu dans l'historique livré. `mode` et `log` ne servent qu'au profil de tout l'historique (A) : activité relative (chaque
         année compte autant, conseillé) ou dollars, en lignes de même hauteur en dollars ou en pourcentage (échelle logarithmique).
         `live` : jours pas encore rangés (live_days), à prendre sous le verrou du service ; le reste peut se calculer sans lui."""
-        label, per, back, rows = self.EXTRA_PROFILES[kind]
+        label, per, back = self.EXTRA_PROFILES[kind]
         L, now = self.long, self.source.now_ms()
         live = self.live_days() if live is None else live
         if per is None:
@@ -1211,7 +1239,7 @@ class Market:
         s = self._long_sum(a, b, md, live)
         res = None
         if s is not None:
-            res = vap.long_profile(s, self.ALL_ROWS, log) if whole else vap.profile(s, rows)
+            res = vap.long_profile(s, self.ALL_ROWS, log) if whole else vap.profile(s, unit=self.tick())
             hi, lo = self._day_span(a, b)
             if hi is not None:                                   # plus haut et plus bas exacts (la grille est à 0,03 % près)
                 res["high"], res["low"] = hi, lo
@@ -1233,7 +1261,7 @@ class Market:
     def extra_profile(self, kind: str):
         if self.has_long:
             return self.long_profile(kind)
-        label, per, back, rows = self.EXTRA_PROFILES[kind]
+        label, per, back = self.EXTRA_PROFILES[kind]
         h1 = self.store.h1
         if not h1:
             return None
@@ -1255,7 +1283,7 @@ class Market:
         if hit and hit[0] == key:
             return hit[1]
         memo = self.__dict__.setdefault("_sess_memo", {}).setdefault(("x" + kind, start), {})
-        res = sessionvp.build(cs[i0:i1], target_rows=rows, developing=False, fp=self.fp, span=span, now=now, memo=memo, memo_sig=self.fp_sig())
+        res = sessionvp.build(cs[i0:i1], developing=False, fp=self.fp, span=span, now=now, memo=memo, memo_sig=self.fp_sig(), unit=self.tick())
         if res is not None:
             res.update(kind=kind, label=label, start=start, end=min(end, now), source="1 h" if span == H1 else "5 min")
             res.pop("developing", None)
@@ -1293,28 +1321,69 @@ class Market:
         return r
 
     TPO_MARK_KINDS = ("D", "4h", "1h", "W", "M")
-    # mesure affichee a cote des absorptions de chaque unite de temps (la plus proche disponible)
-    ABS_STUDY_TF = {"5m": ("5m", "15m", "1h"), "15m": ("15m", "1h"), "1h": ("1h",), "4h": ("4h", "1h"), "1d": ("1d", "4h")}
+    # V72 : bougies où l'on cherche les absorptions : un cran plus fin que le graphique, pour savoir où et quand
+    ABS_UNIT = {"1m": "5m", "3m": "5m", "5m": "5m", "15m": "5m", "1h": "15m", "4h": "1h", "1d": "4h"}
+    ABS_SENT = 60                                                 # au plus tant de marques secondaires envoyées à la page (les fortes le sont toutes)
 
-    def absorptions(self, tf: str, zones=None, tol: float = 0.0, cs=None) -> dict:
-        """Absorptions des bougies FERMEES de l'unite de temps (V21, engine/absorption.py), avec la zone de confluence ou elles se sont
-        produites (bougies recentes) et ce qu'en dit la mesure faite sur ce marche. Rien sans vrai volume acheteur agressif."""
-        cs = self.chart_candles(tf) if cs is None else cs
-        step = INTERVAL_MS[tf]
-        closed = cs[:-1] if cs and cs[-1].t + step > self.source.now_ms() else cs
-        if tf in DAYS_TF and self.has_long:                      # V70 : avant les perpétuels de Binance, le sens des échanges est inconnu
-            closed = closed[bisect_left_t(closed, self.store.h1[0].t):]
-        real = absorb_engine.has_real_delta(closed)
-        evs = absorb_engine.detect(closed[-(400 + absorb_engine.N_NORM + absorb_engine.EXT + 40):], last=400) if real else []
-        if zones and closed:
-            recent = closed[max(0, len(closed) - 48)].t
-            for e in evs:
-                if e["t"] >= recent:
-                    z = next((z for z in zones if z["lo"] - tol <= e["price"] <= z["hi"] + tol), None)
-                    if z:
-                        e["zone"] = {"id": z["id"], "score": z["score"], "key": z.get("key") or z["mid"]}
-        key = next((k for k in self.ABS_STUDY_TF.get(tf, ("1h",)) if (self.absorb_study.get(k) or {}).get("ready")), None)
-        return {"real": real, "events": evs, "studyTf": key, "study": absorb_engine.compact(self.absorb_study.get(key)) if key else None,
+    def absorb_unit(self, unit: str) -> list:
+        """V72 : absorptions des bougies FERMÉES de `unit` (engine/absorption.py), avec le prix où les ordres ont été encaissés et leur montant.
+        1 heure et 4 heures : sur les 70 jours de bougies de 5 minutes ; 5 et 15 minutes : sur les jours dont on a chaque transaction (il faut savoir
+        ce qui s'est passé À L'INTÉRIEUR de la bougie). Gardées tant que rien n'a changé."""
+        m5, step, fp = self.store.fine_m5(), INTERVAL_MS[unit], self.fp
+        if not m5 or not absorb_engine.has_real_delta(m5):
+            return []
+        end = self.source.now_ms() // step * step
+        key = (len(m5), m5[-1].t, end, getattr(self.store, "repaired", 0), self.fp_sig(step))
+        hit = self._absorb.get(unit)
+        if hit and hit[0] == key:
+            return hit[1]
+        if step >= H1:
+            sub = fine.from_candles([k for k in m5 if k.t < end], M5)
+            bars = fine.resample(sub, step)
+            flow = absorb_engine.ends(bars, sub)
+        else:
+            first = fp.first_covered() if fp is not None else None
+            if first is None:
+                return []
+            sub = fine.from_candles([k for k in m5 if first <= k.t < end], M5)
+            bars = sub if step == M5 else fine.resample(sub, step)
+            old = self._ends.get(unit) or {}
+            memo = self._ends[unit] = {}
+            flow = []
+            for i in range(len(bars)):
+                t = int(bars.t[i])
+                f = old.get(t) or absorb_engine.ends_exact(fp, t, t + step, bars.l[i], bars.h[i])
+                if f:
+                    memo[t] = f                                       # une bougie fermée et couverte ne change plus
+                flow.append(f)
+        out = absorb_engine.detect(bars, flow)
+        for e in out:
+            e["at"], e["exact"] = absorb_engine.place(e["side"], e["t"], e["end"], e["low"], e["high"], fp, sub)
+            e["usd"] = e["qty"] * e["at"]
+        self._absorb[unit] = (key, out)
+        return out
+
+    def absorptions(self, tf: str, zones=None, tol: float = 0.0) -> dict:
+        """Absorptions à dessiner sur le graphique de l'unité `tf` : une seule par grappe, avec la zone de confluence où elles tombent et ce qu'en dit
+        la mesure faite sur ce marché. Rien sans vrai volume acheteur agressif."""
+        unit = self.ABS_UNIT.get(tf)
+        if unit == "15m" and (self.fp is None or self.fp.first_covered() is None):
+            unit = "1h"                                               # chaque transaction pas encore lue : bougies d'une heure
+        evs = [e for e in self.absorb_unit(unit) if e["top"]] if unit else []
+        weak = [e for e in evs if not e["strong"]][-self.ABS_SENT:]
+        keep = {id(e) for e in weak}
+        out = []
+        for e in evs:
+            if not e["strong"] and id(e) not in keep:
+                continue
+            x = {k: e[k] for k in ("t", "end", "side", "price", "at", "exact", "z", "vr", "part", "strong", "extreme", "broken")}
+            x["qty"], x["usd"] = float(f"{e['qty']:.5g}"), round(e["usd"])
+            z = next((z for z in zones if z["lo"] - tol <= e["at"] <= z["hi"] + tol), None) if zones and e["broken"] is None else None
+            if z:
+                x["zone"] = {"id": z["id"], "score": z["score"], "key": z.get("key") or z["mid"]}
+            out.append(x)
+        st = self.absorb_study.get(unit) if unit else None
+        return {"real": absorb_engine.has_real_delta(self.store.m5), "unit": unit, "events": out, "study": absorb_engine.compact(st) if st else None,
                 "simulated": getattr(self.source, "name", "") != "binance"}
 
     def tpo_marks(self):
@@ -1345,25 +1414,28 @@ class Market:
     def vp_profiles(self, tf: str):
         now = self.source.now_ms()
         wins = vpx.resolve(self.vp_cfg["specs"], tf, now)
-        h1, m5 = self.store.closed_h1(), self.store.m5
-        out, live = [], None
-        for w in wins:
-            if self.has_long and h1 and w["start"] < h1[0].t:     # V70 : la fenêtre commence avant les bougies d'une heure : historique livré
-                live = self.live_days() if live is None else live
-                res = self._long_window(w, len(h1), live)
-                if res:
-                    out.append({**w, **res})
-                continue
-            use_m5 = bool(m5) and (w["end"] - w["start"]) <= 5 * DAY and w["start"] >= m5[0].t
-            key = (w["id"], w["start"], w["end"], len(h1), len(m5) // 12 if use_m5 else 0, self.fp_sig())
-            if key not in self._vp_cache:
-                if len(self._vp_cache) > 120:
-                    self._vp_cache.clear()
-                self._vp_cache[key] = vpx.build(m5 if use_m5 else h1, w["start"], w["end"], fp=self.fp, span=M5 if use_m5 else H1, past=self.past_days(w["start"], w["end"]))
-            res = self._vp_cache[key]
-            if res:
-                out.append({**w, **res})
-        return out
+        res = [(w, self._window(w)) for w in wins]
+        return [{**w, **r} for w, r in res if r]
+
+    def _window(self, w: dict, unit: int = H1):
+        """Profil d'une fenêtre {id, start, end}. V72 : 70 jours de bougies de 5 minutes (avant, une fenêtre de plus de 5 jours prenait celles d'une
+        heure). `unit` : finesse avec laquelle une fenêtre en cours suit le marché."""
+        h1, m5 = self.store.closed_h1(), self.store.fine_m5()
+        if self.has_long and h1 and w["start"] < h1[0].t:         # V70 : la fenêtre commence avant les bougies d'une heure : historique livré
+            return self._long_window(w, len(h1), self.live_days())
+        use_m5 = bool(m5) and w["start"] >= m5[0].t
+        key = (w["id"], w["start"], w["end"], len(h1), min(m5[-1].t, w["end"]) // unit if use_m5 else 0, self.fp_sig())
+        if key not in self._vp_cache:
+            if len(self._vp_cache) > 60:
+                self._vp_cache.clear()
+            self._vp_cache[key] = vpx.build(m5 if use_m5 else h1, w["start"], w["end"], fp=self.fp, span=M5 if use_m5 else H1, past=self.past_days(w["start"], w["end"]), unit=self.tick())
+        return self._vp_cache[key]
+
+    def range_profile(self, start: int, end: int):
+        """V72 : profil de n'importe quelle période : la partie visible du graphique, ou celle d'un outil de dessin. La page l'estimait avec les seules
+        bougies affichées ; ici, avec chaque transaction quand le terminal les a, sinon les bougies les plus fines qu'il garde."""
+        a, b = max(0, start) // M5 * M5, -(-min(end, self.source.now_ms()) // M5) * M5
+        return self._window({"id": "zone", "start": a, "end": b}, M5) if b - a >= 3 * M5 else None
 
     def _long_window(self, w: dict, n_h1: int, live):
         """V70 : profil d'une fenêtre qui commence avant les bougies d'une heure gardées en mémoire (jours entiers), refait à chaque heure."""
@@ -1372,7 +1444,7 @@ class Market:
         if key not in self._vp_cache:
             if len(self._vp_cache) > 120:
                 self._vp_cache.clear()
-            res = vap.window_profile(self._long_sum(a, b, self._long_mode(a, b), live)) if b > a else None
+            res = vap.window_profile(self._long_sum(a, b, self._long_mode(a, b), live), unit=self.tick()) if b > a else None
             if res:
                 res.update(t0=a * DAY, t1=b * DAY)
             self._vp_cache[key] = res
@@ -1422,27 +1494,48 @@ class Market:
         src, step = (m5, M5) if fine else (h1, HOUR_MS)
         return tape.head(upto).add(src[bisect_left_t(src, upto):], step)
 
-    def vwap_series(self, tf: str, bands=()):
+    def vwap_series(self, tf: str, bands=(), only=None):
         """Courbes des VWAP du graphique. V61 : bands = clés des VWAP ancrés avec bandes demandés (vwapx.BAND_KEYS), calculés seulement
-        quand le graphique les affiche."""
+        quand le graphique les affiche. V72 : only = périodes voulues (D, W, M, Q, Y) et « A » pour les VWAP ancrés ; None : tout."""
         cs = self.perp_candles(tf)
         if not cs:
             return {"ready": False}
         h1 = self.store.h1
-        anchors = self.anchors()
+        anchors = self.anchors() if only is None or "A" in only else []
+        kinds = tuple(k for k in vwapx.KIND_MS if only is None or k in only)
         bkeys = tuple(k for k in vwapx.BAND_KEYS if k in set(bands or ()))
         ban = [b for b in vwapx.band_anchors(self.source.now_ms()) if b[0] in bkeys]
-        key = (tf, len(h1), cs[-1].t, cs[-1].v, tuple(anchors), bkeys, int(time.time() // 10))
-        if key in self._ser_cache:
-            return self._ser_cache[key]
+        key = (tf, len(h1), cs[-1].t, cs[-1].v, tuple(anchors), bkeys, kinds, int(time.time() // 10))
+        hit = self._ser_cache.get(key)
+        if hit is not None:
+            return hit
         tape, times = self._tape(tf, cs), [k.t for k in cs]
-        res = vwapx.read(tape, times, INTERVAL_MS[tf], anchors)
+        res = vwapx.read(tape, times, INTERVAL_MS[tf], anchors, kinds)
         res["bands"] = vwapx.read_bands(tape, times, INTERVAL_MS[tf], ban) if ban else []
+        now = tape.end[-1]                                          # V72 : départ, étoiles et importance de chaque VWAP
+        res["at"] = {k: vwapx.rank(a, now) for k, _, a in vwapx.band_anchors(self.source.now_ms()) if k in vwapx.KIND_MS}
+        for a in res["avwap"]:
+            a.update(vwapx.rank(a["anchor"], now))
         res.update(ready=True, symbol=self.symbol, tf=tf, times=[k.t // 1000 for k in cs])
-        if len(self._ser_cache) > 6:
-            self._ser_cache.clear()
-        self._ser_cache[key] = res
+        self._ser_cache = {**{k: v for k, v in list(self._ser_cache.items()) if k[-1] == key[-1]}, key: res}       # V72 : une courbe ne sert plus après dix secondes
         return res
+
+    def vwaps(self) -> list:
+        """V72 : où est le prix, à cet instant, face à la VWAP du jour, de la semaine, du mois, du trimestre et de l'année, et des périodes passées :
+        prix, étoiles, côté et nombre de clôtures de journée d'affilée de ce côté (vwapx.standing). Les plus importantes d'abord."""
+        h1, price = self.store.h1, self.price()
+        if not h1:
+            return []
+        key = (len(h1), h1[-1].t, h1[-1].v, price)
+        old = getattr(self, "_vwaps_cache", None)
+        if old is not None and old[0] == key:
+            return old[1]
+        keep = getattr(self, "_day_closes", None)                    # clôtures de chaque journée (UTC) des deux dernières années : refaites une fois par heure
+        if keep is None or keep[0] != key[:2]:
+            keep = self._day_closes = (key[:2], {k.t // DAY: k.c for k in h1[bisect_left_t(h1, h1[-1].t - 760 * DAY):]})
+        out = vwapx.standing(self._tape("1h", h1), [b for b in vwapx.band_anchors(self.source.now_ms()) if b[0] in vwapx.KEY_VWAPS], price, keep[1])
+        self._vwaps_cache = (key, out)
+        return out
 
     def heat(self, hours: float | None = None) -> dict:
         """Carte de chaleur des poches de liquidation estimees (une colonne par heure, bandes de 0,15 %)."""
@@ -1473,7 +1566,7 @@ class Market:
         evs = [{"t": e["t"], "side": e["side"], "price": e["price"], "frac": e["frac"]}
                for e in self.liq.events if e["t"] >= since]
         return {"ready": True, "symbol": self.symbol, "t0": h["t0"], "dt": h["dt"], "n": n, "m": m, "b0": b0,
-                "step": h["step"], "ref": ref, "long": out[0], "short": out[1], "price": price, "now": now,
+                "step": h["step"], "ref": ref, "real": MAP_REAL, "long": out[0], "short": out[1], "price": price, "now": now,
                 "sweeps": evs}
 
     def stats_summary(self):
@@ -1493,6 +1586,8 @@ class Service:
         self.lock = threading.Lock()
         self.errors: dict[str, str] = {}
         self.last_update = 0.0
+        self.wanted = None                             # V72 : paire que la page attend (demandée avant d'être lue) : elle passe avant les autres
+        self.opening = lambda: False                   # V72 : vrai pendant l'ouverture du terminal (posé par le serveur) : les gros calculs attendent
         self.listeners = []            # fonctions appelees apres chaque rafraichissement : f(service)
         self._stats_running: set[str] = set()
         self.feed = None
@@ -1503,16 +1598,14 @@ class Service:
         self.vp_state = {"specs": [{"kind": "auto"}], "anchors": []}
         self._an_cache: dict = {}
         self._an_state: dict = {}
-        self._sig_cache: dict = {}
-        self._flow_rep: dict = {}
-        self.oi_extra: dict = {}           # V31 : symbole -> fonction rendant l'intérêt ouvert archivé (carte des liquidations)
-        self._fp_cache: dict = {}
+        self.radar = None                  # V72 : radar des idées de trade (ingest/radar.py), posé par le serveur ; None : données simulées
         self._regime_cache: dict = {}
         self._ev_cache: dict = {}
         self._mw_cache: dict = {}                    # bilans macro hebdomadaires (V18) : semaine -> (instant, bilan)
         self._mw_study = None                        # mesure historique des moteurs macro sur le bitcoin (recalculee toutes les 6 h)
         self._mw_lock = threading.Lock()
         self.mw_archive: dict = self._mw_load()
+        self.macro_sent: dict = self._sent_load()    # V72 : bilans déjà partis sur Telegram, même ceux refaits après coup (jamais archivés) : {"week": {clé: heure}, "month": {...}}
         self._mm_cache: dict = {}                    # analyses macro du mois (V25) : mois -> (instant, analyse, empreinte des sources)
         self._rg_study = None                        # mesure du bitcoin par regime macro (recalculee toutes les 6 h)
         self._wd_study = None                        # V69 : mesure du bitcoin apres un vent macro favorable, neutre ou defavorable (toutes les 6 h)
@@ -1555,7 +1648,25 @@ class Service:
             self._apply_vp(cfg)
         return cfg
 
-    def get_vp(self, symbol: str, tf: str) -> dict:
+    @staticmethod
+    def _still(gone) -> None:
+        """V72 : à l'intérieur du verrou, juste avant de calculer. `gone` dit si la page a abandonné cette demande pendant qu'elle attendait son tour (elle a
+        changé de paire ou d'unité de temps) : le calcul ne servirait plus à personne et retarderait celui qu'elle attend maintenant."""
+        if gone is not None and gone():
+            raise ConnectionAbortedError("la page n'attend plus cette réponse")
+
+    def warm(self, symbol: str, tfs=("1h", "4h", "1d")) -> None:
+        """V72 : prépare une paire que l'on ne regarde pas, pour qu'elle s'affiche tout de suite : son premier affichage demande plus d'une seconde de calcul
+        (profils, TPO, VWAP exacts), ensuite gardé et complété. Un morceau à la fois, sans tenir le verrou entre deux, et après les demandes de la page."""
+        m = self.markets.get(symbol)
+        if m is None or not m.ready:
+            return
+        for part in (m.base_levels, m.tpo_marks, *((lambda t=t: m.vp_profiles(t)) for t in tfs), *((lambda t=t: m.state(t)) for t in tfs)):
+            calme.souffle(2.0)
+            with calme.page, self.lock:
+                part()
+
+    def get_vp(self, symbol: str, tf: str, gone=None) -> dict:
         m = self.markets.get(symbol)
         if m is None:
             raise KeyError(f"symbole inconnu : {symbol}")
@@ -1564,9 +1675,20 @@ class Service:
         if not m.ready:
             return {"ready": False}
         with self.lock:
+            self._still(gone)
             profs = m.vp_profiles(tf)
         return {"ready": True, "symbol": symbol, "tf": tf, "specs": self.vp_state["specs"], "anchors": self.vp_state["anchors"],
                 "auto": AUTO_NOTE, "profiles": profs}
+
+    def get_range(self, symbol: str, start: int, end: int) -> dict:
+        """V72 : profil d'une période quelconque (millisecondes), pour la partie visible du graphique et les outils de dessin."""
+        m = self.markets.get(symbol)
+        if m is None:
+            raise KeyError(f"symbole inconnu : {symbol}")
+        if not m.ready:
+            return {"ready": False, "symbol": symbol}
+        with self.lock:
+            return {"ready": True, "symbol": symbol, "start": start, "end": end, "profile": m.range_profile(start, end)}
 
     def get_profiles(self, symbol: str, kinds, mode: str = "rel", log: bool = False) -> dict:
         """V50 : profils longs demandés par la page (Q, PM, Y, PY, A) ; les inconnus sont ignorés. V70 : lus dans l'historique livré, calculés
@@ -1630,7 +1752,7 @@ class Service:
         start = max(start, oldest)
         return pack(cs, start, start > oldest)
 
-    def get_series(self, symbol: str, tf: str, bands=()) -> dict:
+    def get_series(self, symbol: str, tf: str, bands=(), only=None, gone=None) -> dict:
         m = self.markets.get(symbol)
         if m is None:
             raise KeyError(f"symbole inconnu : {symbol}")
@@ -1639,7 +1761,8 @@ class Service:
         if not m.ready:
             return {"ready": False}
         with self.lock:
-            return m.vwap_series(tf, bands)
+            self._still(gone)
+            return m.vwap_series(tf, bands, only)
 
     KEY_LEVELS = {"PDH": "haut veille", "PDL": "bas veille", "PWH": "haut semaine dern.", "PWL": "bas semaine dern.",
                   "PMH": "haut mois dernier", "PML": "bas mois dernier"}
@@ -1656,8 +1779,7 @@ class Service:
             return {"symbol": symbol, "tf": tf, "ready": False}
         with self.lock:
             cs = m.chart_candles(tf)[-400:]
-            ser = m.vwap_series(tf)
-            sess = m.session_profile()
+            ser = m.vwap_series(tf, only=("D", "W"))
             profs = m.profiles()
             tmarks = m.tpo_marks()
             levels = [{"name": self.KEY_LEVELS[l.name], "price": l.price} for l in m.base_levels() if l.name in self.KEY_LEVELS and l.price]
@@ -1666,8 +1788,7 @@ class Service:
         with self.lock:                                             # V21 : absorptions de cette unite de temps
             absorb = m.attempt("absorptions", lambda: m.absorptions(tf)["events"], [])
         out = {"symbol": symbol, "tf": tf, "ready": True, "price": price, "atr": atr, "now": self.source.now_ms(),
-               "candles": [[k.t // 1000, k.o, k.h, k.l, k.c, k.v] for k in cs], "session": sess, "profiles": profs, "tpo": tmarks, "levels": levels,
-               "absorb": absorb}
+               "candles": [[k.t // 1000, k.o, k.h, k.l, k.c, k.v] for k in cs], "profiles": profs, "tpo": tmarks, "levels": levels, "absorb": absorb}
         if ser.get("ready"):
             k = len(cs)                                                 # V33 : la serie couvre tout le graphique, la grille ses 400 dernieres bougies
             cut, off = lambda a: a[-k:] if a else a, max(0, len(ser["times"]) - k)
@@ -1726,25 +1847,45 @@ class Service:
             if m.trades is not None:
                 m.trades.long = m.long                        # V70 : reçoit le résumé exact des jours qui sortent de la fenêtre
 
+    def _page_first(self, sym: str) -> None:
+        """V72 : à l'ouverture, ranger l'historique d'une paire occupe le terminal de une à quatre secondes. Les autres laissent passer celle que la page
+        attend, jusqu'à son premier affichage (sauf si sa lecture a échoué) ; jamais plus de PAGE_FIRST_S secondes."""
+        end = time.monotonic() + PAGE_FIRST_S
+        while not self.markets[sym].ready and self.wanted not in (None, sym) and self.wanted not in self.errors and time.monotonic() < end:
+            time.sleep(0.02)
+
+    def _refresh(self, sym: str) -> None:
+        m = self.markets[sym]
+        try:
+            m.update(self.lock, lambda: self._page_first(sym))   # V46 : le reseau hors du verrou (voir Market.update)
+            self.errors.pop(sym, None)
+            if m.store.oi_error:                       # V68 : une panne de l'interet ouvert ne bloque plus les bougies, mais elle se voit
+                self.errors[f"intérêt ouvert {sym}"] = f"{m.store.oi_error} (les prix sont à jour ; poches et divergences attendent son retour)"
+            else:
+                self.errors.pop(f"intérêt ouvert {sym}", None)
+        except Exception as e:                         # une panne reseau ne doit pas arreter le terminal
+            self.errors[sym] = f"{type(e).__name__}: {e}"
+
     def refresh_all(self) -> None:
-        for sym, m in self.markets.items():
-            try:
-                m.update(self.lock)                        # V46 : le reseau hors du verrou (voir Market.update)
-                self.errors.pop(sym, None)
-                if m.store.oi_error:                       # V68 : une panne de l'interet ouvert ne bloque plus les bougies, mais elle se voit
-                    self.errors[f"intérêt ouvert {sym}"] = f"{m.store.oi_error} (les prix sont à jour ; poches et divergences attendent son retour)"
-                else:
-                    self.errors.pop(f"intérêt ouvert {sym}", None)
-            except Exception as e:                     # une panne reseau ne doit pas arreter le terminal
-                self.errors[sym] = f"{type(e).__name__}: {e}"
+        self.schedule_external()                       # V72 : l'agenda, le dollar, la bourse... se lisent pendant que les prix se chargent (avant : après le premier passage)
+        todo = list(self.markets)
+        if getattr(self.source, "together", False) and all(m.store.reopened() for m in self.markets.values()):
+            todo.sort(key=lambda s: s != self.wanted)  # V72 : terminal rouvert (il manque quelques jours) : trois paires a la fois, celle de la page d'abord
+            for i in range(0, len(todo), 3):
+                together([lambda s=s: self._refresh(s) for s in todo[i:i + 3]])
+            todo = []
+        while todo:
+            sym = self.wanted if self.wanted in todo else todo[0]
+            todo.remove(sym)
+            self._refresh(sym)
         self.last_update = time.time()
         for f in self.listeners:
             try:
                 f(self)
             except Exception as e:
                 self.errors["listener"] = f"{type(e).__name__}: {e}"
-        self.schedule_stats()
-        self.schedule_external()
+        if not self.opening():
+            self.schedule_stats()
 
     # ---------- probabilites : recalcul en tache de fond (quelques secondes) ----------
     def compute_stats(self, sym: str) -> None:
@@ -1752,10 +1893,11 @@ class Service:
         try:
             with self.lock:
                 candles = list(m.store.closed_h1())
-            atrs = atr_series(candles)
-            st = reaction_stats(candles, horizon=self.cfg.stats_horizon, kb=self.cfg.stats_k, kx=self.cfg.stats_k,
-                                atrs=atrs)
-            tab = reach_table(candles, atrs)
+            with calme.tour:                                        # V72 : une paire après l'autre, et pas pendant une carte ou une archive
+                atrs = atr_series(candles)
+                st = reaction_stats(candles, horizon=self.cfg.stats_horizon, kb=self.cfg.stats_k, kx=self.cfg.stats_k,
+                                    atrs=atrs)
+                tab = reach_table(candles, atrs)
             with self.lock:
                 m.stats, m.reach, m.stats_at = st, tab, time.time()
             self.errors.pop(f"stats {sym}", None)
@@ -1769,7 +1911,8 @@ class Service:
                 fresh = b and b["since"] == candles[0].t and b["bars"] >= len(candles) - 72 \
                     and time.time() * 1000 - b["computedAt"] < 24 * 3_600_000
                 if not fresh:                                    # le modele valide est recalcule au plus une fois par jour
-                    b = bias_engine.analyse(candles, fund)
+                    with calme.tour:
+                        b = bias_engine.analyse(candles, fund)
                     if path and b.get("ready"):
                         path.parent.mkdir(parents=True, exist_ok=True)
                         bias_engine.save(b, path)
@@ -1778,85 +1921,34 @@ class Service:
                 self.errors.pop(f"biais {sym}", None)
             except Exception as e:
                 self.errors[f"biais {sym}"] = f"{type(e).__name__}: {e}"
-            try:                                                # V21 : mesure des absorptions sur l'historique du terminal
-                self.compute_absorb(sym, candles)
-                self.errors.pop(f"absorptions {sym}", None)
-            except Exception as e:
-                self.errors[f"absorptions {sym}"] = f"{type(e).__name__}: {e}"
+            self.load_absorb(sym)
         except Exception as e:
             self.errors[f"stats {sym}"] = f"{type(e).__name__}: {e}"
         finally:
             self._stats_running.discard(sym)
 
-    def compute_absorb(self, sym: str, candles) -> None:
-        """Mesure des absorptions (V21) : si tu as lance tools/run_absorption_study.py (historique 1 minute de Binance, plusieurs unites de
-        temps), son rapport est utilise ; sinon le terminal mesure lui-meme sur son historique 1 h (vrai volume acheteur agressif de
-        Binance, depuis 2019) et en 4 h, au plus une fois par jour, et ecrit data_local/reports/absorption_<ACTIF>.json (page Backtest)."""
+    def load_absorb(self, sym: str) -> None:
+        """Mesure des absorptions (tools/run_absorption_study.py) : ton rapport s'il existe, sinon celui livré avec le terminal (BTC et SOL). V72 : le
+        terminal ne mesure plus lui-même : ses bougies d'une heure ne disent pas où, DANS la bougie, les ordres sont arrivés. Le rapport qu'il écrivait
+        avant suit l'ancienne règle : il est retiré."""
         m = self.markets[sym]
-        base = sym[:-4] if sym.endswith("USDT") else sym
-        binance = getattr(self.source, "name", "") == "binance"
-        path = Path(self.cfg.data_dir) / "reports" / f"absorption_{base}.json"
-
-        def read(p):
+        name = f"absorption_{sym[:-4] if sym.endswith('USDT') else sym}.json"
+        path, study = Path(self.cfg.data_dir) / "reports" / name, {}
+        for p in (path, ROOT / "reports" / name):
             try:
-                return json.loads(p.read_text(encoding="utf-8")) if binance and p.exists() else None
+                rep = json.loads(p.read_text(encoding="utf-8"))
             except (OSError, ValueError):
-                return None
-        rep = read(path)
-        own = rep is not None and rep.get("origin") == "outil" and rep.get("version") == absorb_engine.VERSION
-        mine = rep if rep is not None and rep.get("origin") == "terminal" and rep.get("version") == absorb_engine.VERSION \
-            and time.time() * 1000 - (rep.get("computedAt") or 0) < 24 * 3_600_000 and (rep.get("bars1h") or 0) >= len(candles) - 48 else None
-        if not own:                                              # V22 : rapport de l'outil livre avec le terminal (Binance 1 minute, de 5 min a 4 h)
-            shipped = read(ROOT / "reports" / f"absorption_{base}.json")
-            if shipped is not None and shipped.get("origin") == "outil" and shipped.get("version") == absorb_engine.VERSION:
-                if rep is not None and rep.get("origin") == "terminal":
-                    try:
-                        path.unlink()                            # ta mesure 1 h / 4 h, plus courte, masquerait le rapport livre dans la page Backtest
-                    except OSError:
-                        pass
-                rep, own, mine = shipped, True, None
-        if not own and mine is None:
-            if not absorb_engine.has_real_delta(candles):
-                with self.lock:
-                    m.absorb_study = {}
-                return
-            t0 = time.time()
-            h4 = resample(candles, INTERVAL_MS["4h"])
-            if h4 and h4[-1].t + INTERVAL_MS["4h"] > candles[-1].t + H1:
-                h4 = h4[:-1]                                     # derniere bougie de 4 h incomplete
-            tfs = {"1h": absorb_engine.study(candles), "4h": absorb_engine.study(h4)}
-            mine = absorb_engine.report(base, tfs, "Binance (bougies 1 h du terminal, vrai volume acheteur agressif)" if binance else "données simulées",
-                                        "terminal", int(time.time() * 1000), round(time.time() - t0, 1))
-            mine["bars1h"] = len(candles)
-            if binance and any(st.get("ready") for st in tfs.values()):
-                write_text(path, json.dumps(mine, ensure_ascii=False))
-        study = dict((mine or {}).get("tfs") or {})
-        if own:                                                  # le rapport de l'outil (plus long, plus fin) l'emporte
-            study.update({k: v for k, v in (rep.get("tfs") or {}).items() if v and v.get("ready")})
+                continue
+            if p is path and rep.get("origin") == "terminal":
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+            elif rep.get("origin") == "outil" and rep.get("version") == absorb_engine.VERSION:
+                study = {k: v for k, v in (rep.get("tfs") or {}).items() if v and v.get("ready")}
+                break
         with self.lock:
             m.absorb_study = study
-
-    def compute_sigval(self, sym, candles, atrs) -> None:
-        m = self.markets[sym]
-        path = Path(self.cfg.data_dir) / f"signals_{sym}.json" if getattr(self.source, "name", "") == "binance" else None
-        params = {"min_struct": self.cfg.signal_min_struct, "valid_hours": self.cfg.signal_valid_hours}
-        v = None
-        if path and path.exists():
-            try:
-                v = json.loads(path.read_text(encoding="utf-8"))
-                if not (v.get("version") == sigtest.VERSION and v.get("ready") and v["bars"] >= len(candles) - 96
-                        and time.time() * 1000 - v["computedAt"] < 24 * 3_600_000
-                        and v["params"]["minStruct"] == params["min_struct"] and v["params"]["validHours"] == params["valid_hours"]
-                        and v.get("cap") == self.cfg.signal_max_week):
-                    v = None
-            except (OSError, ValueError, KeyError):
-                v = None
-        if v is None:
-            v = sigtest.replay(candles, atrs, params, max_week=self.cfg.signal_max_week)
-            if path and v.get("ready"):
-                write_text(path, json.dumps(v))
-        with self.lock:
-            m.sigval = v
 
     def schedule_stats(self, wait: bool = False) -> None:
         for sym, m in self.markets.items():
@@ -2077,10 +2169,8 @@ class Service:
             rep["sources"] = {"fredErrors": snap.get("fredErrors") or {}, "errors": {k2: v for k2, v in (snap.get("errors") or {}).items()
                                                                                       if k2 in ("fred", "calendar", "crossD", "cg", "fng")},
                               "fredUpdated": (snap.get("updated") or {}).get("fred")}
-            if arch:                                 # garder le commentaire de Claude et l'etat d'envoi deja enregistres
-                for f in ("comment", "sentAt"):
-                    if arch.get(f):
-                        rep[f] = arch[f]
+            if arch and arch.get("sentAt"):          # garder l'etat d'envoi deja enregistre
+                rep["sentAt"] = arch["sentAt"]
             self._freeze_actuals(rep)
             self._mw_cache[k] = (time.time(), rep, stamp)
             if not rep["reconstructed"] or arch:
@@ -2158,12 +2248,8 @@ class Service:
                               "calendarSource": (snap.get("fed") or {}).get("calSrc") or "",
                               "errors": {k2: v for k2, v in (snap.get("errors") or {}).items() if k2 in ("fred", "calendar", "crossD", "fed", "imf")},
                               "updated": {k2: v for k2, v in (snap.get("updated") or {}).items() if k2 in ("fred", "calendar", "fed", "imf")}}
-            if arch:                                 # recherche de Claude (rapports des banques) et etat d'envoi deja enregistres
-                for f in ("banks", "sentAt"):
-                    if arch.get(f):
-                        rep[f] = arch[f]
-                if rep.get("banks"):
-                    rep["summary"] = macromonth.summary_text(rep)
+            if arch and arch.get("sentAt"):          # garder l'etat d'envoi deja enregistre
+                rep["sentAt"] = arch["sentAt"]
             self._mm_cache[k] = (time.time(), rep, stamp)
             if not rep["reconstructed"] or arch:
                 self.mm_archive[k] = rep
@@ -2182,26 +2268,44 @@ class Service:
         for k in sorted(keys, reverse=True):
             a = self.mm_archive.get(k) or {}
             out.append({"month": k, "label": macromonth.month_label(macromonth.parse_month(k)), "current": k == macromonth.month_key(cur),
-                        "archived": k in self.mm_archive, "final": bool(a.get("final")), "tone": (a.get("medium") or {}).get("label"), "banks": bool(a.get("banks"))})
+                        "archived": k in self.mm_archive, "final": bool(a.get("final")), "tone": (a.get("medium") or {}).get("label")})
         return {"months": out, "current": macromonth.month_key(cur)}
-
-    def macro_month_banks(self, key: str, banks: dict) -> None:
-        """Recherche de Claude (rapports des banques, discussion de la Fed) rangee avec l'analyse du mois."""
-        rep = self.macro_month(key)
-        rep["banks"] = banks
-        rep["summary"] = macromonth.summary_text(rep)
-        k = rep["month"]
-        self.mm_archive[k] = rep
-        hit = self._mm_cache.get(k)
-        if hit:
-            hit[1]["banks"] = banks
-        self._mm_save()
 
     def macro_month_mark_sent(self, key: str, t: float) -> None:
         rep = self.mm_archive.get(key)
         if rep is not None:
             rep["sentAt"] = t
             self._mm_save()
+        self._sent_save("month", key, t)
+
+    # V72 : un bilan refait après coup (ordinateur éteint tout le mois ou toute la semaine) n'est pas archivé ; son envoi est noté à part, sinon il
+    # repartait toutes les demi-heures.
+    def _sent_file(self):
+        return Path(self.cfg.data_dir) / "macro_sent.json" if getattr(self.source, "name", "") == "binance" else None
+
+    def _sent_load(self) -> dict:
+        f = self._sent_file()
+        try:
+            d = json.loads(f.read_text(encoding="utf-8")) if f else {}
+        except (OSError, ValueError):
+            d = {}
+        return {k: dict(d.get(k) or {}) if isinstance(d, dict) else {} for k in ("week", "month")}
+
+    def _sent_save(self, kind: str, key: str, t: float) -> None:
+        d = self.macro_sent[kind]
+        d[key] = t
+        for k in sorted(d)[:-12]:
+            del d[k]
+        f = self._sent_file()
+        if f:
+            try:
+                f.parent.mkdir(parents=True, exist_ok=True)
+                write_text(f, json.dumps(self.macro_sent))
+            except OSError:
+                pass
+
+    def macro_was_sent(self, kind: str, rep: dict) -> bool:
+        return bool(rep.get("sentAt") or self.macro_sent[kind].get(rep.get(kind)))
 
     def macro_weeks(self) -> dict:
         """Semaines disponibles : archivees, plus les MW_BACK dernieres (reconstructibles), de la plus recente a la plus ancienne."""
@@ -2213,24 +2317,15 @@ class Service:
             a = self.mw_archive.get(k) or {}
             v = a.get("verdict") or {}
             out.append({"week": k, "current": k == macroweek.week_key(cur), "archived": k in self.mw_archive, "final": bool(a.get("final")),
-                        "label": v.get("label"), "score": v.get("score"), "comment": bool(a.get("comment"))})
+                        "label": v.get("label"), "score": v.get("score")})
         return {"weeks": out, "current": macroweek.week_key(cur)}
-
-    def macro_week_comment(self, key: str, comment: dict) -> None:
-        rep = self.macro_week(key)
-        rep["comment"] = comment
-        k = rep["week"]
-        self.mw_archive[k] = rep
-        hit = self._mw_cache.get(k)
-        if hit:
-            hit[1]["comment"] = comment
-        self._mw_save()
 
     def macro_week_mark_sent(self, key: str, t: float) -> None:
         rep = self.mw_archive.get(key)
         if rep is not None:
             rep["sentAt"] = t
             self._mw_save()
+        self._sent_save("week", key, t)
 
     # ---------- idees de trade ----------
     def trade_candles(self, symbol: str, a: int, b: int):
@@ -2277,26 +2372,6 @@ class Service:
                 out.append((k.t, k.h, k.l, k.c))
         return out[::-1]
 
-    def _idea_probs(self, symbol, idea, zp, h1, atrs, tab):
-        out = {}
-        if tab and idea["entryType"] == "limite":
-            d, direction = idea["distAtr"], "down" if idea["side"] == "long" else "up"
-            out["fill"] = {"p24": reach_prob(tab, d, direction, 24), "p72": reach_prob(tab, d, direction, 72)}
-        a, e = idea["atr"], idea["entry"]
-        tp_a, sl_a = max(0.1, round(abs(idea["tp1"] - e) / a, 1)), max(0.1, round(abs(e - idea["stop"]) / a, 1))
-        key = (symbol, idea["side"], tp_a, sl_a)
-        hit = self._fp_cache.get(key)
-        if hit is None or time.time() - hit[0] > 6 * 3600:
-            a_pct = a / idea["price"] * 100.0
-            res = bias_engine.plan(h1, atrs, idea["side"], tp_a * a_pct, sl_a * a_pct, 72, idea["price"], a)
-            if len(self._fp_cache) > 200:
-                self._fp_cache.clear()
-            hit = self._fp_cache[key] = (time.time(), res)
-        out["plan"] = hit[1]
-        if zp:
-            out["bounce"], out["baseBounce"] = zp.get("bounce"), zp.get("base")
-        return out
-
     @property
     def report_dirs(self):
         return [ROOT / "reports", Path(self.cfg.data_dir) / "reports"]
@@ -2324,124 +2399,73 @@ class Service:
         self._ev_cache[symbol] = (time.time(), ev)
         return ev
 
-    def div_report(self):
-        """Rapport des divergences V32 (tools/run_div_study.py : SOL, BTC, ETH ensemble), ou None."""
-        hit = self._flow_rep.get("div")
-        if hit and time.time() - hit[0] < 600:
-            return hit[1]
-        rep = reports_mod.load(self.report_dirs, "ALL", "div")
-        self._flow_rep["div"] = (time.time(), rep)
-        return rep
-
     def signals(self, symbol: str) -> dict:
-        """Idées de trade du moment (V32) : DIVERGENCES prix / intérêt ouvert / CVD sur 1 jour, 4 heures et 1 heure (engine/flowstrat.py),
-        mêmes règles que la mesure. Seules les unités de temps que la mesure ne rejette pas envoient des idées."""
-        m = self.markets.get(symbol)
-        if m is None:
+        """V72 : ce que le radar des idées (ingest/radar.py) sait de cette paire : les faits réunis à la dernière clôture de 4 heures, et les idées données par
+        la règle depuis 30 jours, envoyées ou non (la plus récente d'abord). `why` : pourquoi il n'y en a pas."""
+        if symbol not in self.markets:
             raise KeyError(f"symbole inconnu : {symbol}")
-        if not m.ready or not self.cfg.signal_on:
-            return {"ready": False, "symbol": symbol, "on": self.cfg.signal_on}
+        r = self.radar
+        out = {"ready": False, "on": self.cfg.signal_on, "symbol": symbol, "t": self.source.now_ms(), "price": self.last_price(symbol), "strategy": "swing",
+               "leverage": self.cfg.signal_leverage, "covered": r is not None and symbol in r.pairs, "facts": None, "ideas": []}
+        if r is None:
+            return {**out, "why": "le radar des idées ne lit que les données réelles"}
+        if not out["covered"]:
+            return {**out, "why": "cette paire n'est pas dans les 31 cryptos de la mesure : aucune idée ne peut en venir"}
+        return {**out, "ready": bool(r.cursor), "facts": r.pair(symbol), "ideas": [x for x in r.recent(30) if x["sym"] == symbol][::-1]}
+
+    def since(self, symbol: str, since_ms: int):
+        """V72 : bougies [(t, haut, bas, clôture)] depuis since_ms, celle en cours comprise, et leur durée en ms : 5 minutes si elles remontent jusque-là
+        sans trou de plus d'une demi-heure, sinon 1 heure (terminal resté longtemps éteint, ou qui finit de se remplir)."""
+        rows = self.recent_m5(symbol, since_ms)
+        if rows and rows[0][0] <= since_ms + M5 and all(b[0] - a[0] <= 6 * M5 for a, b in zip(rows, rows[1:])):
+            return rows, M5
+        m = self.markets.get(symbol)
+        if m is None or not m.ready:
+            return [], M5
         with self.lock:
-            h1 = list(m.store.closed_h1()[-24 * 120:])
-            key = (h1[-1].t if h1 else 0, m.store.oi_t[-1] if m.store.oi_t else 0)
-            price = m.store.h1[-1].c if m.store.h1 else None
-        hit = self._sig_cache.get(symbol)
-        if hit and hit[0] == key and time.time() - hit[1] < 60:
-            return {**hit[2], "price": price}
-        cfg = self.cfg
-        rep = self.div_report()
-        status = {tf: flowstrat.tf_status(rep, tf) for tf in flowstrat.DIV_TFS}
-        out = {"ready": True, "on": True, "symbol": symbol, "t": self.source.now_ms(), "price": price, "ideas": [], "rejected": [], "minScore": cfg.signal_min_score,
-               "maxWeek": cfg.signal_max_week, "leverage": cfg.signal_leverage, "warm": False, "strategy": "divergences",
-               "validated": any(v["send"] for v in status.values()), "status": status, "tfs": {}, "recent": [], "table": self.flow_table(rep)}
-        try:
-            with self.lock:
-                live_oi = dict(m.store.oi)
-            if not h1:
-                raise ValueError("bougies manquantes")
-            b1h = fine.from_candles(h1, H1)
-            extra = self.oi_extra.get(symbol)
-            oi = flowstrat.live_oi(b1h, live_oi, extra() if extra else {})
-            sig = flowstrat.live_signals(flowstrat.LiveData(b1h, None), oi)
-            if not sig.get("ready"):
-                out["why"] = sig.get("why")
-            else:
-                out["warm"] = True
-                rec = []
-                for tf, v in sig["tfs"].items():
-                    last = v["events"][-1] if v["events"] else None
-                    out["tfs"][tf] = {"t": v["t"], "next": v["next"], "last": self._div_brief(last)}
-                    for e in v["latest"]:
-                        i = flowstrat.idea(e, symbol, price, status[tf], cfg.signal_leverage)
-                        if i:
-                            out["ideas"].append(i)
-                    rec += [self._div_brief(e) for e in v["events"][-6:]]
-                out["ideas"].sort(key=lambda i: (0 if i["eligible"] else 1, -i["score"]))
-                out["recent"] = sorted(rec, key=lambda r: r["t"])[-18:]
-            self.errors.pop(f"idées {symbol}", None)
-        except Exception as e:
-            self.errors[f"idées {symbol}"] = f"{type(e).__name__}: {e}"
-            out["why"] = f"calcul indisponible ({type(e).__name__})"
-        self._sig_cache[symbol] = (key, time.time(), out)
-        return out
+            h1 = m.store.h1
+            return [(k.t, k.h, k.l, k.c) for k in h1[bisect_left_t(h1, since_ms - H1 + 1):]], H1
 
-    @staticmethod
-    def _div_brief(e):
-        if not e:
-            return None
-        return {"t": e["t"], "tf": e["tf"], "state": flowstrat.skey(e["st"]), "name": flowstrat.STATES[e["st"]][0],
-                "side": {1: "long", -1: "short", 0: None}[flowstrat.reaction(e["st"])], "level": e["lvl"], "src": e["src"], "price": e["price"],
-                "oiChg": e["oiChg"], "cvdImb": e["cvdImb"]}
-
-    def flow_table(self, rep) -> list:
-        """Les 8 combinaisons, leur lecture, la réaction retenue et ce qu'elle a donné (SOL, BTC, ETH ensemble), unité de temps par unité de temps."""
-        out = []
-        for st in flowstrat.ORDER:
-            k = flowstrat.skey(st)
-            react = flowstrat.react_of(st)
-            meas = {}
-            for tf in flowstrat.DIV_TFS:
-                r = next((x for x in (((rep or {}).get("tfs") or {}).get(tf) or {}).get("matrix", []) if x["state"] == k), None)
-                if r and react:
-                    meas[tf] = {"is": r[react]["is"], "oos": r[react]["oos"]}
-            out.append({"state": k, "name": flowstrat.STATES[st][0], "reading": flowstrat.STATES[st][1], "action": flowstrat.ACTION[st],
-                        "side": {1: "long", -1: "short"}.get(flowstrat.reaction(st)), "react": react, "measure": meas})
-        return out
+    def hours(self, symbol: str, since_ms: int) -> list:
+        """V72 : bougies d'1 heure FINIES [(t, haut, bas, clôture)] qui commencent à partir de since_ms (sorties des idées du radar)."""
+        m = self.markets.get(symbol)
+        if m is None or not m.ready:
+            return []
+        with self.lock:
+            h1 = m.store.closed_h1()
+            return [(k.t, k.h, k.l, k.c) for k in h1[bisect_left_t(h1, since_ms):]]
 
     def _trend_brief(self, sym):
         r = self.regime(sym)
         return {"regime": r["regime"], "label": r["label"], "distFast": r["distFast"], "distSlow": r["distSlow"]} if r and r.get("ready") else None
 
     def _idea_brief(self, sym):
-        """Meilleure idee du moment (resume pour la vue d'ensemble)."""
-        try:
-            sg = self.signals(sym)
-        except Exception:
+        """L'idée du radar en cours sur cette paire, pour la Lecture et la vue d'ensemble ; {"n": 0} : aucune ; None : radar pas encore passé."""
+        r = self.radar
+        if r is None or not r.cursor:
             return None
-        if not sg.get("ready") or not sg["ideas"]:
-            return {"n": 0} if sg.get("ready") else None
-        best = sg["ideas"][0]
-        return {"n": sum(1 for i in sg["ideas"] if i["eligible"]), "key": best["key"], "atr": best.get("atr"), "warm": sg.get("warm"),
-                "side": best["side"], "score": best["score"], "entry": best["entry"],
-                "stop": best["stop"], "tp1": best["tp1"], "eligible": best["eligible"], "hold": best["hold"][:1], "gates": [str(g) for g in (best.get("gates") or [])][:2],
-                "kind": best.get("kind"), "tf": best.get("tf"), "signalT": best.get("signalT"), "price": sg.get("price"),      # V68 : « trop tard » se juge pareil partout
-                "align": best.get("align"), "minScore": sg["minScore"], "direction": getattr(self.cfg, "signal_direction", "both")}
+        live = [x for x in r.live() if x["sym"] == sym]
+        if not live:
+            return {"n": 0}
+        x = live[-1]
+        return {"n": len(live), "key": x["id"], "side": "long" if x["side"] > 0 else "short", "kind": "swing", "setup": x["setup"], "tf": "4h", "signalT": x["t"],
+                "pts": x["pts"], "max": x["max"], "score": round(100.0 * x["pts"] / x["max"]), "eligible": True, **{k: x[k] for k in ("entry", "stop", "tp1", "tp2", "until")}}
 
     def _absorb_brief(self, symbol: str):
-        """Absorption FORTE la plus recente en 4 h (3 dernieres bougies) ou en 1 h (6 dernieres), avec la mesure faite sur ce marche (V21)."""
+        """Absorption FORTE la plus récente en 4 h (3 dernières bougies) ou en 1 h (6 dernières), avec la mesure faite sur ce marché (V21, V72)."""
         m = self.markets.get(symbol)
         if m is None or not m.ready:
             return None
         with self.lock:
-            for tf, back in (("4h", 3), ("1h", 6)):
-                a = m.absorptions(tf)
-                if not a["real"]:
-                    return {"real": False}
-                step = INTERVAL_MS[tf]
-                last = max((e for e in a["events"] if e.get("strong") and e["t"] >= self.source.now_ms() - (back + 1) * step), key=lambda e: e["t"], default=None)
+            if not absorb_engine.has_real_delta(m.store.m5):
+                return {"real": False}
+            now = self.source.now_ms()
+            for unit, back in (("4h", 3), ("1h", 6)):
+                last = max((e for e in m.absorb_unit(unit) if e["strong"] and e["t"] >= now - (back + 1) * INTERVAL_MS[unit]), key=lambda e: e["t"], default=None)
                 if last:
-                    return {"real": True, "tf": tf, "event": last, "study": a["study"], "studyTf": a["studyTf"], "simulated": a["simulated"],
-                            "base": symbol[:-4] if symbol.endswith("USDT") else symbol, "now": self.source.now_ms()}
+                    st = m.absorb_study.get(unit)
+                    return {"real": True, "tf": unit, "event": last, "study": absorb_engine.compact(st) if st else None, "now": now,
+                            "simulated": getattr(self.source, "name", "") != "binance", "base": symbol[:-4] if symbol.endswith("USDT") else symbol}
         return {"real": True, "event": None}
 
     def gex_brief(self, symbol: str, levels, price, atr, scope: str = "all", src: str = "all"):
@@ -2605,16 +2629,20 @@ class Service:
         out["avwapReport"] = reports_mod.strategy_summary(self.report_dirs, symbol, "avwap")
         return out
 
-    def get_state(self, symbol: str, tf: str, gex_scope: str = "all", gex_src: str = "all") -> dict:
+    def get_state(self, symbol: str, tf: str, gex_scope: str = "all", gex_src: str = "all", gone=None) -> dict:
         m = self.markets.get(symbol)
         if m is None:
             raise KeyError(f"symbole inconnu : {symbol}")
         if tf not in TFS:
             raise KeyError(f"timeframe inconnu : {tf}")
         if not m.ready:
+            self.wanted = symbol
             return {"symbol": symbol, "tf": tf, "ready": False, "error": self.errors.get(symbol, "chargement des donnees...")}
         with self.lock:
+            self._still(gone)
             st = m.state(tf)
+        if self.wanted == symbol:
+            self.wanted = None
         st["ready"] = True
         st["error"] = self.errors.get(symbol)
         st["gex"] = self.gex_brief(symbol, st.get("levels"), st.get("price"), st.get("atr"), gex_scope, gex_src)

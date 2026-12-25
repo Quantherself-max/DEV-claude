@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from engine.atr import Candle
+from .net import together
 
 H1 = 3_600_000
 M5 = 300_000
@@ -70,7 +71,7 @@ class DataStore:
         self.ctx = {"premium": None, "funding": [], "ls_global": [], "ls_top": [], "spot": None,
                     "coinbase": None, "errors": {}}
         self.ctx_at: dict = {}                               # V70 : heure (ms) de la derniere lecture reussie de chacun (controle des donnees)
-        self._ctx_due = {"funding": 0.0, "ls": 0.0, "px": 0.0}
+        self._ctx_due = {"funding": 0.0, "ls": 0.0, "px": 0.0, "coinbase": 0.0}
         self._fund_next = None                          # V70 : prochain versement annoncé à la dernière lecture du funding
         self.last_error = None
         self.last_refresh = 0
@@ -104,7 +105,13 @@ class DataStore:
         except (OSError, ValueError, KeyError, IndexError, EOFError):
             self.h1 = []
 
-    def _save_cache(self) -> None:
+    def reopened(self) -> bool:
+        """V72 : terminal rouvert : l'historique horaire attend sur le disque, il ne manque que les derniers jours."""
+        return not self.m5 and bool(self.h1 or (self.cache and self.cache.exists()))
+
+    def save_cache(self) -> None:
+        """V72 : ecrit par paquets, et par l'appelant une fois le verrou du service rendu. Avant, l'ecriture se faisait mot par mot sous le verrou : la page
+        restait figee plusieurs secondes par paire a l'ouverture, puis a chaque nouvelle heure."""
         closed = self.closed_h1()
         if not self.cache or len(closed) < 100 or len(closed) == self._saved_n:
             return
@@ -113,9 +120,13 @@ class DataStore:
         try:
             self.cache.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.cache.with_suffix(".tmp")
-            rows = [[k.t, k.o, k.h, k.l, k.c, k.v, k.tb, k.q, k.bq] for k in closed]
-            with gzip.open(tmp, "wt", encoding="utf-8", compresslevel=3) as f:
-                json.dump({"v": CACHE_VERSION, "symbol": self.symbol, "start": self.history_start, "rows": rows}, f)
+            head = json.dumps({"v": CACHE_VERSION, "symbol": self.symbol, "start": self.history_start})
+            with gzip.open(tmp, "wb", compresslevel=3) as f:
+                f.write((head[:-1] + ', "rows": [').encode())
+                for i in range(0, len(closed), 4000):
+                    rows = json.dumps([[k.t, k.o, k.h, k.l, k.c, k.v, k.tb, k.q, k.bq] for k in closed[i:i + 4000]])
+                    f.write(((", " if i else "") + rows[1:-1]).encode())
+                f.write(b"]}")
             os.replace(tmp, self.cache)
             self._saved_n, self._saved_at = len(closed), time.time()
         except OSError:
@@ -132,37 +143,51 @@ class DataStore:
         def from_(a, step):                                      # V70 : premiere bougie a (re)lire
             t = a[-min(REREAD, len(a))].t
             return t if redo is None else max(a[0].t, min(t, redo - redo % step))
-        s1 = from_(self.h1, H1) if self.h1 else self.history_start - self.history_start % H1
-        d["h1"] = self.source.candles(self.symbol, "1h", s1, now)
-        s5 = from_(self.m5, M5) if self.m5 else now - OI_DAYS * DAY
-        s5 -= s5 % M5
-        d["m5"] = self.source.candles(self.symbol, "5m", s5, now)
-        self._load_old_m5(now, self.m5[0].t if self.m5 else (d["m5"][0].t if d["m5"] else None))
-        try:                                                     # V36 : bougies 1 minute ; un échec n'arrête rien (le reste continue)
-            sm = from_(self.m1, M1) if self.m1 else now - M1_BARS * M1
-            d["m1"] = self.source.candles(self.symbol, "1m", sm - sm % M1, now)
-            d["m1_error"] = None
-        except Exception as e:
-            d["m1"], d["m1_error"] = None, f"{type(e).__name__}: {str(e)[:120]}"
+
+        def hours():
+            s1 = from_(self.h1, H1) if self.h1 else self.history_start - self.history_start % H1
+            d["h1"] = self.source.candles(self.symbol, "1h", s1, now)
+
+        def fives():
+            s5 = from_(self.m5, M5) if self.m5 else now - OI_DAYS * DAY
+            s5 -= s5 % M5
+            d["m5"] = self.source.candles(self.symbol, "5m", s5, now)
+            self._load_old_m5(now, self.m5[0].t if self.m5 else (d["m5"][0].t if d["m5"] else None))
+
+        def minutes():
+            try:                                                 # V36 : bougies 1 minute ; un échec n'arrête rien (le reste continue)
+                sm = from_(self.m1, M1) if self.m1 else now - M1_BARS * M1
+                d["m1"] = self.source.candles(self.symbol, "1m", sm - sm % M1, now)
+                d["m1_error"] = None
+            except Exception as e:
+                d["m1"], d["m1_error"] = None, f"{type(e).__name__}: {str(e)[:120]}"
+
+        def interest():
+            # V68 : une panne de l'interet ouvert (autre adresse que les bougies) n'arrete plus rien : avant, elle figeait aussi les bougies, donc les
+            # niveaux, les alertes et le suivi des idees. Il est redemande de plus en plus rarement ; ce qui manque arrive d'un coup a son retour.
+            d["oi"], d["oi_error"] = [], self.oi_error
+            if now >= self._oi_next:
+                so = (self.oi_t[-1] + M5 + M5) if self.oi_t else now - OI_DAYS * DAY
+                so = min(so, self._oi_hole(now) or so)
+                try:
+                    d["oi"] = self.source.open_interest(self.symbol, "5m", so, now)
+                    d["oi_error"], self._oi_fails, self._oi_next = None, 0, 0
+                except Exception as e:
+                    d["oi_error"] = f"{type(e).__name__}: {str(e)[:160]}"
+                    self._oi_next = now + OI_RETRY[min(self._oi_fails, len(OI_RETRY) - 1)]
+                    self._oi_fails += 1
+            try:                                                 # V37 : intérêt ouvert à l'instant (la bougie en cours n'attend plus le relevé 5 min)
+                d["oi_now"] = self.source.open_interest_now(self.symbol)
+            except Exception:
+                d["oi_now"] = None
+        jobs = (hours, fives, minutes, interest)
+        if self.h1 and self.reopened() and getattr(self.source, "together", False):
+            together(jobs)                                       # V72 : terminal rouvert (une trentaine de pages a lire) : les quatre series ensemble, deux fois moins d'attente
+        else:                                                    # premiere installation (tout l'historique) : l'une apres l'autre, pour rester loin des limites de Binance
+            for job in jobs:
+                job()
         if self._redo == redo:                                   # V70 : relecture faite (en cas de panne avant ici, elle reste a faire)
             self._redo = None
-        # V68 : une panne de l'interet ouvert (autre adresse que les bougies) n'arrete plus rien : avant, elle figeait aussi les bougies, donc les
-        # niveaux, les alertes et le suivi des idees. Il est redemande de plus en plus rarement ; ce qui manque arrive d'un coup a son retour.
-        d["oi"], d["oi_error"] = [], self.oi_error
-        if now >= self._oi_next:
-            so = (self.oi_t[-1] + M5 + M5) if self.oi_t else now - OI_DAYS * DAY
-            so = min(so, self._oi_hole(now) or so)
-            try:
-                d["oi"] = self.source.open_interest(self.symbol, "5m", so, now)
-                d["oi_error"], self._oi_fails, self._oi_next = None, 0, 0
-            except Exception as e:
-                d["oi_error"] = f"{type(e).__name__}: {str(e)[:160]}"
-                self._oi_next = now + OI_RETRY[min(self._oi_fails, len(OI_RETRY) - 1)]
-                self._oi_fails += 1
-        try:                                                     # V37 : intérêt ouvert à l'instant (la bougie en cours n'attend plus le relevé 5 min)
-            d["oi_now"] = self.source.open_interest_now(self.symbol)
-        except Exception:
-            d["oi_now"] = None
         return d
 
     def _put(self, lst: list, new: list) -> None:
@@ -217,10 +242,10 @@ class DataStore:
                 setattr(self, name, [k for k in a if k.t >= old])
         self.last_refresh = d["now"]
         self.last_error = None
-        self._save_cache()
 
     def refresh(self) -> None:
         self.apply(self.fetch())
+        self.save_cache()
 
     def _load_old_m5(self, now: int, first_t=None) -> None:
         """Une seule fois : les bougies 5 min des (M5_FINE_DAYS - OI_DAYS) jours qui precedent m5. Un echec n'arrete rien (nouvel essai dans l'heure).
@@ -264,7 +289,9 @@ class DataStore:
         if wall >= self._ctx_due["px"]:                         # prix spot / Coinbase : inutile de les demander a chaque cycle
             self.ctx["spot"] = safe("spot", lambda: self.source.spot_price(self.symbol))
             from data.binance import coinbase_product
-            self.ctx["coinbase"] = safe("coinbase", lambda: self.source.coinbase_price(coinbase_product(self.symbol)))
+            if wall >= self._ctx_due["coinbase"]:                # V72 : Coinbase muet (reseau qui le bloque) : redemande toutes les 5 minutes. Avant : trois essais par
+                self.ctx["coinbase"] = safe("coinbase", lambda: self.source.coinbase_price(coinbase_product(self.symbol)))      # paire a chaque passage, 6 a 60 s perdues
+                self._ctx_due["coinbase"] = 0.0 if self.ctx["coinbase"] is not None else wall + 300
             self._ctx_due["px"] = wall + 15
         paid = self.ctx["funding"][-1][0] if self.ctx["funding"] else None
         nxt = (self.ctx["premium"] or {}).get("next_funding")

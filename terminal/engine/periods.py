@@ -18,6 +18,8 @@ def period_key(kind: str, t_ms: int) -> int:
     if kind == "W":
         return (d + 3) // 7          # semaines commencant le lundi
     dt = datetime.fromtimestamp(t_ms / 1000.0, timezone.utc)
+    if kind == "Q":
+        return dt.year * 4 + (dt.month - 1) // 3            # V72 : trimestre (VWAP seulement)
     return dt.year * 12 + dt.month if kind == "M" else dt.year
 
 
@@ -131,8 +133,9 @@ class AnchoredVWAP:
 
 
 class NakedPocs:
-    """POC 'nus' (naked) : POC des periodes passees que le prix n'a JAMAIS retraverses depuis. Aimants classiques
-    pour les traders de profil de volume. La periode juste terminee est exclue (c'est deja le POC precedent)."""
+    """POC 'nus' (naked) : POC des periodes passees que le prix n'a JAMAIS retraverses depuis. Des repères, pas des aimants (V72, mesuré sur BTC, ETH et SOL
+    de 2021 à 2026 : le prix revient sur un ancien POC aussi souvent que sur un prix quelconque aussi loin, et n'y est pas davantage repoussé).
+    La periode juste terminee est exclue (c'est deja le POC precedent)."""
 
     def __init__(self, keep: int = 20):
         self.keep = keep

@@ -17,7 +17,7 @@ class FlowUnder {
   updateAllViews() {}
   paneViews() { return [this.view]; }
   set(items) {
-    const sig = items.map(b => `${b.time}|${b.price.toFixed(6)}|${b.r.toFixed(1)}|${b.dx.toFixed(1)}|${b.fa}`).join(';');
+    const sig = items.map(b => `${b.time}|${b.price.toFixed(6)}|${b.r.toFixed(1)}|${b.c}|${b.mix.toFixed(2)}|${b.fa}`).join(';');
     if (sig === this.sig) return;
     this.sig = sig; this.items = items;
     if (this.req) this.req();
@@ -25,15 +25,19 @@ class FlowUnder {
   draw(target) {
     if (!this.items.length || !this.chart || !this.series) return;
     target.useMediaCoordinateSpace(({context: ctx}) => {
-      const ts = this.chart.timeScale(), rgba = LT.rgba;
+      const ts = this.chart.timeScale();
       for (const b of this.items) {
-        const xc = ts.timeToCoordinate(b.time), y = this.series.priceToCoordinate(b.price);
-        if (xc == null || y == null) continue;
-        ctx.beginPath(); ctx.arc(xc + b.dx, y, b.r, 0, Math.PI * 2);
-        ctx.fillStyle = rgba(b.c, b.fa); ctx.fill();
-        ctx.lineWidth = b.lw; ctx.strokeStyle = rgba(b.c, b.sa); ctx.stroke();
+        const x = ts.timeToCoordinate(b.time), y = this.series.priceToCoordinate(b.price);
+        if (x != null && y != null) FlowUnder.disc(ctx, x, y, b);
       }
     });
+  }
+  // V72 : une bulle : la couleur du côté qui domine, et sur le bord un arc de l'autre couleur, long comme la part de l'autre côté
+  static disc(ctx, x, y, b) {
+    const top = -Math.PI / 2, cut = top + b.mix * 2 * Math.PI, two = b.mix >= 0.04;
+    ctx.beginPath(); ctx.arc(x, y, b.r, 0, Math.PI * 2); ctx.fillStyle = LT.rgba(b.c, b.fa); ctx.fill();
+    ctx.lineWidth = b.lw; ctx.strokeStyle = LT.rgba(b.c, b.sa); ctx.beginPath(); ctx.arc(x, y, b.r, two ? cut : 0, two ? top + 2 * Math.PI : 2 * Math.PI); ctx.stroke();
+    if (two) { ctx.lineWidth = b.lw + 1; ctx.strokeStyle = LT.rgba(b.c2, 1); ctx.beginPath(); ctx.arc(x, y, b.r, top, cut); ctx.stroke(); }
   }
 }
 
@@ -125,7 +129,6 @@ class Panel {
     this.cdKey = ''; this.stamp = ''; this.sig = '';
   }
   // largeurs (pixels) du profil de la seance et du carnet, colles a droite du graphique principal
-  static DOMW = 318;
   // V50 : du bord de l'échelle vers la gauche, du plus court au plus long (jour, semaine, mois, trimestre, mois précédent, année, année
   // précédente, tout l'historique). Les cinq derniers viennent de /api/profiles (longKinds).
   static PROF_EL = {D: 'sess', W: 'sessW', M: 'sessM', Q: 'sessQ', PM: 'sessPM', Y: 'sessY', PY: 'sessPY', A: 'sessA'};
@@ -177,33 +180,32 @@ class Panel {
     const R = s.rows, n = R.length, top = s.ratio ? lo => lo * s.ratio : lo => lo + s.step;
     if (n < 40) return s;
     const pm = series.coordinateToPrice(h / 2), i = Math.max(0, Math.min(n - 1, pm > 0 ? R.findIndex(r => top(r[0]) > pm) : n >> 1)), y0 = series.priceToCoordinate(R[i][0]), y1 = series.priceToCoordinate(top(R[i][0]));
-    const px = y0 != null && y1 != null ? y0 - y1 : 3, k = (s.ratio ? [1, 2, 3, 4, 5, 6, 8, 10, 14, 20, 30, 50, 100] : [1, 2, 4, 5, 10, 20, 40, 50, 100]).find(q => q * px >= 2.8) || 100;
-    if (k === 1) return s;
-    if (s.thick && s.thick.k === k) return s.thick;
-    const rows = [];
-    let g0 = null, known = 0;
-    R.forEach(([lo, v, b], j) => {
-      const g = Math.floor((s.ratio ? j : Math.round(lo / s.step)) / k);
-      if (g !== g0) { g0 = g; known = 0; rows.push([s.ratio ? lo : g * k * s.step, 0, null]); }
-      const q = rows[rows.length - 1];
-      q[1] += v; if (b != null) { q[2] = (q[2] || 0) + b; known += v; q[3] = known; }
-    });
-    rows.forEach(q => { if (q[2] != null) q[2] = q[3] > 0.25 * q[1] ? q[2] / q[3] * q[1] : null; q.length = 3; });
-    return s.thick = {...s, k, rows, step: s.step ? s.step * k : s.step, ratio: s.ratio ? Math.pow(s.ratio, k) : s.ratio, thick: null};
+    return Profil.pack(s, Profil.factor(y0 != null && y1 != null ? y0 - y1 : 3, s.ratio));
   }
-  // texte sur un fond sombre : lisible par-dessus les barres d'un profil
-  static inkText(ctx, txt, x, y, col) {
-    const w = ctx.measureText(txt).width;
-    ctx.fillStyle = 'rgba(11,14,20,.78)'; ctx.fillRect(x - 2, y - 11, w + 4, 12); ctx.fillStyle = col; ctx.fillText(txt, x, y);
+  // V72 : POC, zone de valeur et repères du jour d'un profil : un trait sur la colonne, le nom et le prix contre l'échelle (la longueur des barres reste
+  // visible). Colonne trop étroite : le nom du POC seul ; deux étiquettes trop proches s'écartent, la moins importante s'efface.
+  static profTags(ctx, series, tags, x, W, h, t, dash, small) {
+    ctx.font = `500 9px ${t.font}`; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    const said = [];
+    tags.forEach(([px, name, strong]) => {
+      const y = px == null ? null : series.priceToCoordinate(px); if (y == null || y < 28 && !small || y < 8 || y > h - 30) return;
+      const yy = Math.round(y) + 0.5, day = !strong && name.length > 3;
+      ctx.strokeStyle = strong ? 'rgba(236,236,236,.8)' : day ? 'rgba(150,150,150,.5)' : dash; ctx.lineWidth = 1; ctx.setLineDash(strong || day ? [] : [3, 3]);
+      ctx.beginPath(); ctx.moveTo(x - W, yy); ctx.lineTo(x, yy); ctx.stroke(); ctx.setLineDash([]);
+      const txt = (small ? strong ? [name] : [] : [`${name} ${LT.fmtP(px)}`].concat(strong ? [name] : [])).find(s => ctx.measureText(s).width <= W - 6); if (!txt) return;
+      const at = [y - 7, y + 7, y - 14, y + 14].find(q => !said.some(v => Math.abs(v - q) < 12)); if (at == null) return;
+      said.push(at); const w = ctx.measureText(txt).width;
+      ctx.fillStyle = 'rgba(11,14,20,.8)'; ctx.fillRect(x - w - 5, at - 6, w + 4, 12); ctx.fillStyle = strong ? '#f2f4f8' : t.label; ctx.fillText(txt, x - 3, at + 0.5);
+    });
   }
   static drawProfiles(ctx, series, profs, kinds, x1, W, h, t, small = false, delta = 'in', Wd = 0, ext = null) {
     const rgba = LT.rgba, NAME = Panel.PROF_NAME, cols = [];
-    const side = delta === 'side' && Wd > 6;
+    const side = delta === 'side' && Wd > 6, far = kinds.filter(k => profs && profs[k] && (profs[k].rows || []).length).pop();      // far : la colonne la plus à gauche
     let x = x1;
     kinds.forEach(k => {
       const s0 = profs && profs[k];
       if (!s0 || !s0.rows || !s0.rows.length) return;
-      const s = k === 'D' ? s0 : Panel.thickRows(s0, series, h), X = (t.vpX || {})[k];
+      const s = Panel.thickRows(s0, series, h), X = (t.vpX || {})[k];          // V72 : le jour aussi : ses lignes, quatre fois plus fines, se regroupent quand on dézoome
       const SP = ext && ext.spot && ext.spot[k] ? Panel.SPOT_PAL : null;    // V67 : colonne du comptant
       const g = SP ? SP.g : k === 'D' ? t.vpGrey : k === 'W' ? t.vpW : k === 'M' ? t.vpM : X ? X[0] : t.vpM;
       const gva = SP ? SP.gva : k === 'D' ? t.vpVA : k === 'W' ? t.vpWVA : k === 'M' ? t.vpMVA : X ? X[1] : t.vpMVA;
@@ -260,15 +262,9 @@ class Panel {
         ctx.strokeStyle = 'rgba(150,150,150,.35)'; ctx.lineWidth = 1;
         ctx.beginPath(); ctx.moveTo(Math.round(xc) + 0.5, yTop); ctx.lineTo(Math.round(xc) + 0.5, yBot); ctx.stroke();
       }
-      if (k !== 'D') {                                        // semaine, mois et plus longs : POC nomme, VAH et VAL en pointilles sur leur colonne
-        ctx.font = `500 9px ${t.font}`; ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
-        [[s.poc, true], [s.vah, false], [s.val, false]].forEach(([px, strong]) => {
-          const y = series.priceToCoordinate(px); if (y == null || y < 8 || y > h - 30) return;
-          ctx.strokeStyle = strong ? 'rgba(236,236,236,.75)' : rgba(gva, 0.8); ctx.lineWidth = 1; ctx.setLineDash(strong ? [] : [3, 3]);
-          ctx.beginPath(); ctx.moveTo(x - W, Math.round(y) + 0.5); ctx.lineTo(x, Math.round(y) + 0.5); ctx.stroke(); ctx.setLineDash([]);
-          if (strong) Panel.inkText(ctx, W >= 60 ? 'POC ' + nm : 'POC', x - W + 2, y - 2, t.label);
-        });
-      }
+      const tags = [[s.poc, 'POC', true], [s.vah, 'VAH'], [s.val, 'VAL']];                                        // V72 : les trois niveaux avec leur prix, dans leur colonne
+      if (k === 'D' && !small) tags.push([s.high, 'Haut du jour'], [s.low, 'Bas du jour'], [s.prevClose, 'Clôture d\'hier']);
+      Panel.profTags(ctx, series, tags, x, W, h, t, rgba(gva, 0.9), small);
       // V19 : noeuds de volume sur le bord gauche de la colonne (bleu = HVN, zone d'acceptation ; violet = LVN, zone de rejet) et titre
       const edge = side ? sl : x - W, said = [];                          // V70 : une étiquette de nœud ne recouvre jamais la précédente
       ctx.font = `500 9px ${t.font}`; ctx.textBaseline = 'middle'; ctx.textAlign = 'right';
@@ -276,8 +272,8 @@ class Panel {
         const ya = series.priceToCoordinate(a), yb = series.priceToCoordinate(b);
         if (ya == null || yb == null || ya < 0 || yb > h) return;
         ctx.fillStyle = col; ctx.fillRect(edge - 4, yb, 2, Math.max(2, ya - yb));
-        const ym = (ya + yb) / 2, taken = k === 'D' && [s.poc, s.vah, s.val].some(px => { const y = series.priceToCoordinate(px); return y != null && Math.abs(y - ym) < 12; });   // V69 : POC, VAH et VAL gardent la place
-        if (!small && !taken && W >= 60 && ym < h - 32 && (ya - yb >= 10 || lab === 'LVN') && !said.some(y => Math.abs(y - ym) < 11)) { said.push(ym); ctx.fillText(lab, edge - 7, ym); }
+        const ym = (ya + yb) / 2;
+        if (!small && k === far && W >= 60 && ym < h - 32 && (ya - yb >= 10 || lab === 'LVN') && !said.some(y => Math.abs(y - ym) < 11)) { said.push(ym); ctx.fillText(lab, edge - 7, ym); }
       }));
       // en-tête sur deux lignes, coupé à la largeur de sa colonne : nom puis forme ; au-dessus de la colonne delta, le delta de la période
       // et la part des achats
@@ -300,7 +296,7 @@ class Panel {
           ctx.fillStyle = t.label; ctx.fillText(ctx.measureText(full).width <= Wd + 4 ? full : ctx.measureText(sh).width <= Wd + 4 ? sh : '', xc, 15);
         }
       }
-      cols.push({k, x, W, s, len, left: side ? sl : x - W});
+      cols.push({k, x, W, s, len, left: side ? sl : x - W, spot: !!SP});
       x -= W + 8 + (side ? Wd + 4 : 0);
     });
     return {used: x1 - x, cols};
@@ -366,7 +362,7 @@ class Panel {
   drawVpExtras(L, h) {
     const st = LT.st, o = st.mainOpts, ctx = this.ctx, t = this.th(), rgba = LT.rgba, fmtP = LT.fmtP, d = L.d;
     const SP = Panel.vpMkt(o) === 'spot' ? Panel.spotProf() : null;            // V67 : en mode comptant, ces repères sont ceux du comptant
-    const D = SP ? (SP.profiles || {}).D : (d.profiles || {}).D || d.session, xr = this.rightLimit || L.plotW;
+    const D = SP ? (SP.profiles || {}).D : (d.profiles || {}).D, xr = this.rightLimit || L.plotW;
     if (o.nodes && D && o.sess) {
       [[D.hvn, 'rgba(120,173,247,0.05)'], [D.lvn, 'rgba(190,120,255,0.06)']].forEach(([arr, col]) => (arr || []).forEach(([a, b]) => {
         const ya = this.series.priceToCoordinate(a), yb = this.series.priceToCoordinate(b);
@@ -465,13 +461,14 @@ class Panel {
     let W = Math.round(Math.min(150, Math.max(70, plotW * 0.15)) * (k > 4 ? 0.55 : k > 2 ? 0.65 : k > 1 ? 0.8 : 1));
     if (k) W = Math.max(24, Math.min(W, Math.floor((plotW * (plotW < 600 ? 0.55 : 0.62) - 30 - k * gap) / (k * (1 + dr)))));
     const Wd = side ? Math.round(W * dr) : 0;
-    return {W, Wd, sess: k ? k * (W + Wd + gap) + 30 : 0, dom: o.dom ? Panel.DOMW + 12 : 0};
+    return {W, Wd, sess: k ? k * (W + Wd + gap) + 30 : 0, dom: o.dom ? Carnet.domW(plotW) + 12 : 0};
   }
   // place vide a droite des bougies (en bougies) pour que le profil et le carnet ne cachent pas les dernieres bougies
   rightSpace(n = 130) {                                                  // V70 : n = bougies affichées
     if (this.kind !== 'main') return 16;
     const plotW = this.plotWidth() || Math.max(300, this.body.clientWidth - 70), ow = this.overlayW(plotW);
-    const f = Math.min(0.72, (ow.sess + ow.dom + 24) / plotW);
+    const o = LT.st.mainOpts || {}, tags = o.vwapk ? Vwaps.room(plotW) : o.walls ? 90 : 0;                                // V72 : les étiquettes des VWAP et des murs à côté des bougies, pas dessus
+    const f = Math.min(0.72, (ow.sess + ow.dom + 24 + tags) / plotW);
     return Math.max(16, Math.ceil(n * f / (1 - f)) + 4);
   }
   static nice(raw) {
@@ -717,18 +714,20 @@ class Panel {
     const ok = S && S.ready && d && S.symbol === d.symbol && S.tf === d.tf;
     const want = [], cuts = (S && S.cuts) || {};                          // V70 : où chaque VWAP repart de zéro
     if (ok && this.kind === 'main') {
+      const at = S.at || {};                                              // V72 : départ et étoiles de chaque VWAP ; « vw » : son nom dans l'étiquette du bord droit (vwaps.js)
       if (st.mainOpts.vwap && S.vwap.D) {
-        want.push({id: 'mV', name: 'VWAP', color: t.vwap, w: 1.5, v: S.vwap.D, cut: cuts.D, mainLabel: 'VWAP'});
+        want.push({id: 'mV', name: 'VWAP jour', color: t.vwap, w: 1.5, v: S.vwap.D, cut: cuts.D, vw: 'jour', at: at.D});
         for (const [id, k, lab] of [['mU', 1, '+1σ'], ['mL', -1, '−1σ']])
-          want.push({id, name: 'VWAP ' + lab, color: t.band, w: 1, st: 2, v: S.vwap.D.map((x, i) => x == null || S.sd.D[i] == null ? null : x + k * S.sd.D[i]), cut: cuts.D, mainLabel: lab});
+          want.push({id, name: 'VWAP jour ' + lab, color: t.band, w: 1, st: 2, v: S.vwap.D.map((x, i) => x == null || S.sd.D[i] == null ? null : x + k * S.sd.D[i]), cut: cuts.D});
       }
-      // V28 : VWAP de la semaine, du mois, de l'année et VWAP ancrés, comme éléments du graphique principal
-      for (const [k, opt, lab] of [['W', 'vwapW', 'VWAP S'], ['M', 'vwapM', 'VWAP M'], ['Y', 'vwapY', 'VWAP A']])
-        if (st.mainOpts[opt] && S.vwap[k]) want.push({id: 'm' + k, name: lab, color: LT.PER[k.toLowerCase()], w: 1.5, v: S.vwap[k], cut: cuts[k], mainLabel: lab});
-      if (st.mainOpts.avwap) (S.avwap || []).slice(0, 4).forEach((a, i) => want.push({id: 'mA' + i, name: a.label, color: ['#E0E0E0', '#B0BEC5', '#90A4AE', '#78909C'][i], w: 1.2, st: 1, v: a.v, mainLabel: a.label}));
+      // V28 : VWAP de la semaine, du mois, du trimestre (V72), de l'année et VWAP ancrés, comme éléments du graphique principal
+      for (const k of ['W', 'M', 'Q', 'Y'])
+        if (st.mainOpts[Vwaps.SOLO[k]] && S.vwap[k]) want.push({id: 'm' + k, name: 'VWAP ' + Vwaps.SHORT[k], color: Vwaps.color(k), w: Vwaps.width(at[k] ? at[k].stars : 1), v: S.vwap[k], cut: cuts[k], vw: Vwaps.SHORT[k], at: at[k]});
+      if (st.mainOpts.avwap) (S.avwap || []).slice(0, 4).forEach((a, i) => want.push({id: 'mA' + i, name: 'VWAP ' + Vwaps.anchorName(a.label), color: ['#E0E0E0', '#B0BEC5', '#90A4AE', '#78909C'][i], w: 1.2, st: 1, v: a.v, vw: Vwaps.anchorName(a.label), at: a}));
       // V61 : VWAP ancrés avec bandes (la ligne ici, sa bande pâle sous les bougies : drawBands) ; nom et valeur au bout, prix sur l'échelle
-      if (st.mainOpts.vwapb) (S.bands || []).filter(b => (st.mainOpts.vbK || []).includes(b.key)).forEach(b => want.push({id: 'mB' + b.key, name: 'VWAP ' + b.label,
-        color: Panel.BAND_COL[b.key] || '#9e9e9e', w: b.key === 'W' || b.key === 'pW' ? 1.6 : 1.3, v: b.v, mainLabel: b.label, tagVal: true, axis: true}));
+      if (st.mainOpts.vwapb) (S.bands || []).filter(b => (st.mainOpts.vbK || []).includes(b.key)).forEach(b => want.push({id: 'mB' + b.key, name: 'VWAP ' + b.label.toLowerCase(),
+        color: Panel.BAND_COL[b.key] || '#9e9e9e', w: b.key === 'W' || b.key === 'pW' ? 1.6 : 1.3, v: b.v, vw: b.label.toLowerCase(), at: b, axis: true}));
+      want.push(...Vwaps.lines(S, st));
     } else if (ok) {
       const PER = LT.PER, bandCol = {D: PER.d + '66', W: PER.w + '66', M: PER.m + '66', Y: PER.y + '66'};
       const NM = {D: 'VWAP J', W: 'VWAP S', M: 'VWAP M', Y: 'VWAP A'};
@@ -991,7 +990,8 @@ class Panel {
     return null;
   }
   dropSub(k) {
-    try { if (this[k + 'c']) this[k + 'c'].removeSeries(this[k]); } catch (e) { /* fenêtre déjà fermée */ }
+    const c = this[k + 'c'], open = c && this.stack && Object.values(this.stack.win).some(w => w.chart === c);      // V72 : une fenêtre fermée a déjà emporté ses séries
+    try { if (open) c.removeSeries(this[k]); } catch (e) { /* série déjà retirée */ }
     this[k] = null; this[k + 'c'] = null; this.indKey = ''; this.sizeKey = '';
   }
   syncSubcharts(d) {
@@ -1115,11 +1115,12 @@ class Panel {
     for (const pk of Panel.IND_PANES) this.subLevels(pk, panes.includes(pk) ? this.paneGrid(pk, I, L, ok, 'L') : null);
   }
   subLevels(pk, G) {
-    const P = this._pl || (this._pl = {}), cur = P[pk], se = (G && G.se) || null;
+    const P = this._pl || (this._pl = {}), cur = P[pk], se = (G && G.se) || null, ch = this.stack ? this.stack.chart(pk) : null;
     const key = se ? G.lv.map(l => l.txt + ':' + (+l.v).toPrecision(6)).join('|') : '';
     if (cur && cur.se === se && cur.key === key) return;
-    if (cur && cur.se) cur.lines.forEach(l => { try { cur.se.removePriceLine(l); } catch (e) { /* série retirée */ } });
-    P[pk] = {se, key, lines: se ? G.lv.map(l => se.createPriceLine({price: l.v, color: l.col, lineWidth: 1, lineStyle: l.txt === 'zéro' ? 0 : 2, axisLabelVisible: !l.noAxis, title: l.noAxis ? '' : l.txt})) : []};
+    // V72 : une fenêtre fermée a déjà emporté ses traits ; les retirer après coup faisait redessiner un graphique supprimé (« Object is disposed »)
+    if (cur && cur.se && cur.ch === ch) cur.lines.forEach(l => { try { cur.se.removePriceLine(l); } catch (e) { /* série retirée */ } });
+    P[pk] = {se, ch, key, lines: se ? G.lv.map(l => se.createPriceLine({price: l.v, color: l.col, lineWidth: 1, lineStyle: l.txt === 'zéro' ? 0 : 2, axisLabelVisible: !l.noAxis, title: l.noAxis ? '' : l.txt})) : []};
   }
   // V37 : lectures en tête de chaque fenêtre (ligne 1 : la bougie visée ; ligne 2 : le résumé)
   // V39 : lecture d'une fenêtre « flux par taille d'ordre » (ligne 1 : le cumul de chaque taille à la bougie visée ; ligne 2 : qui achète, qui vend)
@@ -1497,16 +1498,26 @@ class Panel {
     return {x: this.place(x, y, w, h, limit), y};
   }
   // V69 : étiquette fine : fond sombre, repère de couleur à gauche, texte clair (le texte ne porte jamais la couleur)
+  pillW(text, o = {}) {                                                     // V72 : largeur : le texte, les étoiles, le prix
+    const ctx = this.ctx; ctx.font = `${o.bold ? 600 : 500} 11px ${Panel.FONT}`;
+    return Math.ceil(ctx.measureText(text).width) + 18 + (o.stars != null ? 29 : 0) + (o.tail ? Math.ceil(ctx.measureText(o.tail).width) + 7 : 0);
+  }
   pill(x, y, text, col, o = {}) {
     const ctx = this.ctx, hh = o.h || 18, rr = (a, b, w, h, r) => { ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(a, b, w, h, r); else ctx.rect(a, b, w, h); };
-    ctx.font = `${o.bold ? 600 : 500} 11px ${Panel.FONT}`;
-    const tw = Math.ceil(ctx.measureText(text).width) + 18;
+    const tw = this.pillW(text, o);
     if (o.right) x -= tw;
     const x0 = Math.round(x), y0 = Math.round(y - hh / 2);
     ctx.fillStyle = o.bg || 'rgba(16,20,29,.93)'; rr(x0, y0, tw, hh, 4); ctx.fill();
     ctx.strokeStyle = Panel.hexA(col, 0.45); ctx.lineWidth = 1; rr(x0 + 0.5, y0 + 0.5, tw - 1, hh - 1, 4); ctx.stroke();
     ctx.fillStyle = col; rr(x0 + 5, y0 + 4, 3, hh - 8, 1.5); ctx.fill();
     ctx.fillStyle = o.fg || '#e8ebf2'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(text, x0 + 12, y0 + hh / 2 + 0.5);
+    let xe = x0 + 12 + ctx.measureText(text).width;
+    if (o.stars != null) {                                                  // V72 : de toutes petites étoiles, sur trois
+      ctx.font = '9px ' + Panel.FONT;
+      for (let i = 0; i < 3; i++) { ctx.fillStyle = i < o.stars ? Vwaps.GOLD : 'rgba(251,179,21,.2)'; ctx.fillText('★', xe + 5 + i * 8, y0 + hh / 2 + 0.5); }
+      xe += 29;
+    }
+    if (o.tail) { ctx.font = `500 11px ${Panel.FONT}`; ctx.fillStyle = '#9aa4b5'; ctx.fillText(o.tail, xe + 7, y0 + hh / 2 + 0.5); }
     return {x: x0, w: tw};
   }
   // V69 : toutes les étiquettes du bord droit (idées, zones) ensemble, écartées les unes des autres ; un prix hors de l'écran est annoncé au
@@ -1522,15 +1533,17 @@ class Panel {
     const items = this.side || [], ctx = this.ctx, bot = this.candleBottom(h) - 13, right = (this.rightLimit || L.plotW) - 8;
     if (!items.length) return;
     const off = it => it.y < 2 ? '▲ ' : it.y > bot + 11 ? '▼ ' : '';
-    ctx.font = '600 11.5px ' + Panel.FONT;
-    const left = right - 26 - Math.max(...items.map(it => ctx.measureText(off(it) + it.text).width));
+    const left = right - 8 - Math.max(...items.map(it => this.pillW(off(it) + it.text, it)));
     let top = 13;                                                           // V69 : les étiquettes se posent sous la légende quand elles tomberaient dessus
     this.legendRows().forEach(r => { if (r.x1 + 6 > left && r.y0 < top + 11 && r.y1 + 12 < h * 0.45) top = Math.max(top, r.y1 + 12); });
     LT.placeLabels(items.map(it => ({...it})), 20, top, bot).forEach(it => {
       const o = off(it);
       ctx.globalAlpha = it.fade || 1;
-      const b = this.pill(right, it.ly, o + it.text, it.col, {right: true, bold: it.bold});
-      if (!o && Math.abs(it.ly - it.y) > 3) { ctx.strokeStyle = Panel.hexA(it.col, 0.55); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(right, it.ly); ctx.lineTo(right + 7, it.y); ctx.stroke(); }
+      const b = this.pill(right, it.ly, o + it.text, it.col, {right: true, bold: it.bold, stars: it.stars, tail: it.tail});
+      if (it.html) this.sideHits.push({x0: b.x, x1: b.x + b.w, y0: it.ly - 9, y1: it.ly + 9, html: it.html});
+      if (it.lead) {                                                        // V72 : pointillé du bout de la ligne à son étiquette, SOUS tout le reste
+        if (it.x != null && it.x < b.x - 8) { ctx.save(); ctx.globalCompositeOperation = 'destination-over'; ctx.strokeStyle = Panel.hexA(it.col, 0.5); ctx.lineWidth = 1; ctx.setLineDash([2, 3]); ctx.beginPath(); ctx.moveTo(it.x, it.y); ctx.lineTo(b.x - 2, it.ly); ctx.stroke(); ctx.restore(); }
+      } else if (!o && Math.abs(it.ly - it.y) > 3) { ctx.strokeStyle = Panel.hexA(it.col, 0.55); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(right, it.ly); ctx.lineTo(right + 7, it.y); ctx.stroke(); }
       (this._occ || (this._occ = [])).push({x0: b.x, x1: b.x + b.w, y0: it.ly - 9, y1: it.ly + 9});
       ctx.globalAlpha = 1;
     });
@@ -1592,7 +1605,7 @@ class Panel {
   }
   drawGex(L, h) {
     // V26 : gamma des options BTC. Barres par prix d'exercice au bord gauche (bleu : les options freinent le prix, orange : elles l'accélèrent),
-    // plafond, plancher, bascule, aimant, et V38 : max pain, mouvement attendu 24 h, zones au bord droit. V69 : mêmes noms et mêmes couleurs que
+    // plafond, plancher, bascule, palier principal, et V38 : max pain, mouvement attendu 24 h, zones au bord droit. V69 : mêmes noms et mêmes couleurs que
     // la vue Gamma, étiquettes courtes ; la lecture (freine ou accélère) est dans la légende du graphique.
     const st = LT.st, g = L.d.gex, mo = st.mainOpts;
     if (!mo.gex || st.symbol !== 'BTCUSDT' || !g || g.error || !g.levels) return;
@@ -1644,7 +1657,7 @@ class Panel {
     ctx.globalAlpha = 1;
   }
   static get GEX_COL() { return {callwall: '#22b8cf', putwall: '#22b8cf', flip: '#fbb315', strike: '#7c879d', absgamma: '#9887ef', maxpain: '#9887ef', emup: '#7c879d', emdn: '#7c879d', accel: '#e76624'}; }
-  static get GEX_NAME() { return {accel: 'Accélérateur', callwall: 'Plafond', putwall: 'Plancher', flip: 'Bascule', strike: 'Palier', absgamma: 'Aimant', maxpain: 'Max pain', emup: 'Haut attendu 24 h', emdn: 'Bas attendu 24 h'}; }
+  static get GEX_NAME() { return {accel: 'Accélérateur', callwall: 'Plafond', putwall: 'Plancher', flip: 'Bascule', strike: 'Palier', absgamma: 'Palier principal', maxpain: 'Max pain', emup: 'Haut attendu 24 h', emdn: 'Bas attendu 24 h'}; }
   static gexLines(g) {                                                    // pour la légende du graphique : la lecture, puis le détail (au survol)
     const n = (v, d = 1) => LT.num(Math.abs(v), d), m = v => `${n(v / 1e6, 0)} M$`, s = g.sign;
     const f2 = (g.flows || []).find(f => f.pct === 2), flow = v => `${v > 0 ? 'achètent' : 'vendent'} ${m(v)}`;
@@ -1726,48 +1739,44 @@ class Panel {
   }
   static get BET() { return {up: ['à la hausse', '#14b39c', [20, 179, 156]], down: ['à la baisse', '#f2415a', [242, 65, 90]], move: ['sur un grand mouvement', '#9887ef', [152, 135, 239]], calm: ['sur le calme', '#7f8ba3', [160, 172, 196]]}; }
   drawPlan(L, h) {
-    // V25.3 : les idées ENVOYÉES, à leurs niveaux figés, à partir de la bougie où elles sont parties ; terminées depuis moins de 48 h :
-    // estompées avec leur résultat. La configuration du moment (pas envoyée) n'est dessinée que si tu la demandes, en gris, au bord droit.
+    // V25.3 : les idées ENVOYÉES, à leurs niveaux figés, à partir de la bougie où elles sont parties ; terminées depuis moins de 2 h :
+    // estompées avec leur résultat.
     // V69 : deux zones très claires, trois traits fins, trois étiquettes courtes au bord droit ; le détail est dans le panneau « Idées ».
     const st = LT.st, plans = (st.plans || []).filter(p => p.symbol === st.symbol);
     if (!plans.length) return;
     const ctx = this.ctx, C = Panel.PLAN, plotW = this.kind === 'main' && this.rightLimit ? Math.max(200, this.rightLimit) : L.plotW, Y = v => this.series.priceToCoordinate(v);
-    const fmt = LT.fmtP, pc = (v, e) => { const x = (v / e - 1) * 100; return (x > 0 ? '+' : '−') + LT.num(Math.abs(x), 1) + ' %'; };
+    const fmt = LT.fmtP, pc = (v, p) => { const x = (v / p.entry - 1) * (p.side === 'long' ? 100 : -100); return (x > 0 ? '+' : '−') + LT.num(Math.abs(x), 1) + ' %'; };      // V72 : ce que ça rapporte ou coûte, comme sur Telegram
     const RES = {stop: 'stop touché', tp: 'objectif atteint', timeout: 'fin de la durée prévue', late: 'partie trop tard', nodata: 'fin non suivie', tp1_be: 'objectif 1 puis entrée', tp2: 'objectif 2 atteint', missed: 'objectif sans exécution',
       expired: 'expirée', expired_active: 'suivi arrêté', switch: 'fermée', switch_cancel: 'annulée'};
     plans.forEach(p => {
       const ye = Y(p.entry), ys = Y(p.stop), y1 = Y(p.tp1), y2 = p.tp2 != null ? Y(p.tp2) : null;
       if (ye == null || ys == null || y1 == null) return;
-      const live = p.kind === 'live', done = p.status === 'closed', buy = p.side === 'long';
-      let x0, x1 = plotW;
-      if (live) x0 = Math.max(40, plotW * 0.84);
-      else {
-        const xs = this.timeX(p.created / 1000, L);
-        x0 = xs == null ? 0 : Math.max(0, Math.min(plotW - 24, xs));
-        if (done && p.end) { const xe = this.timeX(p.end / 1000, L); if (xe != null) x1 = Math.max(x0 + 6, Math.min(plotW, xe)); }
-      }
+      const done = p.status === 'closed', buy = p.side === 'long', xs = this.timeX(p.created / 1000, L), x0 = xs == null ? 0 : Math.max(0, Math.min(plotW - 24, xs));
+      let x1 = plotW;
+      if (done && p.end) { const xe = this.timeX(p.end / 1000, L); if (xe != null) x1 = Math.max(x0 + 6, Math.min(plotW, xe)); }
       if (x1 <= 0) return;                                            // terminée avant le début de la fenêtre affichée
-      const a = done || live ? 0.035 : 0.07, who = buy ? 'Achat' : 'Vente';
+      const a = done ? 0.035 : 0.07, who = buy ? 'Achat' : 'Vente';
       ctx.fillStyle = Panel.hexA(C.stop, a); ctx.fillRect(x0, Math.min(ye, ys), x1 - x0, Math.abs(ys - ye));
-      ctx.fillStyle = Panel.hexA(C.tp, a); ctx.fillRect(x0, Math.min(ye, y1), x1 - x0, Math.abs(y1 - ye));
+      const yt = y2 != null && !p.solo ? y2 : y1;                       // V72 : la zone de gain va jusqu'au dernier objectif
+      ctx.fillStyle = Panel.hexA(C.tp, a); ctx.fillRect(x0, Math.min(ye, yt), x1 - x0, Math.abs(yt - ye));
       ctx.globalAlpha = done ? 0.45 : 1;
       [[ye, C.entry, p.status === 'pending' ? [5, 4] : []], [ys, C.stop, [4, 4]], [y1, C.tp, [4, 4]]].concat(y2 != null ? [[y2, C.tp, [2, 5]]] : []).forEach(([y, col, dash]) => {
-        ctx.strokeStyle = Panel.hexA(live ? C.mute : col, 0.8); ctx.lineWidth = 1; ctx.setLineDash(live ? [2, 4] : dash);
+        ctx.strokeStyle = Panel.hexA(col, 0.8); ctx.lineWidth = 1; ctx.setLineDash(dash);
         ctx.beginPath(); ctx.moveTo(x0, Math.round(y) + 0.5); ctx.lineTo(x1, Math.round(y) + 0.5); ctx.stroke();
       });
       ctx.setLineDash([]);
-      if (!live && x0 > 0) {                                          // repère d'envoi : triangle sur l'entrée, dans le sens de l'idée
+      if (x0 > 0) {                                          // repère d'envoi : triangle sur l'entrée, dans le sens de l'idée
         ctx.fillStyle = buy ? C.tp : C.stop; ctx.beginPath();
         if (buy) { ctx.moveTo(x0, ye - 6); ctx.lineTo(x0 - 6, ye + 4); ctx.lineTo(x0 + 6, ye + 4); } else { ctx.moveTo(x0, ye + 6); ctx.lineTo(x0 - 6, ye - 4); ctx.lineTo(x0 + 6, ye - 4); }
         ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = this.th().bg; ctx.stroke();
       }
       ctx.globalAlpha = 1;
-      const put = (y, col, text, bold) => this.side.push({y, col: live ? C.mute : col, text, bold, fade: done ? 0.6 : 1});
+      const put = (y, col, text, bold) => this.side.push({y, col, text, bold, fade: done ? 0.6 : 1});
       if (done) { put(ye, ['tp', 'tp1', 'tp2'].includes(p.result) ? C.tp : p.result === 'stop' ? C.stop : C.mute, `${who} du ${LT.parisAt(p.created).slice(0, 5)} : ${RES[p.result] || p.result}`); return; }
-      put(ye, C.entry, live ? `${who} du moment ${fmt(p.entry)} · pas envoyé` : `${who} ${fmt(p.entry)}${p.status === 'pending' ? ' · en attente' : ''}${p.sentOk ? '' : ' · Telegram non confirmé'}`, true);
-      put(ys, C.stop, `Stop ${fmt(p.stop)} · ${pc(p.stop, p.entry)}`);
-      put(y1, C.tp, `${p.solo || p.tp2 == null ? 'Objectif' : 'Objectif 1'} ${fmt(p.tp1)} · ${pc(p.tp1, p.entry)}`);
-      if (y2 != null) put(y2, C.tp, `Objectif 2 ${fmt(p.tp2)} · ${pc(p.tp2, p.entry)}`);
+      put(ye, C.entry, `${who} ${fmt(p.entry)}${p.status === 'pending' ? ' · en attente' : ''}${p.sentOk ? '' : ' · Telegram non confirmé'}`, true);
+      put(ys, C.stop, `Stop ${fmt(p.stop)} · ${pc(p.stop, p)}`);
+      put(y1, C.tp, `${p.solo || p.tp2 == null ? 'Objectif' : 'Objectif 1'} ${fmt(p.tp1)} · ${pc(p.tp1, p)}`);
+      if (y2 != null) put(y2, C.tp, `Objectif 2 ${fmt(p.tp2)} · ${pc(p.tp2, p)}`);
     });
   }
   drawMain(L, w, h) {
@@ -1776,14 +1785,16 @@ class Panel {
     this.drawBands(L, h);                                                   // V61 : sous les bougies
     this.drawSeams(L, h);                                                   // V70 : changement de bourse dans l'historique
     const sessW = this.drawSession(L, h);
-    this.rightLimit = plotW - sessW - (st.mainOpts.dom ? Panel.DOMW + 12 : 0);
+    this.rightLimit = plotW - sessW - (st.mainOpts.dom ? Carnet.domW(plotW) + 12 : 0);
+    const lgW = st.mainOpts.dom || sessW ? Math.max(200, this.rightLimit - 14) : 0, lgEl = lgW !== this._lgW && this.host && this.host.querySelector('.legend');      // V72 : la légende s'arrête avant le carnet
+    if (lgEl) { this._lgW = lgW; lgEl.style.maxWidth = lgW ? lgW + 'px' : ''; }
     this.drawVpExtras(L, h);
     this.drawSpotKeys(L, h);                                                // V67 : niveaux clés pris sur un seul marché
     Panel.drawTpo(ctx, this.series, ms => this.timeX(ms / 1000, L), d.tpo, Panel.tpoKinds(st.mainOpts), this.rightLimit - 2, h, this.th(), false);
     const selZ = st.sel && st.sel.type === 'zone' ? st.sel.id : null;
     const zset = new Map(LT.shownZones(d).map(z => [z.id, z]));
     if (selZ && !zset.has(selZ)) { const z = byId(d.zones)[selZ]; if (z) zset.set(selZ, z); }
-    this.side = [];
+    this.side = []; this.sideHits = [];
     zset.forEach(z => {
       const yt = this.series.priceToCoordinate(z.hi), yb = this.series.priceToCoordinate(z.lo);
       if (yt == null || yb == null) return;
@@ -1805,7 +1816,10 @@ class Panel {
     this.drawGex(L, h);
     this.drawOptCone(L, h);
     this.drawPlan(L, h);
+    this._tagBoxes = [];
+    Carnet.walls(this, L, h);                                               // V72 : murs d'achat et de vente, sous les bougies
     const lv = byId(d.levels);
+    Vwaps.labels(this, L, h);                                               // V72 : noms et étoiles des VWAP, rangés avec les zones et les idées
     this.drawSide(L, h);
     this.drawPricePools(L, h);                                              // apres les zones : celles-ci gardent la place, les plus hauts / bas se decalent
     const names = new Map();
@@ -1822,19 +1836,20 @@ class Panel {
       ctx.fillStyle = c; ctx.fillRect(xx, it.ly - 8, 3, 16);
       ctx.fillStyle = '#d1d4dc'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(txt, xx + 9, it.ly + 0.5);
     });
-    this.drawVwapTags(L, h);
-    this.drawBig(L, h);
+    const marks = Carnet.absorptions(this, L, h);                           // V72 : absorptions d'abord : un gros ordre au même endroit est dit dans leur bulle
+    Carnet.bubbles(this, L, h, marks);
     this.drawOptBets(L, h);
-    this.drawAbsorb(L, h);
-    this.drawFlow(L, h, plotW - sessW);
+    Carnet.drawAbsorptions(this, L, marks);
+    Carnet.ladder(this, L, h, plotW - sessW);
     this.drawFooter(L, h);
   }
 
   // ---- V15 / V17 : profils colles a l'echelle des prix (gris = volume, bout bleu / blanc = surplus d'acheteurs / de vendeurs) ----
   drawSession(L, h) {
-    const st = LT.st, t = this.th(), ctx = this.ctx, rgba = LT.rgba, fmtP = LT.fmtP, kinds = Panel.profKinds(st.mainOpts);
+    const st = LT.st, t = this.th(), ctx = this.ctx, rgba = LT.rgba, kinds = Panel.profKinds(st.mainOpts);
     const X = st.xprof && st.xprof.symbol === st.symbol ? st.xprof.profiles || {} : {};           // V50 : profils longs (/api/profiles)
-    let profs = {...X, ...(L.d.profiles || {D: L.d.session})};
+    let profs = {...X, ...(L.d.profiles || {})};
+    this.profCols = [];
     if (!kinds.length) return 0;
     const ow = this.overlayW(L.plotW), W = ow.W, x1 = L.plotW - 1, dm = Panel.deltaMode(st.mainOpts);
     const mkt = Panel.vpMkt(st.mainOpts), SP = Panel.spotProf();             // V67 : perpétuel, comptant ou les deux
@@ -1853,8 +1868,9 @@ class Panel {
       ctx.font = `500 10px ${t.font}`; ctx.textAlign = 'right'; ctx.textBaseline = 'top'; ctx.fillStyle = 'rgba(245,170,60,0.9)';
       ctx.fillText(P0 && P0.error && !P0.loading ? 'profils du comptant : ' + String(P0.error).slice(0, 60) : 'profils du comptant : lecture en cours…', x1 - 4, 28);
     }
+    this.profCols = r.cols;                                      // V72 : survol d'une colonne (profAt)
     const d = r.cols.find(c => c.k === 'D');
-    if (d) {                                                    // jour : delta chiffre, POC / VAH / VAL et reperes de la seance
+    if (d) {                                                    // jour : delta chiffre et précision
       const s = d.s, len = d.len;
       ctx.font = `500 10px ${t.font}`; ctx.textBaseline = 'middle';
       if (dm === 'in') (s.marks || []).forEach(([px, dv]) => {      // V50 : avec la colonne delta, les chiffres y sont déjà lisibles
@@ -1862,18 +1878,6 @@ class Panel {
         const lo = Math.floor(px / s.step + 1e-9) * s.step, k = Object.keys(len).find(x => Math.abs(+x - lo) < s.step / 2);
         ctx.fillStyle = dv > 0 ? rgba(t.vpBuy, 1) : rgba(t.vpSell, 0.95); ctx.textAlign = 'right';
         ctx.fillText((dv > 0 ? '+' : '−') + LT.fmtQty(Math.abs(dv)), d.x - (k != null ? len[k] : W) - 4, y);
-      });
-      const items = [[s.poc, 'POC', true], [s.vah, 'VAH'], [s.val, 'VAL'], [s.high, 'Haut du jour ' + fmtP(s.high)], [s.low, 'Bas du jour ' + fmtP(s.low)]];
-      if (s.prevClose) items.push([s.prevClose, 'Clôture d\'hier ' + fmtP(s.prevClose)]);
-      const lab = items.map(([px, text, strong]) => ({y: this.series.priceToCoordinate(px), text, strong})).filter(it => it.y != null && it.y > 8 && it.y < h - 32);
-      LT.placeLabels(lab, 13, 10, h - 32).forEach(it => {
-        ctx.strokeStyle = it.strong ? 'rgba(236,236,236,.85)' : 'rgba(150,150,150,.5)'; ctx.lineWidth = 1;
-        ctx.beginPath(); ctx.moveTo(d.left - 4, Math.round(it.y) + 0.5); ctx.lineTo(d.x, Math.round(it.y) + 0.5); ctx.stroke();
-        ctx.textAlign = 'right';
-        if (it.text.length <= 4) { ctx.fillStyle = t.label; ctx.fillText(it.text, d.left - 6, it.ly); return; }
-        const tw = ctx.measureText(it.text).width + 8;
-        ctx.fillStyle = 'rgba(10,10,10,.45)'; ctx.fillRect(d.x - tw - 2, it.ly - 7, tw, 14);
-        ctx.fillStyle = t.label; ctx.fillText(it.text, d.x - 6, it.ly);
       });
       if (s.exact != null) {                                   // V23 : precision du profil (chaque transaction ou bougies)
         const ex = s.exact, tags = ex >= 0.995 ? ['◆ au prix près', '◆ exact'] : ex > 0.005 ? [`◆ ${Math.round(ex * 100)} % au prix près`, `◆ ${Math.round(ex * 100)} %`] : ['profil estimé (bougies)', 'estimé'];
@@ -1886,6 +1890,19 @@ class Panel {
       }
     }
     return r.cols.length ? r.used + 30 : 0;
+  }
+  // V72 : la ligne d'un profil sous le pointeur : prix, volume, part de la période, acheteurs et vendeurs
+  static PROF_OF = {D: 'du jour', W: 'de la semaine', M: 'du mois', Q: 'du trimestre', PM: 'du mois précédent', Y: 'de l\'année', PY: 'de l\'année précédente', A: 'de tout l\'historique'};
+  profAt(x, y) {
+    const c = (this.profCols || []).find(q => x >= q.left && x <= q.x), p = c && y >= 28 ? this.series.coordinateToPrice(y) : null; if (!(p > 0)) return null;
+    const s = c.s, top = lo => s.ratio ? lo * s.ratio : lo + s.step, r = s.rows.find(([lo]) => p >= lo && p < top(lo)); if (!r || !(r[1] > 0)) return null;
+    const [lo, v, b] = r, hi = top(lo), mid = (lo + hi) / 2, tot = s.volume > 0 ? s.volume : s.rows.reduce((a, q) => a + q[1], 0), pc = (q, d) => (q * 100).toFixed(d).replace('.', ',') + ' %';
+    const poc = s.pocZone && mid >= s.pocZone[0] && mid < s.pocZone[1] || s.poc >= lo && s.poc < hi, ex = s.exact, out = [`<b>Profil ${Panel.PROF_OF[c.k]}</b>${c.spot ? ' (comptant)' : ''}`, `${LT.fmtP(lo)} – ${LT.fmtP(hi)} $`];
+    out.push(s.volume > 0 ? `<b>${LT.fmtQty(v)} ${LT.st.symbol.replace('USDT', '')}</b>, ${v / tot < 0.001 ? 'moins de 0,1 %' : pc(v / tot, 1)} du volume` : `${pc(v / tot, 1)} de l'activité`);
+    if (b != null) out.push(`<span class="up">acheteurs ${pc(b / v, 0)}</span> · <span class="dn">vendeurs ${pc(1 - b / v, 0)}</span>`);
+    out.push(`<span class="muted">${poc ? 'zone la plus échangée : son milieu est le POC' : mid >= s.val && mid <= s.vah ? 'dans la zone de valeur (70 % du volume)' : 'hors de la zone de valeur'}</span>`);
+    if (ex != null) out.push(`<span class="muted">${ex >= 0.995 ? 'chaque transaction à son prix' : ex > 0.005 ? pc(ex, 0) + ' du volume à son prix exact, le reste d\'après les bougies' : 'estimé d\'après les bougies'}</span>`);
+    return {x: c.left, html: out.join('<br>')};
   }
   // V61 : couleurs des VWAP ancrés avec bandes : vert pour la semaine et la semaine passée (comme le modèle TradingView), gris un peu teintés
   // pour les autres (pour qu'on les distingue sans que le graphique devienne un arc-en-ciel)
@@ -1946,27 +1963,10 @@ class Panel {
       ctx.textAlign = 'right'; ctx.fillText(a, x - 6, bot - 6); ctx.textAlign = 'left'; ctx.fillText(b, x + 6, bot - 6);
     });
   }
-  drawVwapTags(L, h) {
-    const ctx = this.ctx, t = this.th(), fmtP = LT.fmtP, tags = [];
-    for (const k in this.layers) {
-      const m = this.layers[k].meta; if (!m || !m.mainLabel || (L.plotW < 420 && !m.tagVal)) continue;          // téléphone : pas de nom par-dessus les bougies (il est dans la légende)
-      let v = null; for (let i = m.v.length - 1; i >= 0; i--) if (m.v[i] != null) { v = m.v[i]; break; }
-      const y = v == null ? null : this.series.priceToCoordinate(v);
-      if (y == null || y < 8 || y > h - 30) continue;
-      const text = m.mainLabel === 'VWAP' ? 'VWAP ' + fmtP(v) : m.tagVal ? m.mainLabel + ' ' + fmtP(v) : m.mainLabel;
-      tags.push({y, text, col: m.mainLabel === 'VWAP' ? t.vwap : m.tagVal ? m.color : t.label});
-    }
-    // V61 : noms écartés les uns des autres (les VWAP avec bandes finissent souvent à des prix voisins)
-    ctx.font = `500 10px ${t.font}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-    LT.placeLabels(tags, 12, 10, h - 30).forEach(g => {
-      const tw = ctx.measureText(g.text).width;
-      ctx.fillStyle = g.col; ctx.fillText(g.text, Math.min(L.xr + 8, (this.rightLimit || L.plotW) - tw - 6), g.ly);
-    });
-  }
-  // ---- V15 : gros ordres executes ; V21.1 : regroupes par bougie, cote et prix, et filtres par taille ; V24.1 : bulles sous les bougies ----
+  // ---- V15 : gros ordres executes, a partir de la taille choisie (V72 : murs, bulles, absorptions et carnet sont dessines par carnet.js) ----
   static bigSteps(sym) {
     const b = (sym || '').replace(/USDT$/, '');
-    return b === 'BTC' ? [250e3, 5e5, 1e6, 2e6, 5e6] : b === 'ETH' ? [1e5, 2.5e5, 5e5, 1e6, 2e6] : [5e4, 1e5, 2.5e5, 5e5, 1e6];
+    return b === 'BTC' ? [5e5, 1e6, 2e6, 5e6, 1e7] : b === 'ETH' ? [2e5, 5e5, 1e6, 2e6, 5e6] : b === 'SOL' ? [1e5, 2.5e5, 5e5, 1e6, 2e6] : [1e4, 2.5e4, 5e4, 1e5, 2.5e5];      // V72 : ordres réunis (engine/gros.py), tailles adaptées à la paire
   }
   static bigMinUsd(st) { const s = Panel.bigSteps(st.symbol); return s[Math.max(0, Math.min(s.length - 1, st.mainOpts.bigMin ?? 2))]; }
   static esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c])); }
@@ -1979,49 +1979,6 @@ class Panel {
       sel.dataset.sym = String(st.symbol); sel.value = String(st.mainOpts.bigMin ?? 2);
     });
   }
-  // somme des gros ordres d'une meme bougie, d'un meme cote, a moins de 0,05 % l'un de l'autre ; seuls les groupes >= minUsd restent
-  static clusterBig(big, perMs, minUsd) {
-    const m = new Map();
-    (big || []).forEach(b => {
-      const bt = Math.floor(b.t / perMs) * perMs, key = `${b.side}|${bt}|${Math.round(Math.log(b.price) / 0.0005)}`;
-      let g = m.get(key);
-      if (!g) { g = {side: b.side, bt, t: b.t, t1: b.t, usd: 0, qty: 0, n: 0, pv: 0, lo: b.price, hi: b.price}; m.set(key, g); }
-      g.usd += b.usd; g.qty += b.qty; g.n += 1; g.pv += b.price * b.usd; g.t = Math.min(g.t, b.t); g.t1 = Math.max(g.t1, b.t);
-      g.lo = Math.min(g.lo, b.price); g.hi = Math.max(g.hi, b.price);
-    });
-    return [...m.values()].map(g => ({...g, price: g.pv / g.usd})).filter(g => g.usd >= minUsd);
-  }
-  // ---- V24.1 : lisibilite du flux d'ordres. Couleurs propres au flux, jamais celles des bougies (le style « nuit » a des bougies
-  // bleues et blanches) : vert = acheteurs agressifs / mur qui soutient, rouge = vendeurs agressifs / mur qui bloque. Une forme par
-  // type : bulle = gros ordre agressif, trait horizontal avec pattes = absorption en direct (mur), triangle = absorption sur la bougie.
-  // Bulles transparentes avec un lisere sombre (la bougie reste visible), fusionnees quand elles se chevauchent, chiffres seulement
-  // pour les plus importants (reglage « chiffres »), le detail au survol. ----
-  static FLOW = {buy: [0, 214, 125], sell: [255, 72, 110]};
-  static LABELS = {top: 3, all: 1e9, none: 0};
-  static bubbleR(usd, minUsd) { return Math.max(2.5, Math.min(10, 2.5 + 2 * Math.log2(Math.max(1, usd / minUsd)))); }
-  // bulles a l'ecran : vendeurs un peu a gauche du centre de la bougie, acheteurs un peu a droite (comme une empreinte) ; celles d'une
-  // meme bougie et d'un meme cote qui se chevauchent sont fusionnees (total, prix moyen, fourchette de prix)
-  static mergeBubbles(pts, minUsd) {
-    const cols = new Map(), out = [];
-    pts.forEach(p => { const k = p.side + '|' + p.bt; if (!cols.has(k)) cols.set(k, []); cols.get(k).push(p); });
-    cols.forEach(arr => {
-      arr.sort((a, b) => a.y - b.y);
-      let cur = null;
-      arr.forEach(p => {
-        if (cur && Math.abs(p.y - cur.y) < (p.r + cur.r) * 0.7) {
-          const usd = cur.usd + p.usd;
-          cur.y = (cur.y * cur.usd + p.y * p.usd) / usd; cur.price = (cur.price * cur.usd + p.price * p.usd) / usd;
-          cur.qty += p.qty; cur.n += p.n; cur.t = Math.min(cur.t, p.t); cur.t1 = Math.max(cur.t1, p.t1);
-          cur.lo = Math.min(cur.lo, p.lo); cur.hi = Math.max(cur.hi, p.hi); cur.usd = usd; cur.r = Panel.bubbleR(usd, minUsd); cur.merged = true;
-        } else {
-          if (cur) out.push(cur);
-          cur = {...p};
-        }
-      });
-      if (cur) out.push(cur);
-    });
-    return out;
-  }
   // etiquette a cote d'une marque, sans recouvrir une autre etiquette (essaie au-dessus puis au-dessous) ; false si pas de place
   placeTag(text, x, y, right, col, t) {
     const ctx = this.ctx, boxes = this._tagBoxes || (this._tagBoxes = []);
@@ -2029,7 +1986,7 @@ class Panel {
     const tw = ctx.measureText(text).width + 8, th = 14, x0 = right ? x : x - tw;
     for (const dy of [0, -th - 2, th + 2, -2 * th - 4, 2 * th + 4]) {
       const y0 = y - th / 2 + dy;
-      if (y0 < 4 || boxes.some(b => x0 < b.x + b.w && x0 + tw > b.x && y0 < b.y + b.h && y0 + th > b.y)) continue;
+      if (y0 < 4 || boxes.some(b => x0 < b.x + b.w && x0 + tw > b.x && y0 < b.y + b.h && y0 + th > b.y) || (this._occ || []).some(b => x0 < b.x1 && x0 + tw > b.x0 && y0 < b.y1 && y0 + th > b.y0)) continue;
       boxes.push({x: x0, y: y0, w: tw, h: th});
       if (dy) { ctx.strokeStyle = LT.rgba(col, 0.5); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(right ? x - 2 : x + 2, y); ctx.lineTo(right ? x0 : x0 + tw, y0 + th / 2); ctx.stroke(); }
       ctx.fillStyle = 'rgba(8,10,14,0.85)'; ctx.fillRect(x0, y0, tw, th);
@@ -2038,211 +1995,16 @@ class Panel {
     }
     return false;
   }
-  drawBig(L, h) {
-    const st = LT.st, f = st.flow, t = this.th(), ctx = this.ctx, rgba = LT.rgba;
-    this.bigHits = []; this._tagBoxes = [];
-    this.syncBigSel();
-    if (!st.mainOpts.big || !f || f.symbol !== L.d.symbol || !f.big || !f.big.length) { if (this.under) this.under.set([]); return; }
-    const esc = Panel.esc, unit = esc((L.d.symbol || '').replace(/USDT$/, ''));
-    const minUsd = Panel.bigMinUsd(st), per = (LT.TF_SEC[st.tf] || 3600) * 1000, last = f.big[f.big.length - 1];
-    const key = `${f.symbol}|${f.big.length}|${last.t}|${minUsd}|${per}`;
-    if (this._bigKey !== key) { this._bigKey = key; this._bigGroups = Panel.clusterBig(f.big, per, minUsd); }
-    const fmtT = ms => new Date(ms).toLocaleTimeString('fr-FR', {hour: '2-digit', minute: '2-digit', second: '2-digit'});
-    const xr = (this.rightLimit || L.plotW) - 2, half = Math.max(2, Math.min(7, L.barW * 0.5)), pts = [];
-    this._bigGroups.forEach(g => {
-      const xc = this.timeX(g.bt / 1000, L), y = this.series.priceToCoordinate(g.price);
-      if (xc == null || y == null || xc < -12 || xc > xr || y < 4 || y > h - 28) return;
-      pts.push({...g, x: xc + (g.side === 'buy' ? half : -half), y, r: Panel.bubbleR(g.usd, minUsd)});
-    });
-    const bubbles = Panel.mergeBubbles(pts, minUsd).sort((a, b) => a.usd - b.usd);       // les plus gros dessines en dernier, au-dessus
-    const top = new Set(bubbles.slice(-3));                                                 // les 3 plus gros visibles : pleins ; les autres : discrets
-    const under = [];
-    bubbles.forEach(b => {
-      const c = Panel.FLOW[b.side], main = top.has(b);
-      if (this.under) under.push({time: b.bt / 1000, price: b.price, dx: b.side === 'buy' ? half : -half, r: b.r, c, fa: main ? 0.6 : 0.24, sa: main ? 1 : 0.85, lw: main ? 1.6 : 1});
-      else {                                                                                  // sans couche du dessous (ancienne bibliotheque) : par-dessus, transparent
-        ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
-        ctx.fillStyle = rgba(c, main ? 0.35 : 0.1); ctx.fill();
-        ctx.lineWidth = 1.2; ctx.strokeStyle = rgba(c, 0.9); ctx.stroke();
-      }
-      const many = b.n > 1, who = b.side === 'buy' ? 'acheteur' : 'vendeur';
-      this.bigHits.push({x: b.x, y: b.y, r: b.r + 3, html: `<b class="${b.side === 'buy' ? 'up' : 'dn'}">${many ? `${b.n} gros ordres ${who}s agressifs` : `Gros ordre ${who} agressif`}</b><br>` +
-        `${LT.fmtUsdShort(b.usd)} $ au total, ${LT.fmtQty(b.qty)} ${unit}, prix moyen ${LT.fmtP(b.price)}` + (b.hi > b.lo ? ` (de ${LT.fmtP(b.lo)} à ${LT.fmtP(b.hi)})` : '') + '<br>' +
-        `<span class="muted">${many ? `de ${fmtT(b.t)} à ${fmtT(b.t1)}` : fmtT(b.t)}${b.merged ? ' · réunis en une bulle car trop proches à l\'écran' : ''} · affichés à partir de ${LT.fmtUsdShort(minUsd)} $</span>`});
-    });
-    if (this.under) this.under.set(under);
-    const nLab = Panel.LABELS[st.mainOpts.bigLabels || 'top'] ?? 3;
-    bubbles.slice().reverse().slice(0, nLab).forEach(b => {
-      const buy = b.side === 'buy';
-      this.placeTag(LT.fmtUsdShort(b.usd), buy ? b.x + b.r + 4 : b.x - b.r - 4, b.y, buy, Panel.FLOW[b.side], t);
-    });
-  }
-  // ---- V21 : absorptions. Sur les bougies : delta fort CONTRE le sens de la bougie (triangle vert sous la bougie = vendeurs absorbes,
-  // rouge au-dessus = acheteurs absorbes ; plein = forte ou au plus bas / haut ; anneau orange = sur une zone de confluence).
-  // En direct (ruban + carnet) : « mur » au prix ou le volume agressif a ete absorbe (V24.1, voir plus bas). Bulle au survol. ----
-  drawAbsorb(L, h) {
-    const st = LT.st, ctx = this.ctx, t = this.th(), rgba = LT.rgba, d = L.d, xr = (this.rightLimit || L.plotW) - 2;
-    this.absHits = [];
-    if (!st.mainOpts.absorb) return;
-    const UP = [20, 179, 156], DN = [242, 65, 90], a = d.absorb || {}, sd = a.study, unit = (d.symbol || '').replace(/USDT$/, '');
-    const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
-    const pct = v => v == null ? '—' : Math.round(v * 100) + ' %', n1 = v => v == null ? '—' : v.toFixed(1).replace('.', ',');
-    const VERD = {net: 'effet net et stable', contraire: 'effet contraire', instable: 'écart non confirmé', hasard: 'pas d\'écart démontré', insuffisant: 'trop peu de cas'};
-    const measured = (side, strong) => {
-      const s0 = sd && sd[side], s = strong && s0 && s0.strong && s0.strong.up != null ? s0.strong : s0;
-      if (!s || s.up == null) return 'Pas encore mesuré sur ce marché (calcul en tâche de fond après le démarrage).';
-      return `Mesuré sur ce marché (${s === s0 ? 'toutes les absorptions' : `absorptions fortes, ${s.n} cas`}, bougies de ${sd.unit}${a.simulated ? ', données simulées' : ''}) : ` +
-        `dans les ${sd.primary} bougies suivantes, le prix ${side === 'bull' ? 'monte' : 'baisse'} ${pct(s.up)} du temps, contre ${pct(s.upCtl)} après une bougie semblable au flux ordinaire : ${VERD[s.verdict] || s.verdict}.`;
-    };
-    const sgn = v => (v > 0 ? '+' : '−') + LT.fmtQty(Math.abs(v));
-    Panel.absMarks(ctx, this.series, ms => this.timeX(ms / 1000, L), Panel.absShown(a.events, st), xr, h, t, false).forEach(({e, x, y, s}) => {
-      const bull = e.side === 'bull';
-      const when = new Date(e.t).toLocaleString('fr-FR', {weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
-      this.absHits.push({x, y, r: s + 5, html: `<b class="${bull ? 'up' : 'dn'}">Absorption ${bull ? 'acheteuse (vendeurs absorbés)' : 'vendeuse (acheteurs absorbés)'}</b><br>` +
-        `<span class="muted">bougie du ${esc(when)}</span><br>Delta <b>${sgn(e.delta)} ${esc(unit)}</b> (${n1(Math.abs(e.z))} écarts-types) et pourtant la bougie finit en ${bull ? 'hausse' : 'baisse'} : ` +
-        `${bull ? 'les vendeurs' : 'les acheteurs'} agressifs ont été absorbés par des ordres passifs vers ${LT.fmtP(e.price)}.<br>` +
-        `Volume ×${n1(e.vr)} la normale${e.extreme ? ` · au plus ${bull ? 'bas' : 'haut'} des 12 dernières bougies` : ''}${e.zone ? ' · <b>sur une zone de confluence</b>' : ''}.<br>` +
-        `${e.strong ? '<b>Absorption forte</b>. ' : ''}<span class="muted">${esc(measured(e.side, e.strong))}</span>`});
-    });
-    const f = st.flow;                                                  // en direct : ruban et carnet
-    if (!f || f.symbol !== d.symbol || !f.absorb || !f.absorb.length) return;
-    const live = Panel.absLiveShown(f.absorb, st);
-    const thr = f.absorbThr || 1, ST = {'en cours': 'en cours', 'confirmée': 'confirmée : le prix s\'est éloigné dans son sens', 'cassée': 'cassée : le prix est passé au travers', 'tenue': 'tenue (5 minutes sans départ)'};
-    const per = (LT.TF_SEC[st.tf] || 3600) * 1000, nLab = Math.min(2, Panel.LABELS[st.mainOpts.bigLabels || 'top'] ?? 3), tags = [];
-    // V24.1 : absorption en direct = « mur » au prix (trait horizontal sur la largeur de la bougie, pattes vers le cote ou le prix est
-    // retenu : vers le haut = soutien, vers le bas = plafond) ; pointille = en cours, double trait = ordre reapprovisionne, pale et barre = cassee
-    live.forEach(e => {
-      let x = this.timeX(LT.barStart(Math.floor(e.t / 1000), st.tf), L);
-      const y = this.series.priceToCoordinate(e.price + e.step / 2);
-      const bull = e.side === 'bull', col = bull ? UP : DN, broken = e.status === 'cassée';
-      const w = Math.max(10, Math.min(24, L.barW + 4 + 3 * Math.log2(1 + e.usd / thr))), cap = bull ? -5 : 5;   // a peine plus large que la bougie
-      if (x != null && x + w / 2 > xr && x <= L.plotW + 2) x = xr - w / 2 - 2;            // bougie en cours cachee par le carnet : mur epingle au bord
-      if (x == null || y == null || x < -w || x > xr || y < 6 || y > h - 30) return;
-      const x0 = x - w / 2, x1 = x + w / 2;
-      const wall = (dy) => { ctx.beginPath(); ctx.moveTo(x0, y + cap + dy); ctx.lineTo(x0, y + dy); ctx.lineTo(x1, y + dy); ctx.lineTo(x1, y + cap + dy); ctx.stroke(); };
-      ctx.lineJoin = 'miter'; ctx.lineCap = 'butt';
-      ctx.strokeStyle = 'rgba(0,0,0,0.65)'; ctx.lineWidth = 5; wall(0);                       // lisere sombre
-      ctx.strokeStyle = rgba(col, broken ? 0.35 : 1); ctx.lineWidth = 2.6;
-      if (e.status === 'en cours') ctx.setLineDash([4, 3]);
-      wall(0);
-      if (e.refill) { ctx.lineWidth = 1.4; wall(bull ? 3.5 : -3.5); }                        // ordre cache qui se recharge : double mur
-      ctx.setLineDash([]);
-      if (broken) { ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(x - 4, y + 4); ctx.lineTo(x + 4, y - 4); ctx.stroke(); }
-      if (!broken && ((e.ratio || 0) >= 2 || e.refill || e.status === 'confirmée')) tags.push({e, x1, y, col});
-      const when = new Date(e.t).toLocaleTimeString('fr-FR', {hour: '2-digit', minute: '2-digit', second: '2-digit'});
-      this.absHits.push({x, y: y + cap / 2, r: w / 2 + 2, ry: 9, html: `<b class="${bull ? 'up' : 'dn'}">Absorption en direct · ${bull ? 'vendeurs absorbés (mur qui soutient)' : 'acheteurs absorbés (mur qui bloque)'}</b><br>` +
-        `<span class="muted">${esc(when)} · ${LT.fmtP(e.price)} – ${LT.fmtP(e.price + e.step)}</span><br>` +
-        `${LT.fmtUsdShort(e.usd)} $ ${bull ? 'vendus' : 'achetés'} agressivement à ce prix en moins d'une minute (delta ${sgn(e.delta)} ${esc(unit)}), sans que le prix passe au travers.<br>` +
-        `Statut : <b>${esc(ST[e.status] || e.status)}</b>${e.refill ? '<br><b>Ordre réapprovisionné</b> (double trait) : il s\'est exécuté au moins deux fois la taille encore affichée dans le carnet (ordre caché probable).' : ''}` +
-        `<br><span class="muted">Non mesuré sur l'historique (il faudrait chaque transaction et le carnet).</span>`});
-    });
-    tags.sort((a, b) => b.e.usd - a.e.usd).slice(0, nLab).forEach(g => this.placeTag(LT.fmtUsdShort(g.e.usd), g.x1 + 4, g.y, true, g.col, t));
-  }
-  // V21.1 : ce qui est affiche selon le reglage (« fortes » par defaut, « toutes »)
-  static absShown(events, st) {
-    return (st.mainOpts.absorbMode || 'fortes') === 'toutes' ? (events || []) : (events || []).filter(e => e.strong && e.top);
-  }
-  static absLiveShown(events, st) {
-    if ((st.mainOpts.absorbMode || 'fortes') === 'toutes') return events || [];
-    const now = LT.serverNow();                                         // horloge du serveur (celle du PC peut avoir quelques minutes d'ecart)
-    return (events || []).filter(e => ((e.ratio || 0) >= 1.5 || e.refill) && now - e.t <= 3 * 3600e3 &&
-      !(e.status === 'cassée' && now - (e.end || e.t) > 120e3));
-  }
-  // V21 : triangles d'absorption sur les bougies (graphique principal et grille multi-unites). Renvoie leurs positions.
-  static absMarks(ctx, series, xOf, events, xr, h, t, small) {
-    const rgba = LT.rgba, out = [], UP = [20, 179, 156], DN = [242, 65, 90];
-    (events || []).forEach(e => {
-      const x = xOf(e.t), yp = series.priceToCoordinate(e.price);
-      if (x == null || yp == null || x < 0 || x > xr) return;
-      const bull = e.side === 'bull', col = bull ? UP : DN, s = (small ? 2 : 3) + e.grade, y = bull ? yp + 6 + s : yp - 6 - s;
-      if (y < 6 || y > h - 30) return;
-      ctx.beginPath();
-      if (bull) { ctx.moveTo(x, y - s); ctx.lineTo(x + s, y + s * 0.85); ctx.lineTo(x - s, y + s * 0.85); }
-      else { ctx.moveTo(x, y + s); ctx.lineTo(x + s, y - s * 0.85); ctx.lineTo(x - s, y - s * 0.85); }
-      ctx.closePath();
-      ctx.fillStyle = e.grade >= 2 ? rgba(col, 0.95) : 'rgba(12,12,12,0.75)'; ctx.fill();
-      ctx.strokeStyle = rgba(col, 1); ctx.lineWidth = 1.2; ctx.stroke();
-      if (e.zone) { ctx.strokeStyle = 'rgba(255,179,0,0.9)'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(x, y, s + 4, 0, Math.PI * 2); ctx.stroke(); }
-      if (e.grade >= 2 && !small) {
-        ctx.font = `600 9px ${t.font}`; ctx.fillStyle = rgba(col, 1); ctx.textAlign = 'center'; ctx.textBaseline = bull ? 'top' : 'bottom';
-        ctx.fillText((e.delta > 0 ? '+' : '−') + LT.fmtQty(Math.abs(e.delta)), x, bull ? y + s + 3 : y - s - 3);
-      }
-      out.push({e, x, y, s});
-    });
-    return out;
-  }
-  // ---- V15 : carnet d'ordres aligne sur les prix, a gauche du profil ----
-  drawFlow(L, h, xr) {
-    const st = LT.st, f = st.flow, t = this.th(), ctx = this.ctx, rgba = LT.rgba, fq = LT.fmtQty;
-    if (!st.mainOpts.dom || !f || f.symbol !== L.d.symbol) return;
-    const C = [['bidS', 78], ['sell', 46], ['px', 70], ['buy', 46], ['askS', 78]];
-    const totalW = Panel.DOMW, x0 = Math.max(4, xr - totalW - 6), X = {};
-    let x = x0; C.forEach(([k, w]) => { X[k] = [x, w]; x += w; });
-    ctx.fillStyle = t.domBg; ctx.fillRect(x0 - 4, 0, totalW + 8, h - 26);
-    const head = (k, text, col) => { if (!X[k]) return; ctx.fillStyle = col || t.label; ctx.textAlign = 'center'; ctx.fillText(text, X[k][0] + X[k][1] / 2, 9); };
-    ctx.font = `600 9.5px ${t.font}`; ctx.textBaseline = 'middle';
-    head('bidS', 'ACHAT', rgba(t.vpBuy, 1)); head('sell', 'VOL'); head('px', `RUBAN ${f.tape ? String(f.tape.perSec).replace('.', ',') : '-'}/s`); head('buy', 'VOL'); head('askS', 'VENTE');
-    const warn = !f.ready ? 'carnet en attente…' : !f.book.synced ? 'carnet Binance : synchronisation…' : !f.orders.synced ? 'nombre d\'ordres OKX indisponible' : '';
-    if (warn) { ctx.fillStyle = '#ffb300'; ctx.textAlign = 'center'; ctx.fillText(warn, x0 + totalW / 2, 21); }
-    const rows = f.rows || [];
-    if (!rows.length) return;
-    const mxS = Math.max(...rows.map(r => Math.max(r[1], r[2]))) || 1, px = LT.livePrice(L.d);
-    const txt = (k, s, align, col) => { if (!X[k]) return; const [x, w] = X[k]; ctx.fillStyle = col; ctx.textAlign = align;
-      ctx.fillText(s, align === 'right' ? x + w - 3 : align === 'left' ? x + 3 : x + w / 2, txt.y); };
-    // nombre d'ordres (OKX) au bord exterieur de la colonne : le chiffre puis une barre par ordre (6 au plus)
-    const ticks = (k, n, outer, col, y, rh) => {
-      if (!X[k] || n <= 0) return;
-      const [x, w] = X[k], m = Math.min(n, 6), bh = Math.max(4, Math.min(10, rh - 5));
-      ctx.fillStyle = col;
-      for (let i = 0; i < m; i++) ctx.fillRect(outer === 'left' ? x + 21 + i * 3 : x + w - 23 - i * 3, y - bh / 2, 2, bh);
-      ctx.font = `500 9px ${t.font}`; ctx.textAlign = outer === 'left' ? 'left' : 'right';
-      ctx.fillText(String(n), outer === 'left' ? x + 2 : x + w - 2, y);
-    };
-    const absNow = st.mainOpts.absorb ? Panel.absLiveShown(f.absorb, st).filter(e => e.t >= LT.serverNow() - 600000 && e.status !== 'cassée') : [];
-    rows.forEach(r => {
-      const [lo, bid, ask, bn, an, buy, sell] = r, hi = lo + f.step;
-      const yt = this.series.priceToCoordinate(hi), yb = this.series.priceToCoordinate(lo);
-      if (yt == null || yb == null) return;
-      const y = (yt + yb) / 2, rh = Math.abs(yb - yt);
-      if (y < 30 || y > h - 30) return;
-      const cur = px >= lo && px < hi;
-      const ab = absNow.find(e => e.price < hi && e.price + e.step > lo);           // V21 : absorption en direct a ce prix
-      if (bid > 0) { const w = bid / mxS * X.bidS[1]; ctx.fillStyle = rgba(t.vpBuy, 0.13); ctx.fillRect(X.bidS[0] + X.bidS[1] - w, yt + 1, w, Math.max(1, rh - 2)); }
-      if (ask > 0) { const w = ask / mxS * X.askS[1]; ctx.fillStyle = rgba(t.vpSell, 0.09); ctx.fillRect(X.askS[0], yt + 1, w, Math.max(1, rh - 2)); }
-      if (cur) { ctx.fillStyle = t.price; ctx.fillRect(X.px[0] + 2, yt + 1, X.px[1] - 4, Math.max(1, rh - 2)); }
-      if (ab) {                                                                      // apres le prix courant : toujours visible
-        const ac = ab.side === 'bull' ? [20, 179, 156] : [242, 65, 90];
-        if (!cur) { ctx.fillStyle = rgba(ac, 0.2); ctx.fillRect(X.px[0] + 2, yt + 1, X.px[1] - 4, Math.max(1, rh - 2)); }
-        ctx.fillStyle = rgba(ac, 0.95); ctx.fillRect(X.px[0] - 2, yt + 1, 4, Math.max(1, rh - 2));
-        ctx.font = `700 8px ${t.font}`; ctx.textAlign = 'left'; ctx.fillText('A', X.px[0] + 4, y);
-      }
-      txt.y = y; ctx.font = `500 10.5px ${t.font}`;
-      ctx.shadowColor = 'rgba(0,0,0,0.85)'; ctx.shadowBlur = cur ? 0 : 3;              // fond presque transparent : un halo garde les chiffres lisibles
-      txt('px', LT.fmtP(lo), 'center', cur ? t.priceText : t.label);
-      ctx.shadowBlur = 3;
-      if (bid > 0) txt('bidS', fq(bid), 'right', rgba(t.vpBuy, 1));
-      if (ask > 0) { ctx.textAlign = 'left'; txt('askS', fq(ask), 'left', rgba(t.vpSell, 0.95)); }
-      if (sell > 0) txt('sell', fq(sell), 'right', sell >= buy ? rgba(t.vpSell, 0.9) : t.label);
-      if (buy > 0) txt('buy', fq(buy), 'left', buy >= sell ? rgba(t.vpBuy, 1) : t.label);
-      ticks('bidS', bn, 'left', rgba(t.vpBuy, 0.75), y, rh);
-      ticks('askS', an, 'right', rgba(t.vpSell, 0.7), y, rh);
-      ctx.shadowBlur = 0;
-    });
-    ctx.shadowBlur = 0; ctx.shadowColor = 'transparent';
-  }
-  // ---- V15 : ligne d'etat en bas a gauche (latence, vitesse du ruban, seuil des gros ordres) ----
+  // ---- V15 : en bas à gauche, le retard des échanges et du carnet, seulement quand il compte (la taille des gros ordres est dans la légende) ----
   drawFooter(L, h) {
     const st = LT.st, f = st.flow, t = this.th(), ctx = this.ctx;
     if (!f || f.symbol !== L.d.symbol || !(st.mainOpts.dom || st.mainOpts.big)) return;
-    // V69 : la taille à partir de laquelle un ordre est « gros », et le retard du flux seulement quand il compte (à droite du logo)
-    const lag = Math.max(f.latency && f.latency.trades || 0, f.latency && f.latency.book || 0), parts = [];
-    if (st.mainOpts.big && f.threshold) parts.push(`gros ordres : ${LT.fmtUsdShort(f.threshold)} $ et plus`);
-    if (lag > 1500) parts.push(`données en retard de ${LT.num(lag / 1000, 1)} s`);
-    if (!parts.length) return;
+    const lag = Math.max(f.latency && f.latency.trades || 0, f.latency && f.latency.book || 0);
+    if (!(lag > 1500)) return;
+    const txt = `données en retard de ${LT.num(lag / 1000, 1)} s`;
     ctx.font = `500 10.5px ${t.font}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-    const txt = parts.join('  ·  ');
     ctx.fillStyle = 'rgba(10,13,20,.7)'; ctx.fillRect(56, h - 45, ctx.measureText(txt).width + 12, 18);
-    ctx.fillStyle = lag > 1500 ? '#fbb315' : t.label; ctx.fillText(txt, 62, h - 36);
+    ctx.fillStyle = '#fbb315'; ctx.fillText(txt, 62, h - 36);
   }
 
   // ---- V28 : heatmap du carnet d'ordres (couche SOUS les bougies) : une colonne par tranche de temps, une ligne par tranche de prix ----
@@ -2279,14 +2041,21 @@ class Panel {
     const n = H.cover.length, cw = (x1 - x0) / n, hctx = this.hctx, bot = this.candleBottom(h), xr = Math.min(L.plotW, (L.xr || L.plotW) + 2);
     hctx.save();
     hctx.beginPath(); hctx.rect(0, 0, xr, bot); hctx.clip();
+    const kind = k => H.cover[k] !== '1' ? 0 : H.soft && H.soft[k] === '1' ? 2 : 1;      // 0 : rien ; 1 : tes photos ; 2 : archives (V72)
+    const SAY = ['carnet non photographié (terminal éteint)', '', 'archives de Binance : l\'épaisseur du carnet, pas les murs'];
     let i = 0;
     while (i < n) {
-      if (H.cover[i] === '1') { i++; continue; }
-      let j = i; while (j < n && H.cover[j] !== '1') j++;
-      const a = x0 + i * cw, b = x0 + j * cw;
-      hctx.fillStyle = 'rgba(148,163,184,.045)'; hctx.fillRect(a, 0, b - a, bot);
-      if (b - a > 120) { hctx.font = '500 10.5px ' + Panel.FONT; hctx.fillStyle = 'rgba(160,170,190,.55)'; hctx.textAlign = 'center'; hctx.textBaseline = 'bottom';
-        hctx.fillText('carnet non photographié (terminal éteint)', (a + Math.min(b, xr)) / 2, bot - 6); }
+      const k = kind(i);
+      let j = i; while (j < n && kind(j) === k) j++;
+      const a = Math.max(0, x0 + i * cw), b = Math.min(xr, x0 + j * cw);
+      if (k === 0) { hctx.fillStyle = 'rgba(148,163,184,.045)'; hctx.fillRect(a, 0, b - a, bot); }
+      hctx.font = '500 10.5px ' + Panel.FONT;
+      const tw = hctx.measureText(SAY[k]).width;
+      if (k !== 1 && b - a > tw + 12) {                                      // V72 : au-dessus des barres du volume, sur un fond, pour rester lisible
+        const y = bot - (LT.st.mainOpts.vol ? Math.round(bot * 0.19) : 6);
+        hctx.fillStyle = 'rgba(11,15,23,.72)'; hctx.fillRect((a + b - tw) / 2 - 6, y - 14, tw + 12, 17);
+        hctx.fillStyle = 'rgba(170,180,200,.85)'; hctx.textAlign = 'center'; hctx.textBaseline = 'bottom'; hctx.fillText(SAY[k], (a + b) / 2, y);
+      }
       i = j;
     }
     hctx.restore();
@@ -2341,13 +2110,13 @@ class Panel {
   }
 
   // ---- VWAP / AVWAP / volume profiles ----
-  hist(rows, poc, vah, val, side, base, maxFrac = 0.22) {
-    const ctx = this.ctx, L = this._L, plotW = L.plotW;
-    const maxV = Math.max(...rows.map(r => r[2])) || 1, maxLen = plotW * maxFrac;
-    rows.forEach(([lo, hi, v]) => {
-      const y1 = this.series.priceToCoordinate(hi), y0 = this.series.priceToCoordinate(lo);
+  hist(p, side, base, maxFrac = 0.22) {                                   // V72 : mêmes lignes fines, regroupées à l'écran, et même zone du POC que les autres profils
+    const ctx = this.ctx, plotW = this._L.plotW, s = Panel.thickRows(p, this.series, this.body.clientHeight);
+    const maxV = Math.max(...s.rows.map(r => r[1])) || 1, maxLen = plotW * maxFrac;
+    s.rows.forEach(([lo, v]) => {
+      const hi = lo + s.step, y1 = this.series.priceToCoordinate(hi), y0 = this.series.priceToCoordinate(lo);
       if (y1 == null || y0 == null) return;
-      const len = v / maxV * maxLen, mid = (lo + hi) / 2, inVA = mid >= val && mid <= vah, isPoc = poc >= lo && poc <= hi;
+      const len = v / maxV * maxLen, mid = (lo + hi) / 2, inVA = mid >= s.val && mid <= s.vah, isPoc = s.poc >= lo && s.poc < hi || mid >= s.pocZone[0] && mid < s.pocZone[1];
       ctx.fillStyle = isPoc ? 'rgba(255,179,0,.75)' : LT.rgba(base, inVA ? 0.42 : 0.2);
       ctx.fillRect(side === 'right' ? plotW - len : 0, y1, len, Math.max(1, y0 - y1 - 0.6));
     });
@@ -2357,27 +2126,7 @@ class Panel {
     const cs = d.candles;                                                 // V70 : la bougie n° i de la liste est la n° i du graphique
     const i0 = Math.max(0, Math.ceil(r.from)), i1 = Math.min(cs.length - 1, Math.floor(r.to));
     if (i1 - i0 < 3) return null;
-    let lo = Infinity, hi = -Infinity;
-    for (let i = i0; i <= i1; i++) { lo = Math.min(lo, cs[i][3]); hi = Math.max(hi, cs[i][2]); }
-    const N = 90, step = (hi - lo) / N || 1, rows = new Array(N).fill(0);
-    for (let i = i0; i <= i1; i++) {
-      const c = cs[i], v = c[5] || 0, a = c[3], b = c[2], span = Math.max(b - a, step * 0.2);
-      if (v <= 0) continue;
-      const j0 = Math.max(0, Math.floor((a - lo) / step)), j1 = Math.min(N - 1, Math.floor((b - lo) / step));
-      for (let j = j0; j <= j1; j++) {
-        const ov = Math.min(b, lo + (j + 1) * step) - Math.max(a, lo + j * step);
-        rows[j] += v * Math.max(ov, 0) / span;
-      }
-    }
-    const tot = rows.reduce((p, q) => p + q, 0); if (!(tot > 0)) return null;
-    let pocJ = 0; rows.forEach((v, j) => { if (v > rows[pocJ]) pocJ = j; });
-    let acc = rows[pocJ], up = pocJ, dn = pocJ;
-    while (acc < tot * 0.7 && (up < N - 1 || dn > 0)) {
-      const u = up < N - 1 ? rows[up + 1] : -1, dd = dn > 0 ? rows[dn - 1] : -1;
-      if (u >= dd) { up++; acc += rows[up]; } else { dn--; acc += rows[dn]; }
-    }
-    return {rows: rows.map((v, j) => [lo + j * step, lo + (j + 1) * step, v]), poc: lo + (pocJ + 0.5) * step, vah: lo + (up + 1) * step, val: lo + dn * step,
-      bars: i1 - i0 + 1};
+    return Profil.of('vis', cs.slice(i0, i1 + 1), () => this.draw());           // V72 : exact dès que le terminal a répondu
   }
   drawVP(L, w, h) {
     this._L = L;
@@ -2385,7 +2134,7 @@ class Panel {
     const vd = st.vpd && st.vpd.ready && st.vpd.symbol === d.symbol && st.vpd.tf === d.tf ? st.vpd : null;
     if (o.profiles && vd && vd.profiles.length) {
       const focus = vd.profiles.find(p => p.id === st.vpFocus) || vd.profiles[0];
-      this.hist(focus.rows, focus.poc, focus.vah, focus.val, 'right', [76, 141, 255]);
+      this.hist(focus, 'right', [76, 141, 255]);
       vd.profiles.forEach((p, i) => {
         const xs = Math.max(0, this.timeX(p.start / 1000, L) ?? 0), isF = p.id === focus.id;
         [['POC', p.poc, 'rgba(255,179,0,.9)', 1.5, []], ['VAH', p.vah, 'rgba(120,170,255,.8)', 1, [4, 3]], ['VAL', p.val, 'rgba(120,170,255,.8)', 1, [4, 3]]].forEach(([nm, px, col, lw, dash]) => {
@@ -2399,7 +2148,7 @@ class Panel {
     if (o.range) {
       const rp = this.rangeProfile(d);
       if (rp) {
-        this.hist(rp.rows, rp.poc, rp.vah, rp.val, 'left', [171, 71, 188], 0.2);
+        this.hist(rp, 'left', [171, 71, 188], 0.2);
         const y = this.series.priceToCoordinate(rp.poc);
         if (y != null) labels.push({y, x: 6, text: `POC visible ${fmtP(rp.poc)}`, col: 'rgba(255,179,0,.9)', left: true});
       }
@@ -2455,9 +2204,16 @@ class Panel {
     const st = LT.st, H = st.heat, tip = this.tipEl;
     if (this.kind === 'main') {                                         // V21 : bulle des absorptions
       const r = this.body.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
+      const dom = this.ladderAt && this.ladderAt(x, y);                  // V72 : une ligne du carnet d'ordres
+      if (dom) { tip.innerHTML = dom.html; tip.hidden = false; tip.style.left = Math.max(4, dom.x - tip.offsetWidth - 10) + 'px'; tip.style.top = Math.max(4, Math.min(r.height - tip.offsetHeight - 6, y - 30)) + 'px'; return; }
+      const pf = this.profAt(x, y);                                      // V72 : une ligne d'un profil de volume
+      if (pf) { tip.innerHTML = pf.html; tip.hidden = false; tip.style.left = Math.max(4, pf.x - tip.offsetWidth - 10) + 'px'; tip.style.top = Math.max(4, Math.min(r.height - tip.offsetHeight - 6, y - 40)) + 'px'; return; }
       const near = (this.absHits || []).concat(this.bigHits || [], this.betHits || []).filter(q => Math.abs(q.x - x) <= q.r && Math.abs(q.y - y) <= (q.ry || q.r));
       const hit = near.sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y))[0];   // la marque la plus proche du pointeur
-      const hh = hit ? null : (this.coneAt && this.coneAt(x, y)) || (typeof Desk !== 'undefined' ? Desk.heatTip(this, x, y) : null);                 // V71 : éventail ; V28 : montant en attente sous le pointeur
+      const over = q => x >= q.x0 && x <= q.x1 && y >= q.y0 && y <= q.y1, side = (this.sideHits || []).find(over);                      // V72 : une étiquette du bord droit (VWAP)
+      if (side) { tip.innerHTML = side.html; tip.hidden = false; tip.style.left = Math.max(4, side.x0 - tip.offsetWidth - 10) + 'px'; tip.style.top = Math.max(4, Math.min(r.height - tip.offsetHeight - 6, y - 40)) + 'px'; return; }
+      const wall = hit ? null : (this.wallHits || []).find(over);                                                                   // V72 : un mur
+      const hh = hit ? null : wall ? wall.html : (this.coneAt && this.coneAt(x, y)) || (typeof Desk !== 'undefined' ? Desk.heatTip(this, x, y) : null);                 // V71 : éventail ; V28 : montant en attente sous le pointeur
       if (hh) { tip.innerHTML = hh; tip.hidden = false; tip.style.left = Math.max(4, Math.min(r.width - 300, x + 14)) + 'px'; tip.style.top = Math.max(4, Math.min(r.height - 80, y - 30)) + 'px'; return; }
       if (!hit) { tip.hidden = true; return; }
       tip.innerHTML = hit.html; tip.hidden = false;
@@ -2473,7 +2229,7 @@ class Panel {
     if (j < 0 || j >= H.m || i < 0 || i >= H.n) { tip.hidden = true; return; }
     const vl = H.L[j * H.n + i], vs = H.S[j * H.n + i], v = Math.max(vl, vs);
     const lo = Math.exp((H.b0 + j) * H.step), hi = Math.exp((H.b0 + j + 1) * H.step);
-    const usd = v ? H.ref * Math.pow(v / 255, 1 / 0.85) * price : 0;
+    const usd = v ? H.ref * Math.pow(v / 255, 1 / 0.85) * price * (H.real || 1) : 0;
     tip.innerHTML = `<b>${LT.fmtP(lo)} – ${LT.fmtP(hi)}</b><br>${new Date(tt * 1000).toLocaleString('fr-FR', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'})}<br>` +
       (v ? `<span class="${vs > vl ? 'dn' : 'up'}">${vs > vl ? 'Liquidations de shorts' : 'Liquidations de longs'}</span> ≈ <b>${LT.usdFmt(usd)}</b><br><span class="muted">estimation à partir de l'Open Interest</span>` : '<span class="muted">pas de poche estimée ici</span>');
     tip.hidden = false; tip.style.left = Math.min(r.width - 270, x + 14) + 'px'; tip.style.top = Math.max(4, y - 60) + 'px';

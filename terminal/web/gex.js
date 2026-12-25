@@ -1,7 +1,7 @@
 // Vue « Gamma » : ce que les options sur le Bitcoin (Deribit, Bybit, OKX) font au prix. Ceux qui ont vendu les options achètent et vendent du
 // Bitcoin pour se couvrir : là où le gamma est positif ils freinent le prix, là où il est négatif ils accélèrent ses mouvements.
 // À gauche, le prix à la verticale et une barre par prix d'exercice (bleu à droite : freine ; orange à gauche : accélère), avec les niveaux
-// utiles : plafond, plancher, bascule, aimant, max pain, fourchette attendue sur 24 heures. Survol : le détail. Molette : zoom sur les prix.
+// utiles : plafond, plancher, bascule, palier principal, max pain, fourchette attendue sur 24 heures. Survol : le détail. Molette : zoom sur les prix.
 // À droite, trois cartes : où est le prix entre plancher et plafond, ce que ces vendeurs devraient faire si le prix bouge, le mouvement
 // attendu. Le reste (tous les niveaux, échéance par échéance, bourses, hypothèse) est replié.
 // Même calcul que sur le graphique (engine/gamma.py). V71 : par défaut, les positions des vendeurs d'options sont MESURÉES sur tous leurs échanges
@@ -21,8 +21,8 @@ var GEXV = (() => {                                                    // V54.2 
     putwall: ['Plancher', 'Le prix qui concentre le plus d\'options de vente : appui probable', C.cyan],
     flip: ['Bascule', 'Le prix où l\'effet des options s\'inverse', C.warn],
     accel: ['Accélérateur', 'Ici, les vendeurs d\'options suivent le mouvement : une cassure peut aller vite', PUSH],
-    absgamma: ['Aimant', 'Le prix le plus chargé en options : pivot probable', '#9887ef'],
-    maxpain: ['Max pain', 'Le prix où le plus d\'options expirent sans valeur : aimant faible, juste avant l\'échéance', '#9887ef'],
+    absgamma: ['Palier principal', 'Le prix le plus chargé en options', '#9887ef'],
+    maxpain: ['Max pain', 'Le prix où le plus d\'options expirent sans valeur. Il n\'attire pas le prix : pile ou face sur 38 échéances de fin 2026', '#9887ef'],
     emup: ['Haut attendu 24 h', 'Le prix finit entre les deux bornes 8 jours sur 10 (mesuré depuis 2021)', '#7c879d'],
     emdn: ['Bas attendu 24 h', 'Le prix finit entre les deux bornes 8 jours sur 10 (mesuré depuis 2021)', '#7c879d'],
     strike: ['Palier', 'Beaucoup d\'options à ce prix', '#5c6880']};

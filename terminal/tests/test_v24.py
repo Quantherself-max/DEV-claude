@@ -12,7 +12,8 @@ from alerts import journal
 from alerts.trades import MAX_HOLD_H, OPEN, TradeDesk
 from config import Config
 from data import reports as reports_mod
-from tests.test_trades import MON, H, M5, FakeNotifier, idea, sigs
+from tests.anciennes import H, M5, MON, idea, put
+from tests.anciennes import Phone as FakeNotifier
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -25,8 +26,7 @@ def bars(prices, start=MON + M5, spread=0.2):
 class DeskBase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.cfg = Config(source="binance", data_dir=self.tmp.name, signal_min_score=65.0, signal_max_week=20, signal_max_per_symbol=20,
-                          signal_direction="both")
+        self.cfg = Config(source="binance", data_dir=self.tmp.name, signal_direction="both")
         self.n = FakeNotifier()
         self.desk = TradeDesk(self.cfg, self.n)
 
@@ -36,8 +36,7 @@ class DeskBase(unittest.TestCase):
     def send(self, t0=MON, **kw):
         i = idea(**kw)
         i.setdefault("price", kw.get("entry", 100.0) + (1.2 if kw.get("side", "long") == "long" else -1.2))
-        self.desk.consider(sigs(i), t0)
-        return self.desk.trades[-1]
+        return put(self.desk, i, t0)
 
 
 class JournalFactsTests(DeskBase):
@@ -97,19 +96,6 @@ class JournalFactsTests(DeskBase):
         self.assertAlmostEqual(tr["exitPx"], cs[-1][3])
         self.assertAlmostEqual(journal.latent_r(tr, tr["exitPx"]), (cs[-1][3] - 100.0) / 2.0)
 
-    def test_context_at_send_time_is_recorded(self):
-        i = idea()
-        i.update(price=101.2, align=-1, tp1Kind="pool", st={"S": 9.4, "n": 6}, warn=["annonce majeure dans 10 h"],
-                 comps=[{"label": "Liquidité", "pts": 18.04, "max": 30, "note": "poche dans la zone"}],
-                 probs={"fill": {"p24": 0.55}, "plan": {"tp": {"p": 0.41}}})
-        i["desc"]["leverage"] = {"lev": 7}
-        self.desk.consider(sigs(i), MON)
-        tr = self.desk.trades[-1]
-        self.assertEqual((tr["px0"], tr["align"], tr["tp1Kind"], tr["zoneS"], tr["zoneN"], tr["lev"], tr["pFill"], tr["pTp"]),
-                         (101.2, -1, "pool", 9.4, 6, 7, 0.55, 0.41))
-        self.assertEqual(tr["comps"], [{"label": "Liquidité", "pts": 18.0, "max": 30, "note": "poche dans la zone"}])
-        self.assertEqual(tr["warn"], ["annonce majeure dans 10 h"])
-
 
 class BackfillTests(DeskBase):
     def legacy(self, tr):
@@ -129,8 +115,8 @@ class BackfillTests(DeskBase):
             px = next(c[3] for c in cs if c[0] >= t0)
             sgn = 1 if j % 2 == 0 else -1
             e = px * (1 - sgn * 0.003) if j % 3 else px
-            self.desk.consider(sigs(idea(side="long" if sgn > 0 else "short", entry=e, stop=e * (1 - sgn * 0.01), tp1=e * (1 + sgn * 0.015),
-                                         tp2=e * (1 + sgn * 0.03), etype="limite" if j % 3 else "marché", key=f"k{j}")), t0)
+            put(self.desk, idea(side="long" if sgn > 0 else "short", entry=e, stop=e * (1 - sgn * 0.01), tp1=e * (1 + sgn * 0.015), tp2=e * (1 + sgn * 0.03),
+                                etype="limite" if j % 3 else "marché", key=f"k{j}"), t0)
             for q in range(1, 100):                                             # suivi en direct, par paquets de 15 minutes
                 now = t0 + q * 15 * 60_000
                 opens = [x["checked"] for x in self.desk.trades if x["status"] in OPEN]
@@ -352,7 +338,7 @@ class ExpectAndServerTests(unittest.TestCase):
             px = cs[-401][3]
             i = idea(entry=px, stop=px * 0.99, tp1=px * 1.015, tp2=px * 1.03, etype="marché", key="srv")
             app.desk._quiet = True
-            app.desk._create("BTCUSDT", i, t0, 1)
+            put(app.desk, i, t0)
             app.desk.track("BTCUSDT", [c for c in cs if c[0] >= t0], now)
             httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
             threading.Thread(target=httpd.serve_forever, daemon=True).start()

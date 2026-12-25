@@ -23,6 +23,7 @@ import threading
 import time
 import zlib
 
+from . import calme
 from .liquidity import LIQ_GRID, LiqEngine, band_of, band_price
 
 H1 = 3_600_000
@@ -220,6 +221,8 @@ class LiqMap:
             for k in bars:
                 if self.fed is not None and k.t <= self.fed:
                     continue
+                if n & 63 == 63:
+                    calme.souffle()                              # V72 : plusieurs années à rejouer : la page passe devant
                 if fine_from is None or k.t >= fine_from or k.t % COARSE == 0:
                     self._push(self._photo(k.t, k.o))                # l'état au début de l'heure (toutes les 4 h avant la dernière année)
                 oi = oi_at(k.t + H1)
@@ -400,8 +403,9 @@ class LiqMapKeeper:
             bars = self._wait_oi(self._bars())
             if not bars:
                 return False
-            mp = LiqMap(self.days)
-            mp.feed(bars, self._oi_at(), int(self.now() * 1000))
+            mp, oi = LiqMap(self.days), self._oi_at()
+            with calme.tour:                                     # V72 : un seul gros calcul de fond à la fois
+                mp.feed(bars, oi, int(self.now() * 1000))
             self.map, self._rebuild = mp, False
             self.state.update(state="à jour", builtAt=int(self.now() * 1000))
             return True

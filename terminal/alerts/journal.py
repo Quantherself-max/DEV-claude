@@ -2,8 +2,8 @@
 qu'on peut en retenir), les statistiques par categorie (paire, sens, type, qualite, tendance, entree, mois) et le trajet du prix
 autour de l'idee pour le graphique de la page Historique.
 
-Unite des resultats : le risque pris (distance entre l'entree et le stop). Un stop touche coute 1 fois le risque. Idees a un seul objectif
-(V68, toutes celles envoyees depuis la V31) : toute la position sort a l'objectif, au stop, ou au prix du marche a la fin de la duree mesuree.
+Unite des resultats : le risque pris (distance entre l'entree et le stop). Un stop touche coute 1 fois le risque. Idees tenues de 3 jours a 2 semaines
+(V72) : moitie a l'objectif 1 puis stop a l'entree, reste a l'objectif 2, au prix du marche apres 14 jours. Idees a un seul objectif (V31 a V71) : toute la position sort a l'objectif, au stop, ou au prix du marche a la fin de la duree mesuree.
 Anciennes idees a deux objectifs : a l'objectif 1, la moitie de la position est encaissee, le reste sort a l'objectif 2 ou a l'entree si le
 prix revient. Les frais ne sont pas comptes.
 Tout ce qui est ecrit ici decrit ce qui s'est passe ; rien n'est deduit au-dela (une idee seule ne prouve rien sur la regle)."""
@@ -11,9 +11,11 @@ from __future__ import annotations
 import math
 import time
 
-from alerts.trades import DECIDED, OPEN, MAX_HOLD_H, RESULT_WORD, UNCOUNTED, alert_verdict, goal, is_alert, plan_end, r_of, signal_t, solo, tf_of
+from alerts import ideacard
+from alerts.trades import DECIDED, OPEN, MAX_HOLD_H, RESULT_WORD, UNCOUNTED, alert_verdict, goal, is_alert, plan_end, r_of, signal_t, solo, swing, tf_of
 from engine import flowstrat
 from engine import signals as sg
+from engine import swing as sw
 from engine.explain import paris
 
 H = 3_600_000
@@ -131,6 +133,9 @@ def outcome(t):
 # ---------------------------------------------------------------- recit d'une idee
 def _sent_late(t):
     """V68 : idee partie bien apres la cloture du signal (terminal eteint, Telegram injoignable) : a quel prix l'entree est comptee."""
+    if swing(t):
+        late = t["created"] - t["signalT"]
+        return f" L'idée était née {dur(late)} plus tôt, à {fp(t['sigPx'])} : l'entrée comptée est le prix à l'envoi." if late > 900_000 else ""
     if not solo(t):
         return ""
     late, sig, px0 = t["created"] - signal_t(t), t.get("sigPx"), t.get("px0")
@@ -156,7 +161,19 @@ def story(t, lev=None, price_now=None):
     # --- pourquoi
     z = t.get("zone") or {}
     kind = KIND_WORD.get(t.get("kind"), t.get("kind") or "configuration") + (f" {flowstrat.TF_IN[tf_of(t)]}" if solo(t) else "")
-    if alert:
+    if swing(t):                                                         # V72 : les faits comptes, un par un
+        F = ideacard.facts(t)
+        out["why"].append(f"{SIDE_WORD[t['side']]} {sym} : {sw.NAME[t['setup']].lower()}, {t['pts']} faits réunis sur {t['max']}. {ideacard.reason(t)}")
+        if alert:
+            out["why"].append("Dans l'autre sens que tes trades : envoyée comme alerte de prudence, jamais comptée, et suivie pour savoir si elle avait raison.")
+        out["why"].append("Pour : " + " ; ".join(f"{w[:1].lower() + w[1:] if not w.startswith('Bitcoin') else w} ({v})" for ok, _, w, v in F if ok) + ".")
+        no = [f"{w[:1].lower() + w[1:] if not w.startswith('Bitcoin') else w} ({v})" for ok, _, w, v in F if ok is False]
+        if no:
+            out["why"].append("Contre : " + " ; ".join(no) + ".")
+        if any(ok is None for ok, *_ in F):
+            out["why"].append("Pas lu à ce moment-là, donc pas compté : " + ", ".join(fam for ok, fam, *_ in F if ok is None) + ".")
+        out["why"].append(f"La vague, en 3 jours : {', '.join(ideacard.base(c) for c in t.get('wave') or [])}.")
+    elif alert:
         out["why"].append(f"Configuration {CONF_WORD[long_]} de qualité {t['score']:.0f}/100 sur {sym}, dans l'autre sens que tes trades : "
                           "envoyée comme alerte de prudence, hors quota, et suivie pour savoir si elle avait raison.")
     else:
@@ -213,6 +230,13 @@ def story(t, lev=None, price_now=None):
 def _plan(plan, t, rk_pct):
     s, t1, t2 = t["stop"], t["tp1"], t.get("tp2")
     plan.append(f"Stop : {fp(s)} ({fpc(-rk_pct)} contre l'idée). C'est le risque pris : un stop touché coûte 1 fois le risque.")
+    if swing(t):                                                         # V72 : deux objectifs et une date de fin
+        plan.append(f"Objectif 1 : {fp(t1)} ({fpc(pct_at(t, t1))}), soit {fnum(t['rr1'], 2)} fois le risque : la moitié de la position sort là et le stop remonte à l'entrée.")
+        plan.append(f"Objectif 2 : {fp(t2)} ({fpc(pct_at(t, t2))}), soit {fnum(t['rr2'], 2)} fois le risque : le reste sort là.")
+        if t["entryType"] != "marché":
+            plan.append(f"Ordre valable jusqu'{when(t['validUntil']).replace('le ', 'au ', 1)} ; annulé si l'objectif 1 est touché avant l'exécution.")
+        plan.append(f"Fin au plus tard {when(plan_end(t))}, {sw.HOLD_H // 24} jours après la naissance de l'idée : ce qui reste sort au prix du marché.")
+        return
     if solo(t):                                                          # V68 : un seul objectif, regle mesuree
         plan.append(f"Objectif : {fp(t1)} ({fpc(pct_at(t, t1))}), soit {fnum(t['rr1'], 2)} fois le risque : toute la position sort là.")
         plan.append(f"Fin au plus tard {when(plan_end(t))}, {dur(plan_end(t) - signal_t(t))} après la clôture du signal : si ni le stop ni l'objectif ne sont touchés "
@@ -327,6 +351,9 @@ def _finish(out, t, alert, res, fa, held, lev, price_now, rk_pct):
             out["result"].append(f"Résultat : {fr(r)} fois le risque : position fermée au prix du marché vers {fp(x)}, sur mon conseil, pour une idée plus forte dans l'autre sens.")
     elif res == "tp":
         out["result"].append(f"Résultat : {fr(r)} fois le risque (toute la position sort à l'objectif).")
+    elif res == "timeout" and swing(t) and t.get("tp1At"):
+        out["result"].append(f"Résultat : {fr(r)} fois le risque = moitié à l'objectif 1 (½ × {fnum(rr1, 2)}) + moitié fermée au prix du marché, vers {fp(t.get('exitPx'))}, "
+                             f"à la fin des {sw.HOLD_H // 24} jours (½ × {fr(r_at(t, t.get('exitPx')))}).")
     elif res == "timeout":
         out["result"].append(f"Résultat : {fr(r)} fois le risque : position fermée au prix du marché, vers {fp(t.get('exitPx'))}, à la fin de la durée prévue (la règle mesurée).")
     elif res == "late":
@@ -398,6 +425,8 @@ def _finish(out, t, alert, res, fa, held, lev, price_now, rk_pct):
         les.append("Idée allée au bout : l'objectif a été atteint et toute la position est sortie là.")
         if wr is not None:
             les.append(f"Au pire moment, la position était à {fr(wr)} fois le risque avant de repartir.")
+    elif res == "timeout" and swing(t) and t.get("tp1At"):
+        les.append("L'objectif 1 a mis la moitié du gain à l'abri ; le reste n'a pas eu le temps d'aller à l'objectif 2.")
     elif res == "timeout":
         les.append(f"Ni le stop ni l'objectif en {dur(plan_end(t) - signal_t(t))} : la règle mesurée ferme la position au prix du marché, en gain comme en perte.")
         if br is not None:
@@ -444,6 +473,8 @@ def _group(ideas, key, order=None):
 
 
 def _quality(t):
+    if swing(t):
+        return f"{t['pts']} faits sur {t['max']}"
     s = t.get("score") or 0
     lo = int(s // 10 * 10)
     return f"{lo} à {lo + 9} sur 100" if lo < 90 else "90 et plus"
@@ -502,9 +533,9 @@ def summary(trades, expect=None):
     out["groups"] = [
         {"key": "pair", "title": "Paire", "rows": _group(ideas, lambda t: t["symbol"].replace("USDT", ""))},
         {"key": "side", "title": "Sens", "rows": _group(ideas, lambda t: "achat" if t["side"] == "long" else "vente")},
-        {"key": "kind", "title": "Configuration", "rows": _group(ideas, lambda t: KIND_WORD.get(t.get("kind"), t.get("kind")))},
+        {"key": "kind", "title": "Configuration", "rows": _group(ideas, lambda t: sw.NAME[t["setup"]].lower() if swing(t) else KIND_WORD.get(t.get("kind"), t.get("kind")))},
         {"key": "score", "title": "Qualité à l'envoi", "rows": _group(ideas, _quality, order=lambda k: -int(k.split(" ")[0]))},
-        {"key": "trend", "title": "Tendance de fond", "rows": _group(ideas, lambda t: TREND.get(t.get("align"), "non enregistrée (avant le journal détaillé)"))},
+        {"key": "trend", "title": "Tendance de fond", "rows": _group(ideas, lambda t: None if swing(t) else TREND.get(t.get("align"), "non enregistrée (avant le journal détaillé)"))},
         {"key": "entry", "title": "Entrée", "rows": _group(ideas, lambda t: "au prix du marché" if t["entryType"] == "marché" else "ordre à cours limité")},
         {"key": "month", "title": "Mois", "rows": _group(ideas, _month, order=lambda k: -_month_index(k))},
     ]
@@ -651,13 +682,17 @@ def after(t, rows, now_ms):
         out.append(f"Après le stop, le prix a atteint l'{goal(t)} ({fp(t1)}) {when(hit[0])}, {dur(hit[0] - end)} plus tard." if hit else
                    f"Après le stop, le prix n'a pas atteint l'{goal(t)} {span}.")
     elif res == "timeout":
-        hl, hw = first(adv(t["stop"])), first(fav(t1))
+        half = swing(t) and t.get("tp1At")                                # V72 : le reste etait protege a l'entree
+        lo, hi = (e, t2) if half else (t["stop"], t1)
+        lo_word, hi_word = ("est revenu à l'entrée", "l'objectif 2") if half else ("a touché le stop", goal(t) if t2 else "objectif")
+        hi_word = hi_word if hi_word.startswith("l'") else "l'" + hi_word
+        hl, hw = first(adv(lo)), first(fav(hi))
         if hw and (not hl or hw[0] < hl[0]):
-            out.append(f"Après la fin de la durée prévue, le prix a atteint l'objectif ({fp(t1)}) {when(hw[0])}, {dur(hw[0] - end)} plus tard.")
+            out.append(f"Après la fin de la durée prévue, le prix a atteint {hi_word} ({fp(hi)}) {when(hw[0])}, {dur(hw[0] - end)} plus tard.")
         elif hl:
-            out.append(f"Après la fin de la durée prévue, le prix a touché le stop ({fp(t['stop'])}) {when(hl[0])}, {dur(hl[0] - end)} plus tard.")
+            out.append(f"Après la fin de la durée prévue, le prix {lo_word} ({fp(lo)}) {when(hl[0])}, {dur(hl[0] - end)} plus tard.")
         else:
-            out.append(f"Après la fin de la durée prévue, le prix n'a touché ni le stop ni l'objectif {span}.")
+            out.append(f"Après la fin de la durée prévue, le prix n'a touché ni {'l’entrée' if half else 'le stop'} ni {hi_word} {span}.")
     elif res == "tp1_be":
         if t2:
             hit = first(fav(t2))

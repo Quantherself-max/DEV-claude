@@ -254,7 +254,8 @@ class ServiceFootprintTests(unittest.TestCase):
         for k in bars:
             if k.t >= res["start"]:
                 ref[min(len(ref) - 1, max(0, math.floor(k.c / step + 1e-9) - k0))] += k.v
-        self.assertLess(max(abs(r[1] - x) for r, x in zip(rows, ref)), 1e-6 * max(ref))   # au prix pres : le volume est ou il s'est echange
+        for r, x in zip(rows, ref):                                       # au prix pres : le volume est ou il s'est echange
+            self.assertLessEqual(abs(r[1] - x), 5.001e-5 * x + 1e-9)      # V72 : cinq chiffres par ligne, soit une demi-unite du cinquieme chiffre au plus
         vw, sd, exact = m.vwap_exact(res["start"])
         sub = [k for k in bars if k.t >= res["start"]]
         V = sum(k.v for k in sub)

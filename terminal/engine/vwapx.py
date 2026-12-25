@@ -9,12 +9,40 @@ from bisect import bisect_left, bisect_right
 from datetime import datetime, timezone
 
 from .atr import avg_price
-from .periods import period_key
+from .periods import period_key  # noqa: F401  (tools/mesure_vwap.py s'en sert)
 
 HOUR = 3_600_000
 DAY = 86_400_000
-KIND_MS = {"D": DAY, "W": 7 * DAY, "M": 28 * DAY, "Y": 365 * DAY}
-NAMES = {"D": "VWAP jour", "W": "VWAP semaine", "M": "VWAP mois", "Y": "VWAP année"}
+KIND_MS = {"D": DAY, "W": 7 * DAY, "M": 28 * DAY, "Q": 90 * DAY, "Y": 365 * DAY}        # V72 : le trimestre
+NAMES = {"D": "VWAP jour", "W": "VWAP semaine", "M": "VWAP mois", "Q": "VWAP trimestre", "Y": "VWAP année"}
+
+# V72 : les étoiles d'une VWAP. Ce qui compte n'est pas son nom mais son ÂGE, le nombre de jours depuis son départ : le 5 janvier, celle de l'année
+# n'a que cinq jours de volume. (âge en jours, importance de 0 à 1), mesuré sur le Bitcoin depuis 2012 et sur 31 cryptos depuis 2021 par
+# tools/mesure_vwap.py (reports/vwap_ALL.json) : ce que change, pour les deux semaines suivantes, d'être au-dessus ou en dessous, rapporté au plus fort.
+WEIGHT = ((1, 0.287), (3, 0.333), (7, 0.497), (14, 0.699), (30, 0.865), (45, 0.936), (60, 0.933), (90, 0.82), (120, 0.783), (180, 0.694), (270, 0.405), (365, 0.416), (545, 0.297), (730, 0.143))
+THIRDS = (0.1, 1 / 3, 2 / 3)                            # une étoile, deux étoiles, trois étoiles
+
+
+def weight(age: float) -> float:
+    """Importance (0 à 1) d'une VWAP partie il y a `age` jours ; rien n'a été trouvé au-delà de deux ans."""
+    if age <= WEIGHT[0][0]:
+        return WEIGHT[0][1]
+    for (a, x), (b, y) in zip(WEIGHT, WEIGHT[1:]):
+        if age <= b:
+            return x + (y - x) * math.log(age / a) / math.log(b / a)
+    return 0.0
+
+
+def stars_of(age: float) -> int:
+    """Étoiles (0 à 3) : au moins 10 %, un tiers, deux tiers de l'importance la plus forte."""
+    w = weight(age)
+    return sum(w >= x for x in THIRDS)
+
+
+def rank(anchor: int, now: int) -> dict:
+    """Départ, âge en jours, étoiles et importance d'une VWAP."""
+    age = max(0.0, (now - anchor) / DAY)
+    return {"anchor": anchor, "age": round(age, 2), "stars": stars_of(age), "w": round(weight(age), 3)}
 
 
 def auto_anchors(now_ms):
@@ -108,8 +136,8 @@ def _ends(chart_times, tf_ms) -> list:
     return [t + tf_ms for t in chart_times] if tf_ms < KIND_MS["M"] else list(chart_times[1:]) + [1 << 62]
 
 
-def read(tape: Tape, chart_times, tf_ms, anchors, kinds=("D", "W", "M", "Y")) -> dict:
-    """V70 : VWAP du jour, de la semaine, du mois et de l'année avec leur écart-type, et VWAP ancrés, une valeur par bougie du graphique, prise
+def read(tape: Tape, chart_times, tf_ms, anchors, kinds=("D", "W", "M", "Q", "Y")) -> dict:
+    """V70 : VWAP du jour, de la semaine, du mois, du trimestre (V72) et de l'année avec leur écart-type, et VWAP ancrés, une valeur par bougie du graphique, prise
     à la fin de cette bougie. {vwap:{K:[v|None]}, sd:{K:[...]}, cuts:{K:[i, ...]}, avwap:[{label, anchor, v:[...]}]}. `cuts` : rang des bougies où
     une nouvelle période commence, pour que la page y coupe le trait (avant, cette première bougie restait vide : pendant une bougie, jusqu'à
     4 heures en 4 h, la VWAP « du jour » affichée était encore celle de la veille)."""
@@ -165,7 +193,7 @@ def _from(tape: Tape, anchor: int, at, ends) -> list:
     return out
 
 
-def series(h1, chart_times, tf_ms, anchors, kinds=("D", "W", "M", "Y"), fine_from=None, fine_ms=300_000):
+def series(h1, chart_times, tf_ms, anchors, kinds=("D", "W", "M", "Q", "Y"), fine_from=None, fine_ms=300_000):
     """h1 : bougies 1h triees (la derniere peut etre en cours) ; chart_times : ouvertures des bougies du graphique (ms) ;
     anchors : [(libelle, ms)]. V23 : chaque bougie compte a son prix moyen EXACT (volume en dollars / volume) quand la bourse le donne ;
     `fine_from` : a partir de cet instant les bougies sont de `fine_ms` (5 min) et non plus d'1 heure. V70 : voir Tape et read."""
@@ -173,11 +201,12 @@ def series(h1, chart_times, tf_ms, anchors, kinds=("D", "W", "M", "Y"), fine_fro
 
 
 # ---------- V61 : VWAP ancrés avec bandes (comme « Anchored VWAP with Bands » de TradingView) ----------
-BAND_KEYS = ("W", "pW", "M", "pM", "Q", "pQ", "Y", "pY", "ppY", "pppY")   # V63 : pppY, l'année d'il y a trois ans (2023 en 2026)
+BAND_KEYS = ("D", "W", "pW", "M", "pM", "Q", "pQ", "Y", "pY", "ppY", "pppY")   # V63 : pppY, l'année d'il y a trois ans (2023 en 2026) ; V72 : D
+KEY_VWAPS = BAND_KEYS[:9]                                # V72 : celles que « VWAP importants » compare
 
 
 def band_anchors(now_ms):
-    """Ancres des VWAP avec bandes, à l'instant now_ms (UTC) : semaine (lundi 00 h), semaine passée, mois, mois passé, trimestre,
+    """Ancres des VWAP avec bandes, à l'instant now_ms (UTC) : jour, semaine (lundi 00 h), semaine passée, mois, mois passé, trimestre,
     trimestre passé, année, et les trois années d'avant (V63 : la troisième ajoutée). [(clé, nom, ms)]. Chaque VWAP part de son ancre et continue jusqu'à maintenant."""
     d = datetime.fromtimestamp(now_ms / 1000.0, timezone.utc)
     day0 = int(datetime(d.year, d.month, d.day, tzinfo=timezone.utc).timestamp() * 1000)
@@ -186,7 +215,7 @@ def band_anchors(now_ms):
     pm = d.year * 12 + d.month - 2
     q0 = (d.month - 1) // 3 * 3 + 1
     pq = d.year * 12 + q0 - 4
-    return [("W", "Semaine", w), ("pW", "Semaine passée", w - 7 * DAY), ("M", "Mois", ms(d.year, d.month)), ("pM", "Mois passé", ms(pm // 12, pm % 12 + 1)),
+    return [("D", "Jour", day0), ("W", "Semaine", w), ("pW", "Semaine passée", w - 7 * DAY), ("M", "Mois", ms(d.year, d.month)), ("pM", "Mois passé", ms(pm // 12, pm % 12 + 1)),
             ("Q", "Trimestre", ms(d.year, q0)), ("pQ", "Trimestre passé", ms(pq // 12, pq % 12 + 1)),
             ("Y", str(d.year), ms(d.year, 1)), ("pY", str(d.year - 1), ms(d.year - 1, 1)), ("ppY", str(d.year - 2), ms(d.year - 2, 1)),
             ("pppY", str(d.year - 3), ms(d.year - 3, 1))]
@@ -195,9 +224,10 @@ def band_anchors(now_ms):
 def read_bands(tape: Tape, chart_times, tf_ms, anchors) -> list:
     """VWAP ancrés et leur écart-type pondéré par le volume (pour des bandes à ±k écarts-types), alignés sur les bougies du graphique
     comme read(). anchors : [(clé, nom, ms)]. Une ancre plus ancienne que la première bougie n'est pas calculée (rien d'inventé).
-    Rend [{key, label, anchor, v:[...], sd:[...]}]."""
+    Rend [{key, label, v:[...], sd:[...], anchor, age, stars, w}] ; V72 : âge en jours, étoiles et importance (rank)."""
     if not tape.t:
         return []
+    now = tape.end[-1]
     ends = _ends(chart_times, tf_ms)
     at = [(j, bisect_right(tape.first, j) - 1) for j in (bisect_right(tape.end, e) - 1 for e in ends)]
     out = []
@@ -206,7 +236,39 @@ def read_bands(tape: Tape, chart_times, tf_ms, anchors) -> list:
             r = _from(tape, a, at, ends)
             if not any(r):
                 continue
-            out.append({"key": key, "label": lab, "anchor": a, "v": [x[0] if x else None for x in r], "sd": [x[1] if x else None for x in r]})
+            out.append({"key": key, "label": lab, "v": [x[0] if x else None for x in r], "sd": [x[1] if x else None for x in r], **rank(a, now)})
+    return out
+
+
+def standing(tape: Tape, anchors, price: float, closes: dict) -> list:
+    """V72 : où est le prix face à chaque VWAP, à cet instant : [{key, label, anchor, v, sd, age, stars, w, above, days}], les plus importantes
+    d'abord. closes : {jour : clôture}. days : nombre de clôtures de journée d'affilée du même côté (0 : il vient de passer), None si la VWAP est née aujourd'hui."""
+    out = []
+    if not tape.t or not price:
+        return out
+    now, last = tape.end[-1], len(tape.t) - 1
+    today = len(tape.day) - 1
+    for key, lab, a in anchors:
+        if a < tape.t[0] - HOUR:
+            continue
+        i0 = bisect_left(tape.t, a)
+        if i0 > last:
+            continue
+        s = bisect_right(tape.first, i0) - 1                               # les ancres sont à minuit : i0 est la première bougie de sa journée
+        x = _from(tape, a, [(last, today)], [now])[0]
+        if x is None:
+            continue
+        above, days = price > x[0], None
+        if tape.day[s] < tape.day[today]:
+            days = 0
+            for q in range(today - 1, s - 1, -1):                          # clôtures de journée, de la dernière à la première
+                c = closes.get(tape.day[q])
+                v = tape.V[q + 1] - tape.V[s]
+                if c is None or v <= 0 or (c > (tape.PV[q + 1] - tape.PV[s]) / v) != above:
+                    break
+                days += 1
+        out.append({"key": key, "label": lab, "v": x[0], "sd": x[1], "above": above, "days": days, **rank(a, now)})
+    out.sort(key=lambda r: -r["w"])
     return out
 
 

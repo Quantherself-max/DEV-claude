@@ -35,12 +35,14 @@ var Passe = (() => {
     o.more = !!d.history && d.history.from < d.candles[0][0] - (LT.TF_SEC[d.tf] || 3600) * 0.5;
   }
   async function load(n) {
-    const d = S().data, k = o.key;
+    const d = S().data, k = o.key, before = o.next;
     if (!d || o.busy || !o.more || keyOf(d) !== k || o.all.length >= CAP) return false;
     o.busy = true; paint();
+    let late = false;
     try {
-      const r = await LT.api(`/api/bars?symbol=${d.symbol}&tf=${d.tf}&before=${o.next}&n=${Math.min(n || PAGE, CAP - o.all.length + 50)}`);
-      if (k !== o.key || !S().data || !r.ready) return false;           // paire ou unité de temps changée pendant la lecture
+      const r = await LT.api(`/api/bars?symbol=${d.symbol}&tf=${d.tf}&before=${before}&n=${Math.min(n || PAGE, CAP - o.all.length + 50)}`);
+      // paire ou unité de temps changée pendant la lecture. V72 : même revenue entre-temps, la suite attendue n'est plus celle-ci : collée quand même, elle laissait un trou
+      if ((late = k !== o.key || before !== o.next) || !S().data || !r.ready) return false;
       const add = r.candles.filter(c => c[0] < o.all[0][0]);
       o.err = r.error || ''; o.wait = o.err ? Date.now() + 8000 : 0;
       o.more = r.more; o.next = Math.min(o.next, r.from || o.next, add.length ? add[0][0] : o.next);
@@ -53,8 +55,11 @@ var Passe = (() => {
         S().version++;
       }
       return !o.err;
-    } catch (e) { o.err = e.message; o.wait = Date.now() + 8000; return false; }
-    finally { o.busy = false; paint(); }
+    } catch (e) {
+      late = k !== o.key || before !== o.next;                           // la panne d'un graphique quitté n'est pas celle du graphique affiché
+      if (!late) { o.err = e.message; o.wait = Date.now() + 8000; }
+      return false;
+    } finally { o.busy = false; paint(); if (late) check(); }              // on est peut-être déjà au bord gauche du nouveau graphique
   }
   // la vue approche du bord gauche : la page suivante est demandée (et encore, si on a beaucoup dézoomé)
   function onRange(r) {

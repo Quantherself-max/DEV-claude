@@ -5,7 +5,7 @@ volume), HVN (noeuds de fort volume : zones d'acceptation) et LVN (noeuds de fai
 comptant et sur les perpétuels ne donne pas toujours les mêmes prix : un POC du comptant sans rien en face sur les perpétuels est un prix
 où l'argent réel a échangé sans que le levier y prête attention, et l'inverse.
 
-Correspondance (tolérance = 1,5 fois le plus grand pas des deux profils, au moins 0,05 % du prix) :
+Correspondance (tolérance = 1,5 fois la plus haute ligne regroupée des deux profils, soit environ 1 % de leur hauteur, au moins 0,05 % du prix) :
   - POC, VAH, VAL et HVN d'un marché sont « pris aussi sur l'autre » quand l'autre a un POC, une VAH, une VAL ou un HVN à portée
     (pour un HVN : bandes qui se recouvrent, élargies de la tolérance) ;
   - un LVN ne se compare qu'aux LVN de l'autre (un trou de volume n'a de sens que face à un autre trou).
@@ -38,8 +38,13 @@ def key_levels(p: dict | None) -> list:
     return out
 
 
+def _line(p: dict) -> float:
+    """V72 : hauteur des lignes à comparer : celles, regroupées, où l'on cherche les nœuds (les lignes dessinées sont quatre fois plus fines)."""
+    return float(p.get("coarse") or p["step"])
+
+
 def tolerance(a: dict | None, b: dict | None, price: float | None) -> float:
-    steps = [float(x["step"]) for x in (a, b) if x and x.get("step")]
+    steps = [_line(x) for x in (a, b) if x and x.get("step")]
     tol = 1.5 * max(steps) if steps else 0.0
     if price:
         tol = max(tol, abs(price) * 0.0005)
@@ -102,7 +107,7 @@ def heavy_zones(spot: dict | None, perp: dict | None, top: int = 4) -> list:
     """Plages de prix où le comptant pèse bien plus que d'habitude par rapport aux perpétuels : [{'lo', 'hi', 'ratio', 'spotShare'}]."""
     if not spot or not perp or not spot.get("rows") or not perp.get("rows"):
         return []
-    step = max(float(spot["step"]), float(perp["step"]))
+    step = max(_line(spot), _line(perp))
     lo = min(float(spot["rows"][0][0]), float(perp["rows"][0][0]))
     hi = max(float(spot["rows"][-1][0]) + float(spot["step"]), float(perp["rows"][-1][0]) + float(perp["step"]))
     k0 = math.floor(lo / step + 1e-9)

@@ -448,7 +448,7 @@ class OptView:
         return out
 
     def levels(self) -> dict | None:
-        """Niveaux pour le graphique, les confluences et l'assistant : la mesure si elle est prête, sinon la convention (measured : faux)."""
+        """Niveaux pour le graphique et les confluences : la mesure si elle est prête, sinon la convention (measured : faux)."""
         g = self.gamma()
         if not g:
             return None
@@ -656,9 +656,9 @@ class OptView:
             d.hist.append([now, S.spot, *(S.iv(0.0, now + n * DAY) * 100 for n in (1, 7, 30, 90)), F["rr"], F["ratio"], *oi, x.get("total"), g.get("known"), x.get("flip"), *q])
         return True
 
-    # ---------- résumé (accueil, graphique, assistant, alertes) ----------
+    # ---------- résumé (accueil, graphique, alertes) ----------
     def brief(self) -> dict | None:
-        """L'essentiel en quelques nombres, sans rien relire : ce que la page Quant, le graphique et l'assistant affichent."""
+        """L'essentiel en quelques nombres, sans rien relire : ce que la page Quant et le graphique affichent."""
         d = self.desk
         if not d.rows and not d.long:
             return None

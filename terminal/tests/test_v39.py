@@ -218,7 +218,7 @@ class PageTests(unittest.TestCase):
         for k in ("sizeMkt", "sizeGroups", "sizeReset", "sizeScale"):
             self.assertIn(f"sel('{k}'", desk)
         self.assertIn("/api/sizeflow?symbol=", desk)
-        self.assertIn("'sizes', 'dom'", desk)
+        self.assertIn("'sizes', 'walls', 'dom'", desk)
         panels = (WEB / "panels.js").read_text(encoding="utf-8")
         for s in ("static sizeSets(Z, m)", "static sizeCum(Z, vals)", "static sizeLines(k, Z, idx)", "['szs', 'szp']",
                   "les gros achètent, les petits vendent : accumulation"):

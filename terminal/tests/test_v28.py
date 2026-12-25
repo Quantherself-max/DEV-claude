@@ -220,7 +220,7 @@ def run_desk(body: str):
 class ElementsTests(unittest.TestCase):
     # toutes les options du graphique de la V27, plus les nouveautés : aucune ne doit disparaître du menu « ＋ Éléments »
     OLD = ["sess", "sessW", "sessM", "nodes", "dpoc", "npoc", "tpoM", "tpoW", "tpoD", "tpo4", "tpo1", "vwap", "gex", "dom", "big", "absorb", "pools", "ppools", "plan"]
-    NEW = ["zones", "vwapW", "vwapM", "vwapY", "avwap", "vol", "heat"]
+    NEW = ["zones", "vwapW", "vwapM", "vwapQ", "vwapY", "vwapk", "avwap", "vol", "heat", "walls"]
 
     def test_catalog_keeps_every_option(self):
         out = run_desk("return {keys: Object.keys(Desk.EL), btc: Object.keys(Desk.EL).filter(k => Desk.EL[k][3])};")
@@ -230,7 +230,7 @@ class ElementsTests(unittest.TestCase):
 
     def test_presets_are_quiet(self):
         out = run_desk("return {p: Desk.PRESET, heat: Desk.freshSet('heat'), main: Desk.freshSet('main'), views: Desk.VIEWS};")
-        self.assertEqual(sorted(out["p"]["main"]), ["plan", "vol", "vwap", "zones"])           # V69 : séances en option
+        self.assertEqual(sorted(out["p"]["main"]), ["plan", "vol", "vwapk", "walls", "zones"])      # V69 : séances en option ; V72 : murs et VWAP importants
         self.assertEqual(out["p"]["blank"], {})                                    # vierge : rien
         self.assertIn("heat", out["p"]["heat"])
         self.assertNotIn("dom", out["p"]["heat"])

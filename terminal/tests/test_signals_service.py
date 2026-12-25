@@ -3,97 +3,38 @@ import json
 import re
 import tempfile
 import unittest
-from unittest import mock
 
-import service as service_mod
-from alerts.trades import TradeDesk
 from config import Config
 from data.simulated import SimulatedSource
-from engine import flowstrat
 from engine import signals as sg
 from server import App
 from tests.test_data_server import NOW
-from tests.test_signals import BANNED
-
-
-class Fake:
-    def __init__(self):
-        self.sent = []
-
-    def send(self, text):
-        self.sent.append(text)
-        return True, "ok"
-
-
-_live = service_mod.flowstrat.live_signals
-
-
-def live_with_a_signal(data, oi, days=None):
-    """A l'instant fixe des tests, aucune divergence ne tombe pile sur la derniere cloture : la plus recente de chaque unite de temps est
-    traitee comme si elle venait de se former (memes regles pour tout le reste) ; V68 : au prix de maintenant aussi, sinon le terminal la
-    refuserait a juste titre (stop ou objectif deja depasse depuis la cloture du signal)."""
-    out = _live(data, oi, days)
-    px = data.b1h.c[-1]
-    for v in out.get("tfs", {}).values():
-        v["latest"] = [{**e, "t": v["t"], "price": px, **{k: e[k] + px - e["price"] for k in ("h", "l", "o")}}
-                       for e in v["events"][-1:] if service_mod.flowstrat.reaction(e["st"])]
-    return out
 
 
 class ServiceSignalsTests(unittest.TestCase):
-    """Chaine complete sur les donnees simulees (instant fixe) : niveaux -> idees -> score -> textes -> suivi."""
+    """Le service sur les donnees simulees (instant fixe) : niveaux, poches, profils, lecture de la strategie. Les idees viennent du radar (V72), qui ne
+    lit que les donnees reelles : elles ont leurs propres tests (test_v72_regle.py, test_v72_radar.py, test_v72_bureau.py)."""
 
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
-        cfg = Config(source="simulated", symbols=("BTCUSDT",), data_dir=cls.tmp.name, port=0, signal_min_struct=4.5, signal_min_score=30.0)
+        cfg = Config(source="simulated", symbols=("BTCUSDT",), data_dir=cls.tmp.name, port=0)
         cls.app = App(cfg, env_path=__import__("pathlib").Path(cls.tmp.name) / ".env", make_source=lambda c: SimulatedSource(now_ms=NOW))
         cls.svc = cls.app.service
         cls.svc.refresh_all()
         cls.svc.compute_stats("BTCUSDT")                         # synchrone : probabilites, biais et rejeu historique
-        cls.patch = mock.patch.object(service_mod.flowstrat, "live_signals", live_with_a_signal)
-        cls.patch.start()
-        cls.svc._sig_cache.clear()
 
     @classmethod
     def tearDownClass(cls):
-        cls.patch.stop()
         cls.tmp.cleanup()
 
-    def test_old_replay_is_gone_and_the_reaction_table_is_served(self):
-        self.assertIsNone(self.svc.markets["BTCUSDT"].sigval)                      # V31 : l'ancien rejeu de la note de confluence n'est plus calcule
+    def test_without_real_data_the_page_says_why_there_is_no_idea(self):
         s = self.svc.signals("BTCUSDT")
-        self.assertEqual([r["state"] for r in s["table"]], [flowstrat.skey(st) for st in flowstrat.ORDER])
-        self.assertEqual(sum(1 for r in s["table"] if r["side"]), 4)              # intérêt ouvert en hausse : 4 réactions ; en baisse : rien
-        self.assertEqual(set(s["status"]), {"1d", "4h", "1h"})                       # V32 : divergences sur trois unités de temps seulement
-
-    def test_signals_payload_shape_and_plain_text(self):
-        s = self.svc.signals("BTCUSDT")
-        self.assertTrue(s["ready"])
-        self.assertTrue(s["warm"])
-        self.assertTrue(s["ideas"], "le scenario simule doit produire au moins une idee")
-        json.dumps(s)                                              # tout est serialisable
-        for k in ("ideas", "rejected", "minScore", "maxWeek", "status", "tfs", "validated", "recent", "table", "price"):
-            self.assertIn(k, s)
-        i = s["ideas"][0]
-        for k in ("side", "kind", "score", "grade", "comps", "entry", "stop", "tp1", "rr1", "desc", "key", "eligible", "hold", "warn", "probs", "st", "state", "tf"):
-            self.assertIn(k, i)
-        self.assertEqual(sum(c["max"] for c in i["comps"]), 100)
-        self.assertEqual(i["entryType"], "marché")
-        self.assertGreaterEqual(i["rr1"], 1.0 - 1e-9)                              # objectif : sortie mesurée pour cette unité de temps
-        self.assertGreaterEqual(abs(i["entry"] - i["stop"]), i["atr"] - 1e-6)     # au moins 1 ATR de la bougie du signal
-        self.assertIn(i["tf"], ("1d", "4h", "1h"))
-        self.assertEqual(i["side"], {1: "long", -1: "short"}[flowstrat.reaction(flowstrat.parse_skey(i["state"]))])
-        text = sg.to_text(i, i["desc"], 1, 3)
-        self.assertIsNone(BANNED.search(text), BANNED.search(text))
-        self.assertTrue(all(len(x) < 3900 for x in sg.split_message(text)))
-        self.assertIn("PRUDENCE", text)                                       # jamais tronque
-        self.assertIn(i["desc"]["headline"], text)
-        if i["side"] == "long":
-            self.assertLess(i["stop"], i["entry"])
-            self.assertLess(i["entry"], i["tp1"])
-        else:
-            self.assertGreater(i["stop"], i["entry"])
+        json.dumps(s)
+        self.assertEqual((s["ready"], s["on"], s["covered"], s["facts"], s["ideas"]), (False, True, False, None, []))
+        self.assertEqual(s["why"], "le radar des idées ne lit que les données réelles")
+        with self.assertRaises(KeyError):
+            self.svc.signals("XXX")
 
     def test_price_pools_sweeps_and_detailed_cvd_are_in_the_state(self):
         st = self.svc.get_state("BTCUSDT", "1h")
@@ -130,8 +71,8 @@ class ServiceSignalsTests(unittest.TestCase):
         self.assertAlmostEqual(lv["wPOC"], w["poc"], places=6)
         day = [k for k in m5 if k.t >= now // 86_400_000 * 86_400_000]
         if len(day) >= 3:                                        # (pas de POC du jour pendant le premier quart d'heure)
-            self.assertAlmostEqual(lv["dPOC"], sessionvp.build(day, 100, fp=m.fp, now=now)["poc"], places=6)
-        pw = sessionvp.build([k for k in m5 if ws - 7 * 86_400_000 <= k.t < ws], 100)
+            self.assertAlmostEqual(lv["dPOC"], sessionvp.build(day, fp=m.fp, now=now, unit=m.tick(), mins=m.minutes)["poc"], places=6)
+        pw = sessionvp.build([k for k in m5 if ws - 7 * 86_400_000 <= k.t < ws], unit=m.tick(), mins=m.minutes)
         pm = m.extra_profile("PM")
         self.assertEqual(pm["source"], "5 min")
         for name, p in (("pw", pw), ("pm", pm), ("py", m.extra_profile("PY"))):
@@ -173,45 +114,6 @@ class ServiceSignalsTests(unittest.TestCase):
         self.assertEqual([a["t"] for a in sw["anchors"]], sorted((a["t"] for a in sw["anchors"]), reverse=True))
         with self.assertRaises(KeyError):
             self.svc.strategy("XXX")
-
-    def test_only_timeframes_the_measure_keeps_can_send(self):
-        s = self.svc.signals("BTCUSDT")
-        self.assertEqual([k for k, v in s["status"].items() if v["send"]], ["1d"])   # rapport livré : journalier prometteur, 4 heures et 1 heure non
-        for i in s["ideas"]:
-            self.assertEqual(i["eligible"], i["tf"] == "1d")
-            if not i["eligible"]:
-                self.assertTrue(any("non validé" in g for g in i["gates"]))
-
-    def test_trade_cycle_sends_an_eligible_idea_and_follows_it(self):
-        notifier = Fake()
-        self.app.desk = TradeDesk(self.app.cfg, notifier)
-        self.app.desk.dir = __import__("pathlib").Path(self.tmp.name) / "desk_test"          # journal isole
-        self.app.desk.file = self.app.desk.dir / "trades.json"
-        self.app.desk.trades = []
-        self.svc._sig_cache.clear()
-        with mock.patch.object(service_mod.flowstrat, "tf_status", lambda rep, tf: {"tf": tf, "level": "validé", "send": True, "exit": "marché|3R", "text": "validé (test)"}):
-            self.app.trade_cycle(self.svc, ["BTCUSDT"])
-        self.svc._sig_cache.clear()
-        self.assertEqual(len(self.app.desk.trades), 1)
-        self.assertIn(len(notifier.sent), (1, 2))                              # une idee longue part en deux messages au plus, sans rien perdre
-        self.assertIn("Idée de trade 1/5", notifier.sent[0])
-        self.assertIn("PRUDENCE", "\n".join(notifier.sent))
-        self.assertTrue(all(len(m) < 4096 for m in notifier.sent))
-        tr = self.app.desk.trades[0]
-        self.assertIn(tr["status"], ("pending", "active"))
-        self.assertLess(self.svc.recent_m5("BTCUSDT", NOW - 3_600_000)[0][0], NOW)
-        m5 = self.svc.recent_m5("BTCUSDT", tr["created"])
-        self.assertTrue(all(len(c) == 4 for c in m5))
-        pub = self.app.desk.public(NOW)
-        self.assertEqual(pub["week"]["sent"], 1)
-        self.app.desk.trades = []
-
-    def test_disabled_signals_return_not_ready(self):
-        self.svc.cfg.signal_on = False
-        try:
-            self.assertFalse(self.svc.signals("BTCUSDT")["ready"])
-        finally:
-            self.svc.cfg.signal_on = True
 
     def test_new_anchored_vwaps_are_levels_with_anchor_and_group(self):
         st = self.svc.get_state("BTCUSDT", "1h")

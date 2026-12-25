@@ -334,14 +334,15 @@ var Opt = (() => {                                                       // rech
     if (!force && k === 'chance' && el.contains(document.activeElement)) return;                                                                                       // on est en train d'écrire un prix
     let h; try { h = fn(); } catch (e) { LT.showErr(e, 'page Options'); h = V.card({body: V.empty('Cette partie a rencontré une erreur', e.message)}); }
     const id = h.replace(/data-vz="\d+"/g, '') + (/data-vz=/.test(h) ? stamp : ''); if (sig[k] === id && !force) return;
-    sig[k] = id; el.innerHTML = h; V.paint(el);
+    sig[k] = id; V.swap(el, h, force);
   }
   function render(force) {
     if (!box || !on) return;
-    if (shown !== tab) { box.innerHTML = `<div data-part="head"></div><div data-part="note"></div><div class="gr">${PARTS[tab].map(([c, k]) => `<div class="${c}" data-part="${k}"></div>`).join('')}</div>`; Object.keys(sig).forEach(k => delete sig[k]); shown = tab; }
+    const neu = shown !== tab;
+    if (neu) { box.innerHTML = `<div data-part="head"></div><div data-part="note"></div><div class="gr">${PARTS[tab].map(([c, k]) => `<div class="${c}" data-part="${k}"></div>`).join('')}</div>`; Object.keys(sig).forEach(k => delete sig[k]); shown = tab; }
     const d = cur(); stamp = key() + (d ? d._at : '') + sel;
     put('head', head, force); put('note', note, force);
-    const tb = box.querySelector('.tabs'), cu = tb && tb.querySelector('.on'); if (cu && tb.scrollWidth > tb.clientWidth) tb.scrollLeft = cu.offsetLeft - (tb.clientWidth - cu.offsetWidth) / 2;
+    const tb = (neu || force) && box.querySelector('.tabs'), cu = tb && tb.querySelector('.on'); if (cu && tb.scrollWidth > tb.clientWidth) tb.scrollLeft = cu.offsetLeft - (tb.clientWidth - cu.offsetWidth) / 2;
     PARTS[tab].forEach(([, k, fn]) => put(k, fn, force));
   }
   async function pull() {

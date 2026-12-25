@@ -8,6 +8,8 @@ import urllib.error
 import urllib.request
 import uuid
 
+from engine.signals import clip
+
 LAST = {}                    # dernier envoi Telegram : {"ok", "t", "detail", "chat", "bot", "help"} (affiche dans le badge et le diagnostic)
 _lock = threading.Lock()
 
@@ -105,8 +107,8 @@ class TelegramNotifier:
         """V69 : une image et sa legende (1 024 caracteres au plus), en « multipart » ecrit a la main : la bibliotheque standard suffit."""
         edge = "liq" + uuid.uuid4().hex
         field = lambda name, v: f'--{edge}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{v}\r\n'.encode("utf-8")
-        head = f'--{edge}\r\nContent-Disposition: form-data; name="photo"; filename="bilan.png"\r\nContent-Type: image/png\r\n\r\n'.encode("utf-8")
-        body = field("chat_id", self.chat_id) + field("caption", caption[:1024]) + head + png + f"\r\n--{edge}--\r\n".encode("utf-8")
+        head = f'--{edge}\r\nContent-Disposition: form-data; name="photo"; filename="image.png"\r\nContent-Type: image/png\r\n\r\n'.encode("utf-8")
+        body = field("chat_id", self.chat_id) + field("caption", clip(caption)) + head + png + f"\r\n--{edge}--\r\n".encode("utf-8")
         ok, res = self.call("sendPhoto", (body, f"multipart/form-data; boundary={edge}"))
         detail = "envoye" if ok else res
         _remember(ok, detail, self.chat_id, self.token)

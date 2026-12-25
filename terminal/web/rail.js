@@ -3,8 +3,8 @@
 // Il remplace les huit anciens onglets de texte (Lecture, Niveaux, Ma stratégie, Contexte, Stats, Liquidité, VP, Alertes).
 var Rail = (() => {                                                      // rechargeable (voir app.js, loadMissing)
   'use strict';
-  let LT = null, box = null, cur = null, html = '', levTab = 'zones', levAll = false, lastPrice = 0, open = null;
-  const {esc, ok, num, sgn, pct, pc, usd, icon, day, until, tag, help, C} = VIZ;
+  let LT = null, box = null, cur = null, html = '', levTab = 'zones', levAll = false;
+  const {esc, ok, num, sgn, pct, pc, icon, day, help, C} = VIZ;
   const st = () => LT.st, base = s => String(s || '').replace('USDT', '');
   const OPEN = ['pending', 'active', 'tp1'];
   const price = () => { const d = st().data; return d ? LT.livePrice(d) : null; };
@@ -104,10 +104,19 @@ var Rail = (() => {                                                      // rech
     const nm = kind === 'pool' ? (long ? 'acheteurs liquidés ici' : 'vendeurs liquidés ici') : esc(q.src || (long ? 'stops sous un plus bas' : 'stops au-dessus d\'un plus haut'));
     return `<div class="lv${sel ? ' sel' : ''}" data-${kind}="${i}"><span class="p">${LT.fmtP(q.price)}</span><span class="n"><span>${kind === 'pool' ? nm : SRC[q.src] || nm}</span><u title="Importance ${num(s)} sur 100"><i style="width:${Math.min(100, s).toFixed(0)}%;background:${long ? C.dn : C.up}"></i></u></span><span class="d">${pct((q.price / p - 1) * 100, 1)}</span></div>`;
   }
+  // V72 : où est le prix face à chaque VWAP, avec les étoiles : du plus haut au plus bas, le prix au milieu
+  function vwaps(p) {
+    const R = Vwaps.rows().sort((a, b) => b.v - a.v); if (!R.length) return VIZ.load('Lecture des VWAP…');
+    const big = R.filter(r => r.stars >= 2), up = big.filter(r => p > r.v).length, says = r => { const over = p > r.v, w = over ? 'au-dessus' : 'en dessous'; return r.days == null ? w : r.above !== over || r.days === 0 ? `passé ${over ? 'au-dessus' : 'dessous'} aujourd'hui` : `${w} depuis ${r.days} j`; };
+    const row = r => `<div class="lv vw" title="Départ : ${esc(Vwaps.day(r.anchor))}"><span class="p">${LT.fmtP(r.v)}</span><span class="n"><span><i class="vwc" style="background:${Vwaps.color(r.key)}"></i>${esc(r.short)}</span><small>${says(r)}</small></span><span class="d">${pct((r.v / p - 1) * 100, 1)}${Vwaps.stars(r.stars)}</span></div>`;
+    return `<p class="small" data-help="${esc(Vwaps.HELP)}">${big.length ? `Le prix est <b class="${up * 2 > big.length ? 'up' : up * 2 < big.length ? 'dn' : ''}">au-dessus de ${up} VWAP sur ${big.length}</b> parmi celles qui comptent (★★ et plus).` : 'Aucune VWAP importante en ce moment.'}</p>` +
+      R.filter(r => r.v >= p).map(row).join('') + `<div class="lvp">${LT.fmtP(p)}<span>prix</span></div>` + R.filter(r => r.v < p).map(row).join('') + `<p class="small muted">${esc(Vwaps.RULE)}</p>`;
+  }
   function levels() {
     const S = st(), d = S.data, p = price();
     if (!d || p == null) return head('Niveaux') + VIZ.load('Lecture des niveaux…');
-    const TABS = [['zones', 'Zones'], ['pools', 'Liquidations'], ['ppools', 'Stops']], n = levAll ? 60 : 5;
+    const TABS = [['zones', 'Zones'], ['pools', 'Liquidations'], ['ppools', 'Stops'], ['vwap', 'VWAP']], n = levAll ? 60 : 5;
+    if (levTab === 'vwap') return head('Niveaux') + VIZ.pick('Type de niveaux', TABS, levTab, 'lev') + vwaps(p);                // V72
     let up = [], dn = [], inn = [], row, txt;
     if (levTab === 'zones') {
       const z = LT.byId(d.zones), get = a => a.map(i => z[i]).filter(Boolean); up = get(d.ladder.above); dn = get(d.ladder.below); inn = get(d.ladder.inside); row = q => zoneRow(q, d, p);
@@ -115,7 +124,7 @@ var Rail = (() => {                                                      // rech
     } else {
       const src = levTab === 'pools' ? d.liquidity.pools : d.liquidity.pricePools || [], kind = levTab === 'pools' ? 'pool' : 'ppool';
       const L = src.map((q, i) => ({q, i})).filter(x => levTab === 'pools' || !passed(x.q, p)).sort((a, b) => b.q.price - a.q.price); up = L.filter(x => x.q.price >= p); dn = L.filter(x => x.q.price < p); row = x => poolRow(x.q, x.i, p, kind);
-      txt = levTab === 'pools' ? 'Prix où des positions à levier seraient fermées de force (estimation). Le prix y va souvent chercher de la liquidité.' : 'Plus hauts et plus bas visibles de tous : beaucoup de stops sont posés juste derrière.';
+      txt = levTab === 'pools' ? 'Prix où des positions à levier seraient fermées de force (estimation). Des repères : rien ne montre que le prix y soit attiré.' : 'Plus hauts et plus bas visibles de tous : beaucoup de stops sont posés juste derrière. Le prix n\'y est pas attiré (mesuré sur 12 ans de Bitcoin).';
     }
     const more = up.length > n || dn.length > n;
     return head('Niveaux') + VIZ.pick('Type de niveaux', TABS, levTab, 'lev') + `<p class="small muted">${txt}</p>` +
@@ -127,10 +136,11 @@ var Rail = (() => {                                                      // rech
   function ideas() {
     const S = st(), D = S.sig && S.sig.desk;
     if (!D) return head('Idées de trade') + VIZ.load('Lecture des idées…');
-    const T = (D.trades || []).filter(t => t.mode !== 'alerte'), live = T.filter(t => OPEN.includes(t.status)), done = T.filter(t => t.status === 'closed' && t.result && t.result !== 'expired').slice(0, 4), w = D.week || {};
-    return head('Idées de trade', ok(w.sent) ? `<span class="tg">${w.sent} sur ${w.cap} cette semaine</span>` : '') +
+    const T = (D.trades || []).filter(t => t.mode !== 'alerte'), live = T.filter(t => OPEN.includes(t.status)), done = T.filter(t => t.status === 'closed' && t.result && t.result !== 'expired').slice(0, 4), p = D.pace || {}, W = (S.sig.radar || {}).waves || {}, wv = k => W[k] ? (W[k].n >= W[k].need ? `vague : ${W[k].n}` : `${W[k].n} sur ${W[k].need}`) : '–';
+    return head('Idées de trade', ok(p.sent) ? `<span class="tg">${p.sent} en 30 jours</span>` : '') +
       (live.length ? live.map(t => VIZ.trade(t, pxOf(t.symbol), {fmtP: LT.fmtP, buttons: `<button type="button" data-plan="${esc(t.id)}">${icon(shown(t) ? 'eye' : 'eyeoff', 15)}${t.symbol === S.symbol ? (shown(t) ? 'Dessinée' : 'Dessiner') : 'Voir ' + esc(base(t.symbol))}</button>`})).join('')
-        : none('Aucune idée en cours', 'La prochaine part quand une divergence se confirme en journalier.')) +
+        : none('Aucune idée en cours', 'Une idée part quand au moins 5 cryptos donnent le même signal en 3 jours. Tu la reçois sur Telegram, même si elle est née terminal éteint.')) +
+      (S.sig.radar ? `<h4>Radar : cryptos qui signalent</h4><div class="kv"><span>${VIZ.tag('Vente', 'dn')}</span><b>${wv('acheteurs')}</b></div><div class="kv"><span>${VIZ.tag('Achat', 'up')}</span><b>${wv('cassure')}</b></div>` : '') +
       (done.length ? `<h4>Dernières terminées</h4>${done.map(t => { const r = VIZ.resultOf(t); return `<div class="kv"><span>${t.side === 'long' ? 'Achat' : 'Vente'} ${esc(base(t.symbol))} <small>${day(t.created)}</small></span><b class="${r.tone}">${esc(r.word)}</b><em class="${r.tone}">${ok(r.pct) ? pct(r.pct) : ''}</em></div>`; }).join('')}` : '') +
       `<a class="wide" href="#/ideas">Tout le journal et les résultats</a>`;
   }
@@ -159,7 +169,7 @@ var Rail = (() => {                                                      // rech
     let h;
     try { h = PANELS[cur](); } catch (e) { LT.showErr(e, 'panneau ' + cur); h = head('Panneau') + none('Ce panneau a rencontré une erreur', 'Le reste du terminal continue.'); }
     if (h === html && !force) return;
-    html = h; box.innerHTML = `<div class="rp" data-rp="${cur}">${h}</div>`; VIZ.paint(box);
+    html = h; VIZ.swap(box, `<div class="rp" data-rp="${cur}">${h}</div>`, force);
   }
   function badges() {
     const S = st(), live = ((S.sig && S.sig.desk && S.sig.desk.trades) || []).filter(t => t.mode !== 'alerte' && OPEN.includes(t.status)).length;
@@ -186,9 +196,9 @@ var Rail = (() => {                                                      // rech
   }
   const show = name => { cur = PANELS[name] ? name : 'market'; html = ''; paint(true); badges(); document.getElementById('side').scrollTop = 0; };
   const hide = () => { cur = null; if (LT) badges(); };
-  return {init, show, hide, paint, plain,
+  return {init, show, hide, paint, plain, _: {vwaps, set: o => { LT = o.LT; }},
     onData: () => { if (cur === 'market' || cur === 'levels') paint(); }, onAnalysis: () => { badges(); if (cur === 'market' || cur === 'agenda') paint(); }, onSignals: () => { badges(); if (cur === 'ideas') paint(); },
     onSelect: sel => { if (cur === 'market' || cur === 'levels') { if (sel && cur === 'levels') levTab = sel.type === 'pool' ? 'pools' : sel.type === 'ppool' ? 'ppools' : 'zones'; paint(true); } },
-    onPrice: p => { lastPrice = p; const b = box && cur === 'market' && box.querySelector('[data-big]'); if (b) { const t = LT.fmtP(p); if (b.textContent !== t) b.textContent = t; } },
+    onPrice: p => { const b = box && cur === 'market' && box.querySelector('[data-big]'); if (b) { const t = LT.fmtP(p); if (b.textContent !== t) b.textContent = t; } },
     tick: () => { if (cur && st().page === 'desk') { if (cur !== 'objects') paint(); } badges(); }};
 })();

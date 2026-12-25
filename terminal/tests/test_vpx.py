@@ -75,7 +75,7 @@ class BuildTests(unittest.TestCase):
         self.assertAlmostEqual(p["poc"], 100.0, delta=0.8)
         self.assertLess(p["val"], p["poc"])
         self.assertGreater(p["vah"], p["poc"])
-        va = sum(v for lo, hi, v in p["rows"] if p["val"] - 0.2 <= (lo + hi) / 2 <= p["vah"] + 0.2)
+        va = sum(v for lo, v, _ in p["rows"] if p["val"] <= lo + p["step"] / 2 <= p["vah"])
         self.assertGreater(va / p["volume"], 0.6)                                   # la zone de valeur contient ~70 % du volume
         self.assertEqual(p["bars"], 240)
         self.assertAlmostEqual(p["volume"], sum(k.v for k in cs), places=3)
@@ -127,7 +127,7 @@ class VwapSeriesTests(unittest.TestCase):
         for i in first:                                                            # V70 : la premiere bougie du jour a deja sa valeur
             self.assertAlmostEqual(dv[i], self.brute_day_vwap(h1, base + i), places=9)
         self.assertTrue(all(sd >= 0 for sd in s["sd"]["D"] if sd is not None))
-        self.assertEqual(set(s["vwap"]), {"D", "W", "M", "Y"})
+        self.assertEqual(set(s["vwap"]), {"D", "W", "M", "Q", "Y"})
 
     def test_periods_not_longer_than_a_bar_are_skipped_and_coarse_tf_samples_the_bar_end(self):
         h1 = self.h1()

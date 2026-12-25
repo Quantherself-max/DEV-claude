@@ -24,6 +24,28 @@ def _count(r, got: int, useful: int) -> None:
         u[2] += useful
 
 
+def together(jobs) -> None:
+    """V72 : lance ces lectures en meme temps et attend la derniere. La premiere erreur, dans l'ordre donne, est rendue a l'appelant (comme si elles s'etaient
+    suivies). Fils « demon » : une reponse qui traine n'empeche jamais le terminal de se fermer."""
+    errs = [None] * len(jobs)
+
+    def run(i):
+        try:
+            jobs[i]()
+        except Exception as e:
+            errs[i] = e
+    others = [threading.Thread(target=run, args=(i,), name="lecture", daemon=True) for i in range(1, len(jobs))]
+    for t in others:
+        t.start()
+    if jobs:
+        run(0)
+    for t in others:
+        t.join()
+    for e in errs:
+        if e is not None:
+            raise e
+
+
 def body(r, limit: int | None = None) -> bytes:
     """Contenu d'une réponse de urllib, décompressé s'il le faut ; `limit` : octets utiles au plus. Une réponse coupée en route lève
     ConnectionError, comme une connexion perdue : l'appelant réessaie."""

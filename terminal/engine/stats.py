@@ -18,6 +18,7 @@ import random
 from bisect import bisect_left
 from collections import deque
 
+from . import calme
 from .periods import NakedPocs, PeriodTracker
 
 Z90 = 1.645
@@ -168,6 +169,8 @@ def reaction_stats(candles, horizon: int = 24, kb: float = 1.0, kx: float = 1.0,
     events = 0
     n = len(candles)
     for i in range(n - 1):
+        if not i & 127:
+            calme.souffle()                                         # V72 : la page passe devant
         k = candles[i]
         prev_d, prev_w = tr["D"].prev, tr["W"].prev
         for t in tr.values():
@@ -284,6 +287,8 @@ def reach_table(candles, atrs=None, hours=REACH_HOURS, dists=REACH_DISTS, warmup
         dn = [0] * len(dists)
         n = 0
         for i in range(warmup, len(candles)):
+            if not i & 4095:
+                calme.souffle()
             if fmax[i] is None or not atrs[i]:
                 continue
             a, c = atrs[i], candles[i].c

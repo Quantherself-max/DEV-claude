@@ -17,9 +17,8 @@ import math
 
 from array import array
 
-from . import vp
 from .footprint import Footprint
-from .sessionvp import levels_of, nice_step, nodes, shape, value_area
+from .sessionvp import FINE, levels_of, nice_step, read, row_step, short, value_area
 from .vp import VP_GRID
 
 DAY = 86_400_000
@@ -312,36 +311,32 @@ def log_rows(s: Sum, g: int):
 def out_rows(lows, vol, buy, known):
     """Lignes envoyées au graphique : [prix bas, volume, volume acheteur ou None]. Quand le sens n'est connu que pour une partie du volume de la
     ligne (années d'avant 2020), la part des acheteurs connue est appliquée à toute la ligne ; sous un quart du volume, elle n'est pas montrée."""
-    return [[lo, v, (b / k * v if k > 0.25 * v and k > 0 else None)] for lo, v, b, k in zip(lows, vol, buy, known)]
+    return [[lo, short(v), short(b / k * v if k > 0.25 * v and k > 0 else None)] for lo, v, b, k in zip(lows, vol, buy, known)]
 
 
-def profile(s: Sum, target_rows: int, by_price: bool = False):
+def profile(s: Sum, target_rows: int = FINE, by_price: bool = False, unit: float | None = None):
     """Profil d'une somme de jours, dans le format des profils de séance (engine/sessionvp.build) : lignes en dollars, POC, zone de valeur,
-    nœuds de volume, forme, delta."""
+    nœuds de volume, forme, delta. V72 : lignes fines, mais jamais plus que les cases de la grille ; `unit` : pas de cotation."""
     if s is None or s.total <= 0:
         return None
     lo, hi = span(s)
-    step = nice_step(max(hi - lo, 1e-9) / max(4, target_rows))
+    step = row_step(hi - lo, min(target_rows, (hi - lo) / (hi * STEP)), unit)
     k0, vol, buy, known = linear_rows(s, step, by_price)
     tot = sum(vol)
-    poc = max(range(len(vol)), key=vol.__getitem__)
-    up, dn = value_area(vol, poc)
-    hvn, lvn = nodes(vol, k0, step, poc)
     has = sum(known) > 0.25 * tot
     share = sum(buy) / sum(known) if has else None
-    return {"step": step, "rows": out_rows([round((k0 + j) * step, 10) for j in range(len(vol))], vol, buy, known), "poc": (k0 + poc + 0.5) * step,
-            "vah": (k0 + up + 1) * step, "val": (k0 + dn) * step, "high": hi, "low": lo, "volume": tot, "buyShare": share,
-            "delta": (2 * share - 1) * tot if has else None, "marks": [], "hvn": hvn, "lvn": lvn, "shape": shape(vol, poc), "days": s.days}
+    return {"step": step, "rows": out_rows([round((k0 + j) * step, 10) for j in range(len(vol))], vol, buy, known), **read(vol, k0, step),
+            "high": hi, "low": lo, "volume": tot, "buyShare": share, "delta": (2 * share - 1) * tot if has else None, "marks": [], "days": s.days}
 
 
-def window_profile(s: Sum, rows_cap: int = 100, hvn_n: int = 2, bars: int | None = None):
+def window_profile(s: Sum, hvn_n: int = 2, bars: int | None = None, unit: float | None = None):
     """Même somme dans le format des profils choisis (engine/vpx.build), avec les mêmes lignes en dollars. Sert aux fenêtres qui commencent avant les
-    bougies d'une heure gardées en mémoire. `bars` : nombre de bougies dont dépend le nombre de lignes (par défaut une par heure)."""
+    bougies d'une heure gardées en mémoire. `bars` : nombre de bougies annoncé (par défaut une par heure)."""
     if s is None or s.total <= 0:
         return None
     bars = bars or s.days * 24
-    r = profile(s, min(vp.auto_rows(bars), rows_cap))
-    return {**levels_of(r, hvn_n), "rows": [[x[0], x[0] + r["step"], x[1]] for x in r["rows"]], "step": r["step"], "bars": bars, "volume": r["volume"],
+    r = profile(s, unit=unit)
+    return {**levels_of(r, hvn_n), "pocZone": r["pocZone"], "rows": r["rows"], "step": r["step"], "bars": bars, "volume": r["volume"], "buyShare": r["buyShare"],
             "exact": round(s.exact / s.total, 4)}
 
 

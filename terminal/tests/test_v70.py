@@ -119,6 +119,26 @@ def hand_rows(trades, step):
     return out
 
 
+def hand_levels(r: dict, step: float) -> dict:
+    """V72 : POC et zone de valeur refaits bêtement, sans rien reprendre au moteur : la tranche de 4 % de la hauteur où il s'est échangé le plus (son
+    milieu est le POC), puis 70 % du volume en avançant du côté où la tranche voisine pèse le plus. r : {ligne : volume}."""
+    lo, hi = min(r), max(r)
+    m = max(1, int(0.04 * (hi - lo + 1) + 0.5))
+    v = lambda a, b: sum(r.get(i, 0.0) for i in range(a, b))
+    w = {a: v(a, a + m) for a in range(lo, hi - m + 2)}
+    a = min(x for x in w if w[x] >= max(w.values()) - 1e-9 * sum(r.values()))
+    b, need = a + m, 0.7 * sum(r.values())
+    poc, got, up, dn = (a + b) / 2, w[a], b, a
+    while got < need:
+        x, y = (v(up, up + m) if up <= hi else -1), (v(dn - m, dn) if dn > lo else -1)
+        one = r.get(up, 0.0) if x >= y else r.get(dn - 1, 0.0)
+        f = (need - got) / one if one > need - got else 1
+        up, dn, got = (up + f, dn, got + one) if x >= y else (up, dn - f, got + one)
+        if f < 1:
+            break
+    return {"poc": poc * step, "vah": up * step, "val": dn * step}
+
+
 def old_days(first, n, price=300.0, vol=1_000.0, busy=()):
     """n jours inventés d'une bourse plus ancienne (Bitstamp) autour de `price`. busy : jours deux fois plus actifs."""
     out = []
@@ -634,7 +654,12 @@ class PeriodsTest(unittest.TestCase):
 
     def hand(self, a, b, step):
         r = hand_rows(self.w.trades(a, b), step)
-        return (max(r, key=r.get) + 0.5) * step, sum(r.values())
+        return hand_levels(r, step), sum(r.values())
+
+    def same(self, p, hand, msg=None):
+        """V72 : POC, haut et bas de la zone de valeur, au centième de ligne près."""
+        for k in ("poc", "vah", "val"):
+            self.assertAlmostEqual(p[k], hand[k], delta=0.01 * p["step"], msg=(msg, k))
 
     def test_the_lines_are_the_drawn_profile(self):
         """POC du jour, de la semaine, du mois et de l'année, en cours et précédents : trait = profil dessiné, au centime."""
@@ -652,20 +677,21 @@ class PeriodsTest(unittest.TestCase):
         d0 = self.today * DAY
         for kind, a in (("D", d0), ("W", ms(2026, 3, 9)), ("M", ms(2026, 3, 1))):
             p = self.m.session_profile(kind)
-            poc, v = self.hand(a, self.now, p["step"])
-            self.assertAlmostEqual(p["poc"], poc, places=6, msg=kind)
+            at, v = self.hand(a, self.now, p["step"])
+            self.same(p, at, kind)
             self.assertAlmostEqual(p["volume"], v, delta=v * 1e-3, msg=kind)
             self.assertEqual(p["start"], a)
         pm = self.m.extra_profile("PM")
-        poc, v = self.hand(ms(2026, 2, 1), ms(2026, 3, 1), pm["step"])
+        at, v = self.hand(ms(2026, 2, 1), ms(2026, 3, 1), pm["step"])
         self.assertAlmostEqual(pm["volume"], v, delta=v * 1e-3)
-        self.assertAlmostEqual(pm["poc"], poc, delta=pm["step"])                              # février n'est exact qu'en partie : au pire la ligne voisine
+        for k in ("poc", "vah", "val"):
+            self.assertAlmostEqual(pm[k], at[k], delta=0.01 * (pm["high"] - pm["low"]), msg=k)      # février n'est exact qu'en partie : à 1 % de sa hauteur près
 
     def test_previous_day_and_virgin_pocs(self):
         """La veille et l'avant-veille : le POC « vierge » d'un jour est le POC de ce jour-là, sur les mêmes lignes."""
         ref = self.m._bars_profile((self.today - 1) * DAY, self.today * DAY)
-        poc, v = self.hand((self.today - 1) * DAY, self.today * DAY, ref["step"])
-        self.assertAlmostEqual(ref["poc"], poc, places=6)
+        at, v = self.hand((self.today - 1) * DAY, self.today * DAY, ref["step"])
+        self.same(ref, at)
         self.assertAlmostEqual(self.m.period_poc((self.today - 1) * DAY, self.today * DAY)[0], ref["poc"], places=6)
         self.assertTrue(self.m.period_poc((self.today - 1) * DAY, self.today * DAY)[1])
         self.assertIsNone(self.m.period_poc(self.today * DAY, (self.today + 1) * DAY))         # aujourd'hui n'est pas fini
@@ -772,11 +798,15 @@ class PeriodsTest(unittest.TestCase):
         for days in (3, 60):                                                                   # au pas fin (jusqu'à 45 jours) et au-delà
             a = self.now - days * DAY
             p = vpx.build(self.h1, a, self.now)
-            hs = {round(r[1] - r[0], 6) for r in p["rows"]}
+            hs = {round(b[0] - a[0], 6) for a, b in zip(p["rows"], p["rows"][1:])}
             self.assertEqual(hs, {p["step"]})
             self.assertEqual(p["step"], sessionvp.nice_step(p["step"]))
-            self.assertAlmostEqual(p["poc"] / p["step"] % 1, 0.5, places=6)
-            self.assertAlmostEqual(sum(r[2] for r in p["rows"]), p["volume"], delta=1e-3 * p["volume"])
+            z = p["pocZone"]                                                                   # V72 : le POC est le milieu de la zone la plus échangée, haute de 4 % du profil
+            self.assertAlmostEqual(p["poc"], sum(z) / 2, places=6)
+            self.assertAlmostEqual((z[1] - z[0]) / p["step"], 0.04 * len(p["rows"]), delta=0.51)
+            inside = lambda a, b: sum(r[1] for r in p["rows"] if a - 1e-6 <= r[0] and r[0] + p["step"] <= b + 1e-6)
+            self.assertTrue(all(inside(*z) >= inside(r[0], r[0] + z[1] - z[0]) * (1 - 1e-6) for r in p["rows"]))
+            self.assertAlmostEqual(sum(r[1] for r in p["rows"]), p["volume"], delta=1e-3 * p["volume"])
         p = {"step": 1.0, "poc": 5.5, "vah": 8, "val": 2, "hvn": [[5, 6, 1], [1, 3, 1], [8, 9, 1]], "rows": [[i, v, None] for i, v in enumerate([1, 4, 7, 1, 2, 9, 3, 2, 5, 1])]}
         self.assertEqual(sessionvp.levels_of(p, 2), {"poc": 5.5, "vah": 8, "val": 2, "hvn": [2.5, 8.5]})     # pas celui du POC, le plus gros d'abord
         self.assertIsNone(sessionvp.levels_of(None))

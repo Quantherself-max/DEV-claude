@@ -105,6 +105,7 @@ def supervise(argv: list) -> int:
     s'arrete en erreur, la version precedente est remise en place puis relancee."""
     from updater import RESTART_CODE, Updater
     env = dict(os.environ)
+    env.setdefault("MALLOC_ARENA_MAX", "1")                          # V72 : Linux (serveur, Raspberry Pi) : une seule réserve de mémoire, 100 Mo de moins ; sans effet sous Windows et Mac
     while True:
         t0 = time.time()
         p = subprocess.Popen([sys.executable, str(HERE / "run.py"), "--child", *argv], env=env)
@@ -193,6 +194,7 @@ def main() -> int:
     app.start_background()
     app.start_code_watch()                                           # nouvelle version copiee dans le dossier : redemarrage (ou bandeau)
     threading.Thread(target=app.refresh_loop, daemon=True).start()
+    threading.Thread(target=app.ideas_loop, name="idees", daemon=True).start()     # V72 : les idées partent sans attendre la fin des gros calculs
     if a.child:
         app.start_updates()                                          # verification des nouvelles versions (Reglages -> Mises a jour)
     if not a.no_browser:

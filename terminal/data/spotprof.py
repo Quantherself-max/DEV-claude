@@ -18,8 +18,7 @@ from engine import sessionvp, spotvp, vpx
 from .store import REREAD
 
 M5, H1, DAY = 300_000, 3_600_000, 86_400_000
-KINDS = {"D": ("day", 0, 100), "W": ("week", 0, 100), "M": ("month", 0, 100), "Q": ("quarter", 0, 150), "PM": ("month", 1, 120),
-         "Y": ("year", 0, 200), "PY": ("year", 1, 200)}
+KINDS = {"D": ("day", 0), "W": ("week", 0), "M": ("month", 0), "Q": ("quarter", 0), "PM": ("month", 1), "Y": ("year", 0), "PY": ("year", 1)}
 LABELS = {"D": "jour (depuis 00 h UTC)", "W": "semaine (depuis lundi 00 h UTC)", "M": "mois en cours", "Q": "trimestre en cours",
           "PM": "mois précédent", "Y": "année en cours", "PY": "année précédente"}
 M5_DAYS = 35
@@ -108,13 +107,12 @@ class SpotProfiles:
 
     # ---------- profils ----------
     def _bounds(self, kind: str, now: int):
-        per, back, rows = KINDS[kind]
-        s, e = vpx.period_bounds(per, back, now)
-        return s, min(e, now + M5), rows
+        s, e = vpx.period_bounds(*KINDS[kind], now)
+        return s, min(e, now + M5)
 
     def profile(self, kind: str, now: int | None = None):
         now = self.now_ms() if now is None else now
-        s, e, rows_n = self._bounds(kind, now)
+        s, e = self._bounds(kind, now)
         label = LABELS[kind]
         with self.lock:
             m5, h1 = self.m5, self.h1
@@ -138,7 +136,7 @@ class SpotProfiles:
         if len(self.memo) > 24:                                  # périodes passées : leur cumul ne sert plus
             self.memo.clear()
         memo = self.memo.setdefault((kind, s, bool(use_m5)), {})      # cumul des bougies fermées gardé d'un appel à l'autre
-        res = sessionvp.build(bars, target_rows=rows_n, developing=kind in ("D", "W", "M"), fp=fp, span=M5 if use_m5 else H1, now=now,
+        res = sessionvp.build(bars, developing=kind in ("D", "W", "M"), fp=fp, span=M5 if use_m5 else H1, now=now,
                               memo=memo, memo_sig=sig)
         if res is not None:
             res.update(kind=kind, label=label + " · comptant Binance", start=s, end=min(e, now), source="5 min" if use_m5 else "1 h", market="spot")
@@ -160,7 +158,7 @@ class SpotProfiles:
             bars = src[_bi(src, s):_bi(src, e)]
             if len(bars) < 3:
                 continue
-            r = sessionvp.build(bars, target_rows=100, developing=False, fp=fp, span=span, now=now)
+            r = sessionvp.build(bars, developing=False, fp=fp, span=span, now=now)
             if r and r.get("poc") is not None:
                 out.append({"poc": r["poc"], "t_start": s, "t_end": e, "kind": kind, "back": back})
         return spotvp.naked(out, lambda t: closed[_bi(closed, t):])

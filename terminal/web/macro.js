@@ -12,7 +12,7 @@ var Macro = (() => {                                                     // rech
   const KEY = 'lt.macroTab', WEEK = 6048e5, D = 864e5;
   const SIDE = {'1': 'favorable', '0': 'neutre', '-1': 'défavorable'};
   let LT = null, box = null, on = false, tab = 'sum', per = 'w', an = null, timer = null;
-  const list = {w: null, m: null}, want = {w: '', m: ''}, rep = {w: null, m: null}, err = {w: '', m: ''}, seq = {w: 0, m: 0}, ask = {w: {}, m: {}}, sig = {};
+  const list = {w: null, m: null}, want = {w: '', m: ''}, rep = {w: null, m: null}, err = {w: '', m: ''}, seq = {w: 0, m: 0}, sig = {};
   try { tab = TABS.some(t => t[0] === localStorage.getItem(KEY)) ? localStorage.getItem(KEY) : 'sum'; } catch (e) { tab = 'sum'; }
   const cur = () => rep[per], base = s => String(s || '').replace('USDT', ''), cap = s => (s ? s[0].toUpperCase() + s.slice(1) : ''), low = s => (/^Fed\b/.test(s) ? s : s.charAt(0).toLowerCase() + s.slice(1));
   const tone = (v, z = 0) => (!ok(v) || Math.abs(v) <= z ? '' : v > 0 ? 'up' : 'dn'), clamp = (v, a, b) => Math.max(a, Math.min(b, v)), wait = t => V.card({title: t, body: V.load()});
@@ -290,28 +290,9 @@ var Macro = (() => {                                                     // rech
         (cal.length > 2 ? `<div class="qh">Quand il annonce X % de chances de hausse, combien de fois ça monte</div>` + V.hbars(cal.map(c => ({label: `annonce ${num(c.p * 100, 1)} %`, v: c.freq * 100, mark: c.p * 100, markText: 'annoncé', color: '#33415c', txt: num(c.freq * 100, 0) + ' %'})), {max: 100, cls: 'slim'}) : ''), foot: `${num(h.neff, 0)} périodes de test séparées`});
   }
 
-  // ---------- recherche de Claude (payante, à la demande) ----------
-  function claude() {
-    const r = cur(), A = ask[per], w = per === 'w', c = r && (w ? r.comment : r.banks); if (!r) return '';
-    const KEYS = [['cuts', 'Baisses de la Fed'], ['us10y', 'Taux à 10 ans'], ['recession', 'Récession'], ['crypto', 'Bitcoin']], okUrl = u => /^https?:\/\/[^\s"'<>]+$/.test(u || '');
-    const tb = !w && c && (c.rows || []).length ? `<div class="tw"><table class="tb"><tr><th>Banque</th>${KEYS.map(k => `<th>${k[1]}</th>`).join('')}<th></th></tr>${c.rows.map(x => `<tr><td><b>${esc(x.bank)}</b></td>${KEYS.map(([k]) => `<td>${esc(x[k] || '–')}</td>`).join('')}<td>${okUrl(x.source) ? `<a class="lk" href="${esc(x.source)}" target="_blank" rel="noopener noreferrer">source</a>` : ''}</td></tr>`).join('')}</table></div>` : '';
-    const body = (c ? tb + `<div class="txt">${esc(c.text)}</div><p class="muted small">Écrit ${ago(c.t)} · ${num(c.usd, 2)} $</p>` : `<p class="rd">${w ? 'Claude lit le bilan, cherche l\'actualité de la semaine et l\'explique en quelques lignes.' : 'Claude cherche les prévisions des grandes banques pour ce mois et les compare.'} Utilise ta clé Claude : ${w ? 'quelques centimes' : 'quelques dizaines de centimes'}.</p>`) +
-      `<div class="row"><button type="button" class="pri" data-ask${A.busy ? ' disabled' : ''}>${A.busy ? 'Recherche en cours…' : c ? 'Refaire' : 'Demander à Claude'}</button>${A.busy ? `<span class="muted">${w ? '30 secondes à 2 minutes' : '1 à 3 minutes'}</span>` : A.err ? `<span class="dn">${esc(A.err)}</span>` : ''}</div>`;
-    return `<div class="qmore">${V.more(w ? 'L\'avis de Claude sur la semaine' : 'Les prévisions des grandes banques, par Claude', body, opened.has('claude') || A.busy || !!A.err)}</div>`;
-  }
-  async function askClaude() {                                           // l'état vit ici : une page redessinée ne perd ni l'attente, ni le message d'erreur
-    const k = per, A = ask[k], r = rep[k]; if (A.busy || !r) return;
-    A.busy = true; A.err = ''; opened.add('claude'); put('claude', claude, true);
-    try {
-      const a = await LT.api(k === 'w' ? '/api/macroweek/comment' : '/api/macromonth/research', k === 'w' ? {week: r.week} : {month: r.month});
-      if (!a.ok) A.err = a.answer || 'Pas de réponse.';
-    } catch (e) { A.err = e.message; }
-    A.busy = false; await pull(k); if (on) put('claude', claude, true);
-  }
-
   // ---------- page ----------
   const PARTS = {
-    sum: [['c4', 'wind', wind], ['c8', 'cone', cone], ['c6', 'odds', odds], ['c6', 'scen', scen], ['', 'next', nextEv], ['', 'claude', claude]],
+    sum: [['c4', 'wind', wind], ['c8', 'cone', cone], ['c6', 'odds', odds], ['c6', 'scen', scen], ['', 'next', nextEv]],
     cal: [['c7', 'up', upc], ['c5', 'past', past], ['c6', 'typ', typical], ['c6', 'surp', surp]],
     eco: [['c7', 'fed', fedCard], ['c5', 'quad', quad], ['c4', 'grow', () => comp('growth')], ['c4', 'infl', () => comp('inflation')], ['c4', 'rec', reces], ['c6', 'proj', proj], ['c6', 'stm', statement], ['', 'more', ecoMore]],
     market: [['c4', 'mk', markets], ['c4', 'corr', corr], ['c4', 'fng', fng], ['c4', 'dom', dom], ['c4', 'alts', alts], ['c4', 'after', after]],
@@ -332,15 +313,16 @@ var Macro = (() => {                                                     // rech
     const el = box && box.querySelector(`[data-part="${k}"]`); if (!el || (!force && el.matches(':hover') && el.querySelector('.hv:not([style*="none"])'))) return;     // pas de dessin sous la souris
     let h; try { h = fn(); } catch (e) { LT.showErr(e, 'page Macro'); h = V.card({body: V.empty('Cette partie a rencontré une erreur', e.message)}); }
     const key = h.replace(/data-vz="\d+"/g, '') + (/data-vz=/.test(h) ? stamp : ''); if (sig[k] === key && !force) return;
-    sig[k] = key; el.innerHTML = h; V.paint(el);
+    sig[k] = key; V.swap(el, h, force);
   }
   let shown = '', stamp = '';
   function render(force) {
     if (!box || !on) return;
-    if (shown !== tab) { box.innerHTML = `<div data-part="head"></div><div data-part="note"></div><div class="gr" id="mxGrid">${PARTS[tab].map(([c, k]) => `<div class="${c}" data-part="${k}"></div>`).join('')}</div>`; Object.keys(sig).forEach(k => delete sig[k]); shown = tab; }
+    const neu = shown !== tab;
+    if (neu) { box.innerHTML = `<div data-part="head"></div><div data-part="note"></div><div class="gr" id="mxGrid">${PARTS[tab].map(([c, k]) => `<div class="${c}" data-part="${k}"></div>`).join('')}</div>`; Object.keys(sig).forEach(k => delete sig[k]); shown = tab; }
     const r = cur(); stamp = [per, r && r.built, rep.m && rep.m.built, rep.w && rep.w.built, tab === 'trend' || tab === 'market' ? an && Math.floor(an.t / 6e4) + an.symbol : ''].join('|');
     put('head', head, force); put('note', note, force);
-    const tb = box.querySelector('.tabs'), cu = tb && tb.querySelector('.on'); if (cu && tb.scrollWidth > tb.clientWidth) tb.scrollLeft = cu.offsetLeft - (tb.clientWidth - cu.offsetWidth) / 2;      /* téléphone : l'onglet ouvert reste visible */
+    const tb = (neu || force) && box.querySelector('.tabs'), cu = tb && tb.querySelector('.on'); if (cu && tb.scrollWidth > tb.clientWidth) tb.scrollLeft = cu.offsetLeft - (tb.clientWidth - cu.offsetWidth) / 2;      /* téléphone : l'onglet ouvert reste visible */
     PARTS[tab].forEach(([, k, fn]) => put(k, fn, force));
   }
   async function pull(k) {                                               // la dernière demande gagne : changer de semaine pendant un chargement n'est plus ignoré
@@ -360,7 +342,6 @@ var Macro = (() => {                                                     // rech
       if (q('[data-mtab]')) { choose(q('[data-mtab]').dataset.mtab); window.scrollTo(0, 0); }
       else if (q('[data-per]')) { per = q('[data-per]').dataset.per; if (!rep[per]) pull(per); render(true); }
       else if (q('[data-card]')) LT.showCard(per === 'w' ? 'week' : 'month', want[per]);
-      else if (q('[data-ask]')) askClaude();
     });
     box.addEventListener('change', e => { if (e.target.id === 'mxArch') { want[per] = e.target.value === (list[per] || {}).current ? '' : e.target.value; rep[per] = null; render(true); pull(per); } });
     box.addEventListener('toggle', e => { const d = e.target, k = d.dataset && d.dataset.ev; if (k) { if (d.open) opened.add(k); else opened.delete(k); } }, true);

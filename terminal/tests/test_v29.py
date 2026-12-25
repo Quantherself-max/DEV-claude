@@ -386,7 +386,7 @@ class PageTests(unittest.TestCase):
 
     def test_liquidation_map_element_and_layers(self):
         self.assertIn("liqmap: ['Carte des liquidations'", self.DESK)
-        self.assertIn("heat: {heat: true, liqmap: false, big: true, vol: true, plan: true}", self.DESK)
+        self.assertIn("heat: {heat: true, liqmap: false, walls: true, big: true, vol: true, plan: true}", self.DESK)
         self.assertIn("if (!('liqmap' in w.sets.heat.els)) w.sets.heat.els.liqmap = false;", self.DESK)   # anciens réglages : ajoutée, masquée
         self.assertIn("/api/liqmap?symbol=", self.DESK)
         self.assertIn("if (st.mainOpts.liqmap) this.drawHeatImage(L, h, st.liqMap, both ? 0.45 : 1);", self.PANELS)   # V57 : atténuée sous la heatmap du carnet

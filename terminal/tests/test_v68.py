@@ -1,5 +1,5 @@
-"""V68 : six défauts corrigés. 1) le journal suit exactement la règle mesurée ; 2) une idée en retard part au prix du moment, ou pas du tout ;
-3) une idée n'est comptée qu'une fois reçue sur Telegram, et aucun message ne se perd ; 4) les poches de liquidation se créent en continu, même quand
+"""V68 : six défauts corrigés. 1) le journal suit exactement la règle mesurée (ici celle des divergences, que les fiches d'avant la V72 gardent) ; 2) une idée
+en retard part au prix du moment, ou pas du tout (V72 : test_v72_bureau.py) ; 3) une idée n'est comptée qu'une fois reçue sur Telegram, et aucun message ne se perd ; 4) les poches de liquidation se créent en continu, même quand
 l'intérêt ouvert arrive en retard ; 5) une panne de l'intérêt ouvert ne fige plus les bougies ; 6) la mise à jour n'installe jamais plus ancien."""
 from __future__ import annotations
 import io
@@ -17,14 +17,14 @@ from alerts.notifier import TelegramNotifier
 from alerts.rules import AlertEngine
 from alerts.trades import TradeDesk, plan_end, r_of
 from config import Config
-from data import reports as reports_mod
 from data.simulated import SimulatedSource
 from engine import fine
 from engine import flowstrat as fs
-from engine import signals as sg
 from engine.liqmap import LiqMapKeeper
 from engine.liquidity import LIQ_GRID, LiqEngine
 from server import API_LEVEL, VERSION, App
+from tests.anciennes import Phone, divergence, idea, put
+from tests.idees_v72 import swing_idea
 from tests.test_signals import BANNED
 from tests.test_updater import BASE_FILES, TOKEN, FakeGitHub, install_v1
 from updater import Updater, UpdateError, version_key, version_of
@@ -36,31 +36,6 @@ H = 3_600_000
 DAY = 24 * H
 T0 = 1_790_000_000_000 // DAY * DAY                     # clôture journalière (00:00 UTC) du signal
 OFF = "URLError: <urlopen error timed out>"
-
-
-class Phone:
-    """Faux Telegram : `down` contient la raison du refus (None : tout passe) ; `limit` : nombre de messages acceptés avant de refuser."""
-
-    def __init__(self):
-        self.sent, self.tries, self.down, self.limit = [], 0, None, None
-
-    def send(self, text):
-        self.tries += 1
-        if self.down and (self.limit is None or self.limit <= 0):
-            return False, self.down
-        if self.limit is not None:
-            self.limit -= 1
-        self.sent.append(text)
-        return True, "envoye"
-
-
-def signal(side="long", t=T0, price=100.0, risk=2.0, sym="BTCUSDT"):
-    """Vraie idée du terminal (engine/flowstrat.idea) pour une divergence journalière : stop et objectif fabriqués par le moteur."""
-    d = 1 if side == "long" else -1
-    st = next(s for s in fs.ORDER if fs.reaction(s) == d)
-    e = {"t": t, "tf": "1d", "place": "div", "st": st, "price": price, "atr": 2.0, "h": price + risk, "l": price - risk, "o": price, "up": [], "dn": [],
-         "lvl": price, "src": "creux journalier", "oiChg": 0.05, "cvdImb": 0.03, "ageH": 240}
-    return fs.idea(e, sym, price, {"level": "prometteur", "send": True, "exit": "marché|3R", "text": "Journalier : prometteur."}, 10.0)
 
 
 def path(points, start=T0, first=100.0, wick=0.0):
@@ -78,7 +53,7 @@ def path(points, start=T0, first=100.0, wick=0.0):
 class DeskCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.cfg = Config(source="binance", data_dir=self.tmp.name, signal_min_score=65.0, signal_max_week=5, signal_direction="both")
+        self.cfg = Config(source="binance", data_dir=self.tmp.name, signal_direction="both")
         self.n, self.logs, self.cs = Phone(), [], []
         self.desk = self.make()
 
@@ -86,18 +61,12 @@ class DeskCase(unittest.TestCase):
         self.tmp.cleanup()
 
     def make(self):
-        return TradeDesk(self.cfg, self.n, log=self.logs.append, candles=lambda sym, since: [c for c in self.cs if c[0] >= since - M5])
+        return TradeDesk(self.cfg, self.n, log=self.logs.append, candles=lambda sym, since: ([c for c in self.cs if c[0] >= since - M5], M5))
 
-    def sigs(self, i, price):
-        return {i["symbol"]: {"ready": True, "warm": True, "ideas": [i], "price": price}}
-
-    def send(self, side="long", late=0, price=100.0, **kw):
-        """Envoie une idée `late` ms après la clôture du signal, au prix `price`."""
-        i = signal(side, **kw)
-        now = T0 + late
-        self.cs = path([(price, max(1, late // M5 + 1))])
-        out = self.desk.consider(self.sigs(i, price), now)
-        return (out[0] if out else None), i
+    def send(self, side="long"):
+        """Une divergence journalière partie à la clôture de son signal, telle que la V71 l'écrivait."""
+        i = divergence(side, T0)
+        return put(self.desk, i, T0), i
 
     def live(self, cs, step=3):
         """Fait vivre le terminal bougie après bougie, comme en vrai (la bougie en cours est lue plusieurs fois)."""
@@ -115,7 +84,7 @@ class MeasuredRuleTests(DeskCase):
         self.live(path([(i["tp1"] + 0.5, 60), (99.0, 60)]))                                        # touche l'objectif, puis revient sous l'entrée
         self.assertEqual((tr["status"], tr["result"]), ("closed", "tp"))
         self.assertEqual(r_of(tr), 3.0)                                                            # avant : 1,5 (moitié encaissée, reste sorti à l'entrée)
-        self.assertEqual(len(self.n.sent), 2 if len(sg.split_message(tr["text"])) == 1 else 3)
+        self.assertEqual(len(self.n.sent), 1)
         self.assertIn("🏁 Objectif atteint", self.n.sent[-1])
         self.assertIn("Toute la position sort ici : gain d'environ 3,00 fois le risque", self.n.sent[-1])
         self.assertEqual((self.desk.stats()["tp"], self.desk.stats()["r"]), (1, 3.0))
@@ -193,7 +162,7 @@ class MeasuredRuleTests(DeskCase):
         self.assertEqual((s["decided"], s["uncounted"], s["r"]), (0, 1, 0))
 
     def test_story_tells_the_measured_rule_in_plain_words(self):
-        i = signal()
+        i = divergence(t=T0)
         for points, res in (([(i["tp1"] + 1, 90)], "tp"), ([(i["stop"] - 1, 60)], "stop"), ([(101.0, 12 * 24 * 10 + 3)], "timeout")):
             self.desk.trades = []
             tr, i = self.send()
@@ -214,23 +183,13 @@ class MeasuredRuleTests(DeskCase):
             self.assertIn(p["events"][-1]["kind"], ("end", "best", "worst"))
             self.assertEqual(len(p["after"]), 1)
 
-    def test_history_compares_with_the_measure_of_the_divergences(self):
-        dirs = [ROOT / "reports"]
-        sol, pump = reports_mod.div_expect(dirs, "SOLUSDT"), reports_mod.div_expect(dirs, "PUMPUSDT")
-        rep = reports_mod.load(dirs, "ALL", "div")["tfs"]["1d"]["strategy"]
-        self.assertEqual((sol["n"], sol["expR"], sol["proxy"]), (rep["byAsset"]["SOL"]["all"]["n"], rep["byAsset"]["SOL"]["all"]["expR"], False))
-        self.assertEqual((pump["n"], pump["proxy"]), (rep["all"]["n"], True))
-        self.assertIsNone(reports_mod.div_expect([ROOT / "nope"], "SOLUSDT"))
-
-    def test_pages_describe_the_measured_rule(self):
-        ideas, page = (WEB / "ideas.js").read_text(encoding="utf-8"), (WEB / "index.html").read_text(encoding="utf-8")                         # V69 : le journal est dans la page Idées
-        self.assertIn("Entrée au prix du marché, stop derrière la bougie, objectif à 3 fois le risque, sortie au bout de 10 jours au plus.", ideas)
-        self.assertIn("sortie de toute la position à 3 fois le risque ou au bout de 10 jours", page)
-        viz = (WEB / "viz.js").read_text(encoding="utf-8")
-        for k in ("tp:", "timeout:", "late:", "nodata:"):
+    def test_pages_describe_the_rule(self):
+        """V72 : la page Idées et les réglages disent la règle du moment ; les mots des fiches d'avant existent toujours."""
+        ideas, page, viz = ((WEB / f).read_text(encoding="utf-8") for f in ("ideas.js", "index.html", "viz.js"))
+        self.assertIn("Stop à 1,5 fois l\\'amplitude d\\'une journée. La moitié sort à 1 fois le risque et le stop remonte à l\\'entrée ; le reste vise 2 fois. Tout est fermé au bout de 14 jours.", ideas)
+        self.assertIn("de 3 jours à 2 semaines", page)
+        for k in ("tp:", "tp2:", "tp1_be:", "timeout:", "late:", "nodata:"):
             self.assertIn(k, viz)
-        for k in ("late:", "stale:", "telegram:"):
-            self.assertIn(k, ideas)
 
 
 class OldRecordTests(DeskCase):
@@ -238,7 +197,7 @@ class OldRecordTests(DeskCase):
 
     def old(self, **kw):
         """Une fiche telle que la V67 l'écrivait (sans unité de temps ni heure du signal), envoyée 20 minutes après la clôture."""
-        i = signal()
+        i = divergence(t=T0)
         t = {"id": "BTCUSDT-1", "key": i["key"], "symbol": "BTCUSDT", "side": "long", "kind": "divergence", "created": T0 + 4 * M5, "score": 85.0, "entry": 100.0,
              "entryType": "marché", "stop": i["stop"], "tp1": i["tp1"], "tp2": None, "rr1": 3.0, "rr2": None, "atr": 2.0, "zone": i["zone"], "validUntil": T0 + 4 * M5 + DAY,
              "status": "active", "result": None, "checked": T0 + 4 * M5, "filledAt": T0 + 4 * M5, "closedAt": None, "n": 1, "title": "x", "v": 2, "px0": 100.1,
@@ -253,7 +212,7 @@ class OldRecordTests(DeskCase):
         return self.desk.trades
 
     def test_half_at_the_target_becomes_the_whole_position(self):
-        i = signal()
+        i = divergence(t=T0)
         cs = path([(i["tp1"] + 1, 60), (99.0, 60), (100.0, 60)])
         t, = self.load(self.old(status="closed", result="tp1_be", tp1At=T0 + 50 * M5, endAt=T0 + 90 * M5, closedAt=T0 + 90 * M5))
         self.assertTrue(self.desk.outdated(t))
@@ -269,7 +228,7 @@ class OldRecordTests(DeskCase):
         self.assertIn("Avant la version 68, le journal la notait « objectif 1 atteint puis sortie à l'équilibre » (+1,50 fois le risque)", facts)
 
     def test_half_open_position_is_closed_and_said_so(self):
-        i = signal()
+        i = divergence(t=T0)
         cs = path([(i["tp1"] + 1, 60), (103.0, 60)])
         t, = self.load(self.old(status="tp1", tp1At=T0 + 50 * M5, checked=cs[-1][0]))
         self.desk.track("BTCUSDT", cs, cs[-1][0] + M5)                                             # pas touchée tant que son suivi n'est pas refait
@@ -295,7 +254,7 @@ class OldRecordTests(DeskCase):
         self.assertEqual(self.n.sent, [])
 
     def test_idea_sent_after_its_stop_was_already_touched_is_not_counted(self):
-        i = signal()
+        i = divergence(t=T0)
         cs = path([(i["stop"] - 0.5, 20), (101.0, 40), (i["tp1"] + 1, 60)])                         # stop touché, puis envoi 2 h après la clôture, puis objectif
         t, = self.load(self.old(created=T0 + 26 * M5, filledAt=T0 + 26 * M5, checked=T0 + 26 * M5, status="closed", result="tp1_be"))
         self.desk.backfill("BTCUSDT", cs, cs[-1][0] + M5)
@@ -315,119 +274,29 @@ class OldRecordTests(DeskCase):
         self.assertEqual(ts[0]["endAt"], T0 + 5 * H)
 
     def test_old_two_target_ideas_keep_their_rule(self):
-        from tests.test_trades import idea
-        self.cfg.signal_min_score = 65.0
-        i = idea(etype="marché")
-        tr = self.desk.consider({"BTCUSDT": {"ready": True, "warm": True, "ideas": [i]}}, T0)[0]
+        tr = put(self.desk, idea(etype="marché"), T0)
         self.assertEqual((tr["v"], plan_end(tr)), (2, None))
         self.desk.track("BTCUSDT", path([(104.5, 30), (99.0, 30)]), T0 + 60 * M5)
         self.assertEqual((tr["result"], r_of(tr)), ("tp1_be", 1.0))
-
-
-# ---------------------------------------------------------------- défaut 2 : idée en retard
-
-
-class LateIdeaTests(DeskCase):
-    def test_sent_at_the_price_of_the_moment(self):
-        tr, i = self.send(late=9 * H + 1, price=101.5)
-        self.assertEqual((tr["entry"], tr["sigPx"], tr["stop"], tr["tp1"]), (101.5, 100.0, i["stop"], i["tp1"]))        # avant : entrée notée à 100,00
-        rr = (i["tp1"] - 101.5) / (101.5 - i["stop"])
-        self.assertAlmostEqual(tr["rr1"], rr, delta=0.006)
-        txt = "\n".join(self.n.sent)
-        self.assertIn("Entrée : au marché, vers 101,50 (prix au moment de l'envoi ; la bougie journalière du signal a fermé à 100,00 il y a 9 heures)", txt)
-        self.assertIn(f"soit {sg.fmt_num(rr)} fois le risque pris", txt)
-        self.assertIsNone(BANNED.search(txt))
-        self.assertIn(f"tu perds {sg.fmt_pct((101.5 - i['stop']) / 101.5 * 100)} du prix", txt)                          # levier et perte recalculés aussi
-        st = self.desk.send_state("BTCUSDT", i, T0 + 10 * H, price=101.6)
-        self.assertEqual((st["state"], st["moved"], st["entry"], st["sigPx"]), ("sent", False, 101.5, 100.0))
-        self.live(path([(i["tp1"] + 1, 60)], start=T0 + 9 * H, first=101.5))
-        self.assertAlmostEqual(r_of(tr), rr, delta=0.006)                                                                # le gain compté est celui qui était prenable
-        self.assertIn("L'idée est partie 9 heures après la clôture du signal (100,00)", " ".join(journal.story(tr)["plan"]))
-
-    def test_not_sent_when_stop_or_target_was_already_touched(self):
-        for level, word in (("stop", "le stop"), ("tp1", "l’objectif")):
-            for side in ("long", "short"):
-                self.desk.trades, i = [], signal(side)
-                far = i[level] + (0.2 if (level == "tp1") == (side == "long") else -0.2)
-                self.cs = path([(far, 12), (100.5, 12)])                                           # touché, puis revenu près de l'entrée : le prix du moment ne le montre plus
-                self.assertEqual(self.desk.consider(self.sigs(i, 100.5), T0 + 2 * H), [])
-                self.assertIn(f"trop tard : le prix a déjà touché {word}", self.desk.waiting["why"])
-                st = self.desk.send_state("BTCUSDT", i, T0 + 2 * H, price=100.5)
-                self.assertEqual((st["state"], st["code"]), ("blocked", "late"))
-        self.assertEqual((self.n.sent, self.desk.week(T0 + 2 * H)["sent"]), ([], 0))
-
-    def test_not_sent_beyond_the_levels_or_with_less_to_gain_than_to_lose(self):
-        i = signal()
-        mid = (i["stop"] + i["tp1"]) / 2
-        for px, why in ((i["stop"] - 0.1, "déjà dépassé le stop"), (i["tp1"] + 0.1, "déjà dépassé l'objectif"), (mid + 0.1, "il reste moins à gagner")):
-            self.cs = path([(100.0, 6)])                                                          # bougies pas encore à jour : le prix en direct suffit à juger
-            self.assertEqual(self.desk.consider(self.sigs(i, px), T0 + 6 * M5), [])
-            self.assertIn(why, self.desk.waiting["why"])
-        self.assertEqual(len(self.desk.consider(self.sigs(i, mid - 0.1), T0 + 6 * M5)), 1)         # juste en dessous de la limite : elle part, au prix du moment
-
-    def test_nothing_leaves_on_stale_prices(self):
-        i = signal()
-        self.cs = path([(100.2, 6)])
-        self.assertEqual(self.desk.consider(self.sigs(i, 100.2), T0 + 5 * H), [])                  # dernière bougie vieille de plus de 4 heures : bourse injoignable
-        self.assertIn("les derniers prix reçus sont trop vieux", self.desk.waiting["why"])
-        self.assertEqual(self.desk.send_state("BTCUSDT", i, T0 + 5 * H, price=100.2)["code"], "stale")
 
 
 # ---------------------------------------------------------------- défaut 3 : Telegram injoignable
 
 
 class TelegramTests(DeskCase):
-    def test_idea_counts_only_once_received_and_is_retried(self):
-        i = signal()
-        self.cs = path([(100.0, 400)])
-        self.n.down = OFF
-        t = T0 + 60_000
-        self.assertEqual(self.desk.run_cycle(self.sigs(i, 100.0), {}, t), [])
-        self.assertEqual((self.desk.trades, self.desk.week(t)["sent"], self.n.tries), ([], 0, 1))  # avant : idée enregistrée, place de la semaine prise, jamais renvoyée
-        self.assertIn("Telegram n'a pas pris le message", self.desk.waiting["why"])
-        self.assertIn("nouvel essai", self.desk.send_state("BTCUSDT", i, t, price=100.0)["text"])
-        self.assertEqual(self.desk.send_state("BTCUSDT", i, t, price=100.0)["code"], "telegram")
-        tries = []
-        for k in range(1, 240):                                                                   # une heure, un passage toutes les 15 secondes
-            n0 = self.n.tries
-            self.desk.run_cycle(self.sigs(i, 100.0), {}, t + k * 15_000)
-            if self.n.tries > n0:
-                tries.append(k * 15)
-        gaps = [b - a for a, b in zip([0] + tries, tries)]
-        self.assertEqual(gaps, sorted(gaps))                                                      # pauses de plus en plus longues, 10 minutes au plus
-        self.assertEqual((gaps[0], gaps[-1]), (15, 600))
-        self.n.down = None
-        self.cs = path([(100.0, 12), (101.0, 12)])
-        out = self.desk.run_cycle(self.sigs(i, 101.0), {}, t + 2 * H)
-        self.assertEqual((len(out), out[0]["entry"], out[0]["sent"]), (1, 101.0, True))            # partie au prix de ce moment-là
-        self.assertEqual(self.desk.week(t + 2 * H)["sent"], 1)
-        n = len(self.n.sent)
-        self.desk.run_cycle(self.sigs(i, 101.0), {}, t + 2 * H + 60_000)
-        self.assertEqual(len(self.n.sent), n)                                                     # une seule fois
-        self.assertEqual(len([x for x in self.logs if x["kind"] == "trade" and not x["sent"]]), 1)
-
-    def test_idea_gone_bad_during_the_outage_is_not_sent(self):
-        i = signal()
-        self.cs, self.n.down = path([(100.0, 3)]), OFF
-        self.desk.run_cycle(self.sigs(i, 100.0), {}, T0 + 60_000)
-        self.n.down, self.cs = None, path([(i["stop"] - 0.1, 12), (100.5, 12)])
-        self.desk.run_cycle(self.sigs(i, 100.5), {}, T0 + 2 * H)
-        self.assertEqual((self.n.sent, self.desk.trades), ([], []))
-        self.assertIn("trop tard", self.desk.waiting["why"])
-
     def test_telegram_wait_time_is_respected(self):
         body = json.dumps({"ok": False, "error_code": 429, "description": "Too Many Requests: retry after 95", "parameters": {"retry_after": 95}}).encode()
         tn = TelegramNotifier("1:a", "2")
         with mock.patch.object(tn, "_call", side_effect=urllib.error.HTTPError("u", 429, "x", {}, io.BytesIO(body))):
             ok, detail = tn.send("x")
         self.assertFalse(ok)
-        i = signal()
+        x = swing_idea(t=T0)
         self.cs, self.n.down = path([(100.0, 6)]), detail
-        self.desk.run_cycle(self.sigs(i, 100.0), {}, T0 + 60_000)
+        self.desk.run_cycle([x], {}, T0 + 60_000)
         self.n.down = None
-        self.desk.run_cycle(self.sigs(i, 100.0), {}, T0 + 60_000 + 94_000)
+        self.desk.run_cycle([x], {}, T0 + 60_000 + 94_000)
         self.assertEqual(self.n.tries, 1)
-        self.assertEqual(len(self.desk.run_cycle(self.sigs(i, 100.0), {}, T0 + 60_000 + 97_000)), 1)
+        self.assertEqual(len(self.desk.run_cycle([x], {}, T0 + 60_000 + 97_000)), 1)
 
     def test_follow_up_waits_in_order_and_survives_a_restart(self):
         tr, i = self.send()
@@ -449,19 +318,19 @@ class TelegramTests(DeskCase):
         self.assertEqual(json.loads(self.desk.out_file.read_text(encoding="utf-8")), [])
 
     def test_half_received_idea_is_completed_never_repeated(self):
-        i = signal()
-        i["desc"]["why"] = [f"  • niveau {k} : " + "texte long " * 12 for k in range(40)]
+        long_ = "\n".join(["Idée"] + [f"  • fait {k} : " + "texte long " * 12 for k in range(40)] + ["FIN"])
+        self.desk.compose = lambda tr, now: (None, "", long_)
         self.cs = path([(100.0, 6)])
         self.n.down, self.n.limit = OFF, 1                                                        # la première partie passe, la deuxième non
-        tr = self.desk.run_cycle(self.sigs(i, 100.0), {}, T0 + 60_000)[0]
-        self.assertEqual((tr["sent"], len(self.n.sent), self.desk.week(T0 + 60_000)["sent"]), (False, 1, 1))
+        tr = self.desk.run_cycle([swing_idea(t=T0)], {}, T0 + 60_000)[0]
+        self.assertEqual((tr["sent"], len(self.n.sent), self.desk.pace(T0 + 60_000)["sent"]), (False, 1, 1))
         first = self.n.sent[0]
         self.n.down = None
-        self.desk.run_cycle({}, {}, T0 + 120_000)
+        self.desk.run_cycle([], {}, T0 + 120_000)
         self.assertTrue(tr["sent"])
         self.assertEqual(self.n.sent.count(first), 1)
         self.assertTrue(self.n.sent[1].startswith("(suite 2/"))
-        self.assertIn("PRUDENCE", "\n".join(self.n.sent))
+        self.assertTrue(self.n.sent[-1].endswith("FIN"))
 
     def test_a_refused_message_does_not_block_the_others(self):
         tr, i = self.send()

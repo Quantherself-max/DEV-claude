@@ -18,14 +18,16 @@ const Desk = (() => {
     ppools: ['Plus hauts / plus bas', 'de la veille, de la semaine et du mois : des stops y attendent', 'Niveaux'],
     pools: ['Poches de liquidation', 'estimées avec l\'intérêt ouvert : où des positions à levier seraient fermées de force', 'Niveaux'],
     liqmap: ['Carte des liquidations', 'les mêmes positions, en carte de chaleur depuis décembre 2021 (estimation)', 'Niveaux'],
-    npoc: ['POC vierges', 'prix les plus échangés des jours et semaines passés, jamais retouchés', 'Niveaux'],
+    npoc: ['POC vierges', 'prix les plus échangés des jours et semaines passés, jamais retouchés : des repères, pas des aimants (mesuré)', 'Niveaux'],
+    vwapk: ['VWAP importants', 'les prix moyens payés qui comptent le plus, avec leurs étoiles : semaine, mois, trimestre, année', 'VWAP'],
     vwap: ['VWAP du jour', 'prix moyen du jour pondéré par le volume, avec sa bande ±1 écart-type', 'VWAP'],
     vwapW: ['VWAP de la semaine', '', 'VWAP'],
     vwapM: ['VWAP du mois', '', 'VWAP'],
+    vwapQ: ['VWAP du trimestre', '', 'VWAP'],
     vwapY: ['VWAP de l\'année', '', 'VWAP'],
     avwap: ['VWAP ancrés', 'début d\'année, mois précédent et tes ancres', 'VWAP'],
     vwapb: ['VWAP ancrés avec bandes', 'semaine, mois, trimestre et années, chacun avec sa bande pâle', 'VWAP'],
-    sess: ['Profil du jour', 'volume échangé à chaque prix, avec POC, VAH et VAL', 'Profils de volume'],
+    sess: ['Profil du jour', 'volume échangé à chaque prix ; POC : milieu de la zone la plus échangée ; VAH et VAL : bords de la zone qui contient 70 % du volume', 'Profils de volume'],
     sessW: ['Profil de la semaine', '', 'Profils de volume'],
     sessM: ['Profil du mois', '', 'Profils de volume'],
     sessQ: ['Profil du trimestre', '', 'Profils de volume'],
@@ -50,9 +52,10 @@ const Desk = (() => {
     fund: ['Funding', 'ce que les acheteurs à levier paient aux vendeurs (ou l\'inverse)', 'Dérivés'],
     liq: ['Liquidations', 'positions fermées de force : shorts en haut, longs en bas', 'Dérivés'],
     heat: ['Heatmap du carnet', 'les gros ordres en attente, dans le temps', 'Carnet et gros ordres', true],
-    dom: ['Carnet d\'ordres', 'la taille en attente à chaque prix, à droite du graphique', 'Carnet et gros ordres'],
-    big: ['Gros ordres', 'bulles : vert, un gros acheteur ; rouge, un gros vendeur', 'Carnet et gros ordres'],
-    absorb: ['Absorptions', 'gros volume qui n\'a pas fait bouger le prix', 'Carnet et gros ordres'],
+    walls: ['Murs d\'achat et de vente', 'les plus gros paquets d\'ordres en attente, à leur prix exact : vert, pour acheter ; rouge, pour vendre', 'Carnet et gros ordres'],
+    dom: ['Carnet d\'ordres', 'à droite : ce qui attend à chaque prix, et ce qui s\'y est échangé (1 heure, 24 heures ou 7 jours selon l\'unité)', 'Carnet et gros ordres'],
+    big: ['Gros ordres', 'bulles : vert, surtout des achats ; rouge, surtout des ventes', 'Carnet et gros ordres'],
+    absorb: ['Absorptions', '▲ de grosses ventes encaissées à ce prix ; ▼ de gros achats', 'Carnet et gros ordres'],
     gex: ['Niveaux des options (gamma)', 'plafond, plancher, accélérateur, bascule : où les vendeurs d\'options pèsent sur le prix', 'Options', true],
     optc: ['Éventail des prix attendus', 'à droite du prix : jusqu\'où le Bitcoin peut aller, d\'après les options', 'Options', true],
     optb: ['Gros paris d\'options', 'losanges : vert, un gros pari à la hausse ; rouge, à la baisse', 'Options', true],
@@ -69,15 +72,15 @@ const Desk = (() => {
   const vbKeys = s => Array.isArray(s.vbK) ? VB.map(v => v[0]).filter(k => s.vbK.includes(k) || (k === 'pppY' && !s.vbV)) : VB_DEF.slice();
   const OPTB = [100000, 250000, 500000, 1000000];                 // V71 : gros paris d'options : seuils proposés (dollars échangés)
   const VIEWS = {main: 'Graphique', blank: 'Vierge', heat: 'Heatmap'};
-  const PRESET = {main: {zones: true, vwap: true, vol: true, plan: true}, blank: {}, heat: {heat: true, liqmap: false, big: true, vol: true, plan: true},
-    flow: {vwap: true, vol: true, big: true, plan: true, delta: true, cvd: true, oi: true}, volume: {vwap: true, vol: true, sess: true, sessW: true, npoc: true, plan: true},
+  const PRESET = {main: {zones: true, vwapk: true, vol: true, walls: true, plan: true}, blank: {}, heat: {heat: true, liqmap: false, walls: true, big: true, vol: true, plan: true},
+    flow: {vwapk: true, vol: true, walls: true, big: true, absorb: true, plan: true, delta: true, cvd: true, oi: true}, volume: {vwapk: true, vol: true, sess: true, sessW: true, npoc: true, plan: true},
     liqs: {vol: true, pools: true, ppools: true, liqmap: true, oi: true, liq: true, plan: true}, opts: {vol: true, gex: true, optc: true, optb: true, optf: true, plan: true}};
-  const MODELS = [['main', 'Conseillé', 'zones, VWAP, volume et idées'], ['flow', 'Order flow', 'delta, CVD, intérêt ouvert, gros ordres'], ['volume', 'Volume', 'profils du jour et de la semaine, POC vierges'],
+  const MODELS = [['main', 'Conseillé', 'zones, VWAP, volume et idées'], ['flow', 'Order flow', 'murs, gros ordres, absorptions, delta, CVD'], ['volume', 'Volume', 'profils du jour et de la semaine, POC vierges'],
     ['liqs', 'Liquidations', 'poches, carte, intérêt ouvert'], ['opts', 'Options', 'niveaux, éventail, gros paris, flux'], ['blank', 'Graphique nu', 'tout retirer']];
   const OLD_MAIN = ['zones', 'sess', 'vwap', 'vol', 'plan'];           // réglage d'origine avant la V69 : remplacé par le nouveau (plus léger) s'il n'a jamais été changé
   const VIEW_TF = {heat: '5m'};                                   // unité de temps de départ d'une vue (ensuite : la dernière choisie dans cette vue)
-  const MO_KEYS = ['sess', 'sessW', 'sessM', 'sessQ', 'sessPM', 'sessY', 'sessPY', 'sessA', 'nodes', 'dpoc', 'spk', 'npoc', 'tpoM', 'tpoW', 'tpoD', 'tpo4', 'tpo1', 'vwap', 'vwapW', 'vwapM', 'vwapY', 'avwap', 'vwapb',
-    'vol', 'heat', 'liqmap', 'oi', 'fund', 'delta', 'dspot', 'cvd', 'liq', 'sizes', 'dom', 'big', 'absorb', 'gex', 'optc', 'optb', 'optf', 'zones'];
+  const MO_KEYS = ['sess', 'sessW', 'sessM', 'sessQ', 'sessPM', 'sessY', 'sessPY', 'sessA', 'nodes', 'dpoc', 'spk', 'npoc', 'tpoM', 'tpoW', 'tpoD', 'tpo4', 'tpo1', 'vwapk', 'vwap', 'vwapW', 'vwapM', 'vwapQ', 'vwapY', 'avwap', 'vwapb',
+    'vol', 'heat', 'liqmap', 'oi', 'fund', 'delta', 'dspot', 'cvd', 'liq', 'sizes', 'walls', 'dom', 'big', 'absorb', 'gex', 'optc', 'optb', 'optf', 'zones'];
   const freshSet = view => ({els: {...PRESET[view]}, minGrade: 9, bigMin: 2, absorbMode: 'fortes', bigLabels: 'top', heatEx: EX.map(e => e[0]), tf: VIEW_TF[view] || null});
 
   // ---------- espaces par instrument ----------
@@ -103,12 +106,16 @@ const Desk = (() => {
       if (ks.length === OLD_MAIN.length && OLD_MAIN.every(k => e[k] === true)) w.sets.main.els = {...PRESET.main};
       w.v69 = 1;
     }
+    if (!w.v72) {                                     // V72 : murs d'achat et de vente ; VWAP importants là où une VWAP était affichée
+      ['main', 'heat'].forEach(v => { if (!('walls' in w.sets[v].els)) w.sets[v].els.walls = true; });
+      Object.keys(VIEWS).forEach(v => vwap72(w.sets[v].els)); w.v72 = 1;
+    }
     return w;
   }
   const heatSyms = () => (st().cfg && st().cfg.heatmapSymbols) || ['BTCUSDT'];
   const isBtc = sym => /^BTC/.test(sym || '');
   const viewOf = layout => isView(layout) ? layout : 'main';
-  function curSet() { const S = st(), u = userTab(S.layout); if (u) return migrate55(u.set); return migrate55(wsOf(S.symbol || (S.cfg && S.cfg.symbols[0]) || 'BTCUSDT').sets[viewOf(S.layout)]); }
+  function curSet() { const S = st(), u = userTab(S.layout); if (u) return migrate72(migrate55(u.set)); return migrate72(migrate55(wsOf(S.symbol || (S.cfg && S.cfg.symbols[0]) || 'BTCUSDT').sets[viewOf(S.layout)])); }
   // V55 : une vue qui avait des fenêtres sous le graphique passe une fois à la disposition « comme TradingView » : delta perpétuel, delta
   // comptant, CVD dans sa propre fenêtre, intérêt ouvert, liquidations, hauteurs égales. Le funding et le flux par taille restent dans la
   // légende, masqués (un clic sur l'œil les remet). Les autres vues ne changent pas.
@@ -126,6 +133,14 @@ const Desk = (() => {
     ['paneH', 'paneMin', 'paneRead', 'deltaBars'].forEach(k => delete s[k]);
     return s;
   }
+  // V72 : une vue qui montrait déjà le carnet, les gros ordres ou les absorptions reçoit une fois les murs d'achat et de vente ; une vue qui
+  // montrait des VWAP reçoit « VWAP importants », et les anciennes restent dans la légende, masquées (un clic sur l'œil les remet)
+  function migrate72(s) {
+    if (s && !s.v72) { s.v72 = 1; if (!('walls' in s.els) && ['dom', 'big', 'absorb'].some(k => s.els[k] === true)) s.els.walls = true; vwap72(s.els); }
+    return s;
+  }
+  const OLD_VWAP = ['vwap', 'vwapW', 'vwapM', 'vwapY', 'vwapb'];
+  function vwap72(e) { if (!e || 'vwapk' in e || !OLD_VWAP.some(k => e[k] === true)) return; e.vwapk = true; OLD_VWAP.forEach(k => { if (e[k] === true) e[k] = false; }); }
   const allowed = k => !(EL[k] && EL[k][3]) || (k === 'heat' ? heatSyms().includes(st().symbol) : isBtc(st().symbol));
   // éléments du jeu courant -> anciens réglages lus par le dessin (panels.js)
   const cvdOf = s => ['off', 'perp', 'spot', 'both'].includes(s.cvdMode) ? s.cvdMode : s.deltaCvd === false ? 'off' : 'perp';   // V37 (avant : deltaCvd oui / non)
@@ -147,7 +162,7 @@ const Desk = (() => {
       sizeReset: ['D', 'W', 'M'].includes(s.sizeReset) ? s.sizeReset : 'all', sizeScale: s.sizeScale === 'shared' ? 'shared' : 'own',
       vpDelta: vpDeltaOf(s), vpMkt: vpMktOf(s), vpCount: vpCountOf(s), deltaBars: true, deltaThr: s.deltaThr === true,
       heatContrast: ['fort', 'normal', 'doux'].includes(s.heatContrast) ? s.heatContrast : 'fort', heatScale: s.heatScale === 'col' ? 'col' : 'img',   // V57
-      vbK: vbKeys(s), vbMult: ['0', '2'].includes(s.vbMult) ? s.vbMult : '1', vbFill: ['none', 'mid'].includes(s.vbFill) ? s.vbFill : 'pale'});   // V61
+      vwapSel: s.vwapSel === 'all' ? 'all' : 'top', vbK: vbKeys(s), vbMult: ['0', '2'].includes(s.vbMult) ? s.vbMult : '1', vbFill: ['none', 'mid'].includes(s.vbFill) ? s.vbFill : 'pale'});   // V61
     S.minGrade = s.minGrade; S.heatEx = s.heatEx;
   }
   function changed(reset) {
@@ -256,6 +271,8 @@ const Desk = (() => {
     else if (!ok) extra = '<span class="lg-st">BTC seulement</span>';
     else if (k === 'gex' && vis) { const g = (st().data || {}).gex, r = g && !g.error && g.levels ? Panel.gexLines(g) : null; extra = `<span class="lg-st"${r ? ` title="${esc(r[1])}"` : ''}>${r ? `<i class="dot" style="background:${g.sign > 0 ? '#4386f7' : g.sign < 0 ? '#e76624' : '#7c879d'}"></i>${r[0]} · ${r[2]}` : g && g.error ? 'indisponible' : 'lecture…'}</span>`; }   // V69
     else if (k === 'optc' && vis) { const O = st().optc, q = O && O.cone && O.cone.find(c => c[0] - (O.t || 0) >= 0.9 * 864e5); extra = `<span class="lg-st" title="Zone claire : 8 chances sur 10. Zone marquée : 1 chance sur 2.">${q ? `en 24 h : ${LT.fmtP(Math.round(q[1]))} à ${LT.fmtP(Math.round(q[5]))}` : 'lecture…'}</span>`; }   // V71
+    else if (['walls', 'dom', 'big', 'absorb'].includes(k) && vis) extra = `<span class="lg-st">${Carnet.status(k)}</span>`;                                  // V72
+    else if ((k === 'vwapk' || Object.values(Vwaps.SOLO).includes(k)) && vis) extra = `<span class="lg-st">${Vwaps.status(k)}</span>`;
     else if (k === 'optb' && vis) extra = `<span class="lg-st">≥ ${LT.fmtUsdShort(OPTB.includes(s.optbMin) ? s.optbMin : 250000)} $</span>`;
     return `<div class="lg-item${vis ? '' : ' off'}${ok ? '' : ' na'}" data-lk="${k}"><span class="lg-name">${esc(name)}</span>${extra}` +
       `<span class="lg-act"><button class="lg-eye" data-leye="${k}" title="${vis ? 'Masquer' : 'Afficher'}">${vis ? EYE : EYE_OFF}</button><button class="lg-x" data-lx="${k}" title="Retirer du graphique">✕</button></span></div>`;
@@ -289,6 +306,13 @@ const Desk = (() => {
     const cnt = document.querySelector('#indBtn .cnt'); if (cnt) { const all = Object.keys(EL).filter(k => s.els[k] === true && allowed(k)).length; cnt.textContent = all || ''; }
   }
 
+  // V72 : l'état des murs, du carnet et des VWAP dans la légende, sans la redessiner
+  function restate(keys, say) {
+    const p = LT.panels().find(x => x.kind === 'main');
+    if (p) keys.forEach(k => p.host.querySelectorAll(`.legend [data-lk=${k}] .lg-st`).forEach(e => { const h = say(k); if (e.said !== h) { e.said = h; e.innerHTML = h; } }));
+  }
+  const flowStatus = () => restate(['walls', 'dom', 'big'], Carnet.status), vwapStatus = () => restate(['vwapk', ...Object.values(Vwaps.SOLO)], Vwaps.status);
+
   // ---------- fenêtre « Indicateurs » ----------
   function optsHtml(k, s) {
     if (k === 'zones') return `<select class="mini" data-copt="minGrade" title="Note minimale (sur 14) pour qu'une zone soit dessinée">${[5, 6, 7, 8, 9, 10, 11, 12].map(v => `<option value="${v}"${v === s.minGrade ? ' selected' : ''}>≥ ${v}/14</option>`).join('')}</select>`;
@@ -319,7 +343,7 @@ const Desk = (() => {
       sel('gexScope', 'Options prises en compte : toutes les échéances (niveaux de fond), les 7 prochains jours, ou seulement la prochaine échéance (niveaux du jour)',
         [['all', 'toutes les échéances'], ['week', '7 prochains jours'], ['front', 'prochaine échéance']], ['week', 'front'].includes(s.gexScope) ? s.gexScope : 'all') +
       sel('gexSrc', 'Positions mesurées : le terminal a lu tous les échanges de chaque option sur Deribit et compté de quel côté était le pressé. Convention : le calcul le plus répandu, qui suppose le sens des positions.', [['all', 'positions mesurées (conseillé)'], ['conv', 'convention, trois bourses'], ['deribit', 'convention, Deribit seul']], ['deribit', 'conv'].includes(s.gexSrc) ? s.gexSrc : 'all') +
-      sel('gexLevels', 'Niveaux essentiels (plafond, plancher, bascule, aimant, mouvement attendu), ou aussi le max pain et les paliers', [['ess', 'niveaux essentiels'], ['all', 'tous les niveaux']], s.gexLevels === 'all' ? 'all' : 'ess') +
+      sel('gexLevels', 'Niveaux essentiels (plafond, plancher, bascule, palier principal, mouvement attendu), ou aussi le max pain et les autres paliers', [['ess', 'niveaux essentiels'], ['all', 'tous les niveaux']], s.gexLevels === 'all' ? 'all' : 'ess') +
       sel('gexZones', 'Une fine bande au bord droit du graphique : bleue là où les options freinent le prix, orange là où elles l\'accélèrent', [['off', 'sans bande'], ['on', 'bande à droite']], s.gexZones === 'on' ? 'on' : 'off') +
       sel('gexBars', 'Barres au bord gauche : l\'effet net à chaque prix, ou les options d\'achat et de vente séparées', [['net', 'effet net'], ['split', 'achat et vente séparés']], s.gexBars === 'split' ? 'split' : 'net') +
       '<a class="ddlink" href="/docs/guide_gamma.pdf" target="_blank" rel="noopener">Les options en images (guide PDF) →</a></span>';
@@ -330,6 +354,7 @@ const Desk = (() => {
       [['side', 'delta en face du profil'], ['in', 'delta en bout de barre'], ['off', 'sans delta']], vpDeltaOf(s)) +
       (k === 'sessA' ? sel('vpCount', 'Comment compter seize ans de volume. Activité relative : chaque jour est comparé au volume habituel de son époque, sur la même bourse, et chaque année pèse autant. Dollars : les montants bruts, donc presque rien d\'avant 2020, quand les bourses étaient minuscules.',
         [['rel', 'chaque année pèse autant (conseillé)'], ['usd', 'dollars bruts']], vpCountOf(s)) : '') + '</span>';
+    if (k === 'vwapk') return '<span class="ddopts">' + sel('vwapSel', 'Les plus importantes : cinq lignes au plus, celles qui ont deux étoiles ou trois. Toutes : du jour jusqu\'à l\'année passée.', [['top', 'les plus importantes'], ['all', 'toutes']], s.vwapSel === 'all' ? 'all' : 'top') + `<span class="ddnote">${esc(Vwaps.RULE)}</span></span>`;      // V72
     if (k === 'vwapb') { const on = vbKeys(s); return '<span class="ddopts ddvb">' +            // V61 : quelles ancres, quelle bande, quelle couleur
       VB.map(([key, n]) => `<label class="ddchk"><input type="checkbox" data-vbk="${key}"${on.includes(key) ? ' checked' : ''}>${esc(n)}</label>`).join('') + '<br>' +
       sel('vbMult', 'Largeur de la bande autour de chaque VWAP : ±1 écart-type (comme ton modèle), ±2, ou la ligne seule', [['1', 'bande ±1 écart-type'], ['2', 'bande ±2 écarts-types'], ['0', 'ligne seule']], ['0', '2'].includes(s.vbMult) ? s.vbMult : '1') +
@@ -340,8 +365,7 @@ const Desk = (() => {
       return '<span class="ddopts ddanc">' + (A || []).map((a, i) => `<span class="tg">${esc(String(a).split('-').reverse().join('/'))}<button type="button" data-anrm="${i}" title="Retirer cette ancre" aria-label="Retirer">×</button></span>`).join('') +
         `<label class="ddchk">Ancrer au <input type="date" data-anadd min="2019-09-08" max="${new Date().toISOString().slice(0, 10)}"></label><span class="ddnote">Pour ancrer d'un clic sur une bougie : outil « VWAP ancré », à gauche du graphique.</span></span>`;
     }
-    if (k === 'dom') return '<button type="button" class="mini" data-flowreset title="Remettre à zéro le volume échangé affiché à côté du carnet">↺ remettre les volumes à zéro</button>';
-    if (k === 'absorb') return `<select class="mini" data-copt="absorbMode"><option value="fortes"${s.absorbMode === 'fortes' ? ' selected' : ''}>fortes</option><option value="toutes"${s.absorbMode === 'toutes' ? ' selected' : ''}>toutes</option></select>`;
+    if (k === 'absorb') return `<select class="mini" data-copt="absorbMode"><option value="fortes"${s.absorbMode === 'fortes' ? ' selected' : ''}>les plus fortes</option><option value="toutes"${s.absorbMode === 'toutes' ? ' selected' : ''}>toutes</option></select>`;
     return '';
   }
   function planList() {
@@ -406,7 +430,7 @@ const Desk = (() => {
       const t = e.target, s = curSet();
       if (t.dataset.vbk) { const cur = vbKeys(s); s.vbK = t.checked ? [...cur, t.dataset.vbk] : cur.filter(x => x !== t.dataset.vbk); s.vbV = 2; changed(); return; }   // V61 ; V63 : vbV
       if (t.dataset.chel) { if (t.checked) s.els[t.dataset.chel] = true; else delete s.els[t.dataset.chel]; changed([...PROF_KEYS, 'dom'].includes(t.dataset.chel)); }
-      else if (t.dataset.copt) { s[t.dataset.copt] = ['vpMkt', 'absorbMode', 'fundMode', 'oiMode', 'oiColor', 'deltaUnit', 'cvdMode', 'cvdReset', 'gexScope', 'gexSrc', 'gexLevels', 'gexZones', 'gexBars', 'optMode', 'sizeMkt', 'sizeGroups', 'sizeReset', 'sizeScale', 'vpDelta', 'heatContrast', 'heatScale', 'vpCount', 'vbMult', 'vbFill'].includes(t.dataset.copt) ? t.value : ['deltaCvd', 'deltaBars', 'deltaThr'].includes(t.dataset.copt) ? t.value === '1' : +t.value; changed(t.dataset.copt === 'vpDelta' || t.dataset.copt === 'vpMkt'); }
+      else if (t.dataset.copt) { s[t.dataset.copt] = ['vpMkt', 'absorbMode', 'fundMode', 'oiMode', 'oiColor', 'deltaUnit', 'cvdMode', 'cvdReset', 'gexScope', 'gexSrc', 'gexLevels', 'gexZones', 'gexBars', 'optMode', 'sizeMkt', 'sizeGroups', 'sizeReset', 'sizeScale', 'vpDelta', 'heatContrast', 'heatScale', 'vpCount', 'vbMult', 'vbFill', 'vwapSel'].includes(t.dataset.copt) ? t.value : ['deltaCvd', 'deltaBars', 'deltaThr'].includes(t.dataset.copt) ? t.value === '1' : +t.value; changed(t.dataset.copt === 'vpDelta' || t.dataset.copt === 'vpMkt'); }
       else if (t.dataset.ptog != null) { LT.togglePlan(t.dataset.ptog); fillChooser(); }
       else if (t.dataset.anadd != null) { const V = st().vpd; if (V && t.value) LT.saveVP(V.specs, [...V.anchors, t.value]).then(fillChooser); }
     });
@@ -415,7 +439,6 @@ const Desk = (() => {
       const pr = e.target.closest('[data-preset]'), cat = e.target.closest('[data-cat]');
       if (e.target.closest('[data-chx]')) closeChooser();
       else if (e.target.closest('[data-wreset]')) { paneAct(null, 'resetAll'); fillChooser(); }
-      else if (e.target.closest('[data-flowreset]')) { LT.api('/api/flow/reset', {symbol: st().symbol}).then(() => { LT.pollFlow(); if (LT.toast) LT.toast('Volumes du carnet remis à zéro'); }).catch(() => {}); }
       else if (cat) { chCat = cat.dataset.cat; chQ = ''; fillChooser(); chooser.querySelector('.ch-l').scrollTop = 0; }
       else if (pr) { chCat = 'on'; chQ = ''; preset(pr.dataset.preset); fillChooser(); }
       else if (e.target.closest('[data-pall]')) { LT.planReset(); fillChooser(); }
@@ -473,10 +496,15 @@ const Desk = (() => {
     const S = st();
     if (S.symbol) wsOf(S.symbol).layout = layout;
     apply();
-    const tf = curSet().tf;
+    const tf = viewTf();
     if (tf && tf !== S.tf) LT.setTf(tf);
   }
-  function rememberTf(tf) { if (isView(st().layout)) curSet().tf = tf; }
+  function rememberTf(tf) {
+    const S = st(); if (isView(S.layout)) { curSet().tf = tf; return; }
+    if (S.layout === 'pair' && S.symbol) { const w = wsOf(S.symbol); if (tf === w.sets.main.tf) delete w.pairTf; else w.pairTf = tf; }     // V72 : « BTC + SOL » garde la sienne (avant : 1 heure à chaque ouverture)
+  }
+  // unité de temps de la vue en cours : la sienne ; à défaut, celle du graphique
+  const viewTf = () => { const S = st(); return (S.layout === 'pair' && S.symbol && wsOf(S.symbol).pairTf) || curSet().tf; };
 
   // ---------- V35 : les vues de la barre du graphique, celles d'origine et les tiennes ----------
   // V35.1 : toutes se déplacent (glisser-déposer, clic droit, ou menu « ＋ ») et se retirent ; une vue d'origine retirée se remet depuis le
@@ -744,8 +772,14 @@ const Desk = (() => {
   }
   const CMAP = heatLut('fort');
   const CMAP_LIQ = cmapOf([[0, [68, 1, 84, 0]], [13, [72, 20, 110, 0.4]], [70, [59, 82, 139, 0.6]], [130, [33, 145, 140, 0.75]], [190, [94, 201, 98, 0.88]], [255, [253, 231, 37, 0.97]]]);
+  // V72 : colonnes d'archives (par tranches de 1 % du prix) : un voile bleu, jamais les couleurs des murs, sur leur propre échelle
+  function softLut(bytes, n, m, soft) {
+    let top = 0;
+    for (let i = 0; i < n; i++) if (soft[i] === '1') for (let j = 0; j < m; j++) top = Math.max(top, bytes[j * n + i]);
+    return q => q && top ? Math.round(255 * 0.3 * Math.pow(q / top, 2)) : 0;
+  }
   function heatImage(h, cmap, scale) {
-    const bytes = Uint8Array.from(atob(h.data), c => c.charCodeAt(0)), n = h.cols, m = h.rows;
+    const bytes = Uint8Array.from(atob(h.data), c => c.charCodeAt(0)), n = h.cols, m = h.rows, soft = h.soft || '', veil = soft.includes('1') ? softLut(bytes, n, m, soft) : null;
     const cv = document.createElement('canvas'); cv.width = n; cv.height = m;
     const cx = cv.getContext('2d'), img = cx.createImageData(n, m);
     let show = bytes;
@@ -762,6 +796,7 @@ const Desk = (() => {
     }
     for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) {
       const q = show[j * n + i], o = ((m - 1 - j) * n + i) * 4;
+      if (veil && soft[i] === '1') { img.data[o] = 74; img.data[o + 1] = 116; img.data[o + 2] = 196; img.data[o + 3] = veil(bytes[j * n + i]); continue; }
       img.data[o] = cmap[q * 4]; img.data[o + 1] = cmap[q * 4 + 1]; img.data[o + 2] = cmap[q * 4 + 2]; img.data[o + 3] = cmap[q * 4 + 3];
     }
     cx.putImageData(img, 0, 0);
@@ -775,7 +810,7 @@ const Desk = (() => {
       every: tf => ({'5m': 8000, '15m': 15000, '1h': 30000}[tf] || 60000), extra: () => [(st().heatEx || []).join(','), st().mainOpts.heatContrast, st().mainOpts.heatScale].join('|')},
     {el: 'liqmap', slot: 'liqMap', cmap: CMAP_LIQ, url: (sym, q) => `/api/liqmap?symbol=${sym}&${q}`, every: () => 60000, extra: () => ''},
   ];
-  const layerState = {heat: {key: '', busy: false}, liqmap: {key: '', busy: false}};
+  const layerState = {heat: {key: '', busy: ''}, liqmap: {key: '', busy: ''}};      // V72 : « busy » : la lecture en route ; celle d'une autre paire ou d'une autre unité de temps ne fait plus attendre
   function mainVisible() {
     const S = st();
     return S.page === 'desk' && LT.panels().some(p => p.kind === 'main' && p.visible());
@@ -798,53 +833,58 @@ const Desk = (() => {
     return {t0: Math.round(t0), t1: Math.round(t1), lo, hi, cols: Math.max(60, Math.min(600, Math.round(w / 2))), rows: Math.max(60, Math.min(400, Math.round(h / 2)))};   // V57 : image deux fois plus fine
   }
   async function pollLayer(L, q, force) {
-    const S = st(), ls = layerState[L.el], sym = S.symbol;
-    if (!S.mainOpts[L.el] || ls.busy) return;
+    const S = st(), ls = layerState[L.el], sym = S.symbol, want = [sym, S.tf, L.extra()].join('|');
+    if (!S.mainOpts[L.el] || ls.busy === want) return;
     const key = [sym, L.extra(), Math.round(q.t0 / 5000), Math.round(q.t1 / 5000), q.lo.toPrecision(6), q.hi.toPrecision(6), q.cols, q.rows].join('|');
     const cur = S[L.slot];
     if (!force && key === ls.key && cur && Date.now() - (cur.at || 0) < L.every(S.tf) - 500) return;
-    ls.busy = true;
+    ls.busy = want;
     try {
-      const h = await LT.api(L.url(sym, `t0=${q.t0}&t1=${q.t1}&lo=${q.lo}&hi=${q.hi}&cols=${q.cols}&rows=${q.rows}`));
+      const h = await LT.once('image ' + L.el, want, L.url(sym, `t0=${q.t0}&t1=${q.t1}&lo=${q.lo}&hi=${q.hi}&cols=${q.cols}&rows=${q.rows}`));
       if (sym !== S.symbol) return;
       ls.key = key;
       h.at = Date.now();
       S[L.slot] = h.ready && !h.empty && h.data ? heatImage(h, typeof L.cmap === 'function' ? L.cmap() : L.cmap, L.scale ? L.scale() : 'img') : h;
       S.version++;
       renderLegend();
-    } catch (e) { /* le prochain passage reessaiera */ } finally { ls.busy = false; }
+    } catch (e) { /* le prochain passage reessaiera */ } finally { if (ls.busy === want) ls.busy = ''; }
   }
   // V30 : intérêt ouvert en bougies, delta et CVD (sous-fenêtres) ; V35 : funding : relus à chaque nouvelle bougie, et toutes les 30 secondes
-  const indState = {key: '', busy: false};
+  const indState = {key: '', busy: ''};
+  // V72 : après un échec, la même lecture attend cinq secondes. Terminal fermé et page laissée ouverte, elle repartait à chaque image : cinquante fois par seconde
+  const held = (x, want) => x.busy === want || (x.bad === want && Math.abs(Date.now() - x.badAt) < 5000);
+  const missed = (x, want, e) => { if (!LT.quiet(e)) { x.bad = want; x.badAt = Date.now(); } };
   async function pollInd(force) {
     const S = st(), d = S.data;
     const O = S.mainOpts;
-    if (!mainVisible() || !(O.oi || O.delta || O.fund || O.dspot || O.cvd || O.liq || O.optf) || !d || !d.candles || !d.candles.length || indState.busy) return;
+    if (!mainVisible() || !(O.oi || O.delta || O.fund || O.dspot || O.cvd || O.liq || O.optf) || !d || !d.candles || !d.candles.length) return;
     // V55 : comptant pour la fenêtre « Delta comptant » ou le CVD du comptant ; liquidations pour leur fenêtre (relues toutes les 15 secondes)
     const wSpot = () => !!O.dspot || (!!O.cvd && ['spot', 'both'].includes(O.cvdMode));
-    const fund = !!O.fund, spot = wSpot(), liq = !!O.liq, opt = !!O.optf;
-    const key = [S.symbol, S.tf, d.candles[d.candles.length - 1][0], fund, spot, liq, opt].join('|');
+    const fund = !!O.fund, spot = wSpot(), liq = !!O.liq, opt = !!O.optf, want = [S.symbol, S.tf, fund, spot, liq, opt].join('|');
+    if (held(indState, want)) return;
+    const key = d.candles[d.candles.length - 1][0] + '|' + want;
     if (!force && key === indState.key && S.ind && Date.now() - (S.ind.at || 0) < (liq || opt ? 15000 : 30000)) return;
-    indState.busy = true;
+    indState.busy = want;
     try {
-      const r = await LT.api(`/api/indicators?symbol=${S.symbol}&tf=${S.tf}${fund ? '&fund=1' : ''}${spot ? '&spot=1' : ''}${liq ? '&liq=1' : ''}${opt ? '&opt=1' : ''}`);   // V71 : flux d'options ; V35 : funding ; V37 : spot ; V55 : liquidations
+      const r = await LT.once('ind', want, `/api/indicators?symbol=${S.symbol}&tf=${S.tf}${fund ? '&fund=1' : ''}${spot ? '&spot=1' : ''}${liq ? '&liq=1' : ''}${opt ? '&opt=1' : ''}`);   // V71 : flux d'options ; V35 : funding ; V37 : spot ; V55 : liquidations
       if (r.symbol !== S.symbol || r.tf !== S.tf || fund !== !!O.fund || spot !== wSpot() || liq !== !!O.liq || opt !== !!O.optf) return;
       r.at = Date.now(); indState.key = key; S.ind = r; S.version++;
-    } catch (e) { /* le prochain passage reessaiera */ } finally { indState.busy = false; }
+    } catch (e) { missed(indState, want, e); } finally { if (indState.busy === want) indState.busy = ''; }
   }
   // V39 : flux par taille d'ordre (adresse /api/sizeflow), toutes les 15 secondes au plus
-  const sizeState = {key: '', busy: false};
+  const sizeState = {key: '', busy: ''};
   async function pollSize(force) {
     const S = st(), d = S.data;
-    if (!mainVisible() || !S.mainOpts.sizes || !d || !d.candles || !d.candles.length || sizeState.busy) return;
-    const key = [S.symbol, S.tf, d.candles[d.candles.length - 1][0]].join('|');
+    const want = S.symbol + '|' + S.tf;
+    if (!mainVisible() || !S.mainOpts.sizes || !d || !d.candles || !d.candles.length || held(sizeState, want)) return;
+    const key = want + '|' + d.candles[d.candles.length - 1][0];
     if (!force && key === sizeState.key && S.size && Date.now() - (S.size.at || 0) < 15000) return;
-    sizeState.busy = true;
+    sizeState.busy = want;
     try {
-      const r = await LT.api(`/api/sizeflow?symbol=${S.symbol}&tf=${S.tf}`);
+      const r = await LT.once('sizes', want, `/api/sizeflow?symbol=${S.symbol}&tf=${S.tf}`);
       if (r.symbol !== S.symbol || r.tf !== S.tf) return;
       r.at = Date.now(); sizeState.key = key; S.size = r; S.version++;
-    } catch (e) { /* le prochain passage reessaiera */ } finally { sizeState.busy = false; }
+    } catch (e) { missed(sizeState, want, e); } finally { if (sizeState.busy === want) sizeState.busy = ''; }
   }
   // V71 : éventail des prix attendus et gros paris (options du Bitcoin), une fois par minute quand l'un des deux est affiché
   const optState = {busy: false, at: 0};
@@ -890,19 +930,19 @@ const Desk = (() => {
     const i = Math.floor((tms - H.t0) / ((H.t1 - H.t0) / H.cols));
     if (j < 0 || j >= H.rows || i < 0 || i >= H.cols) return null;
     const q = H.bytes[j * H.cols + i];
-    return q ? {q, lo: H.lo + j * H.rowsz, hi: H.lo + (j + 1) * H.rowsz} : null;
+    return q ? {q, lo: H.lo + j * H.rowsz, hi: H.lo + (j + 1) * H.rowsz, soft: !!H.soft && H.soft[i] === '1'} : null;
   }
   function heatTip(panel, x, y) {
     const S = st(), out = [];
     if (S.mainOpts.heat) {
       const c = cellAt(S.bookHeat, panel, x, y);
-      if (c) out.push(`<b>${LT.usdFmt(S.bookHeat.ref * Math.pow(c.q / 255, 2))}</b> en attente entre ${LT.fmtP(c.lo)} et ${LT.fmtP(c.hi)}<div class="muted small">${c.q >= 255 ? 'au plus fort de l\'image (99e centile ou plus) · ' : ''}carnet : achats et ventes additionnés, bourses choisies</div>`);
+      if (c) out.push(`<b>${LT.usdFmt(S.bookHeat.ref * Math.pow(c.q / 255, 2))}</b> en attente entre ${LT.fmtP(c.lo)} et ${LT.fmtP(c.hi)}<div class="muted small">${c.soft ? 'archives de Binance : moyenne d\'une tranche de 1 % du prix, les murs ne s\'y voient pas' : `${c.q >= 255 ? 'au plus fort de l\'image (99e centile ou plus) · ' : ''}carnet : achats et ventes additionnés, bourses choisies`}</div>`);
     }
     if (S.mainOpts.liqmap) {
       const c = cellAt(S.liqMap, panel, x, y);
       if (c) {
-        const H = S.liqMap, px = (c.lo + c.hi) / 2, amt = H.ref * Math.pow(c.q / 255, 1 / 0.85), coins = H.usd ? amt / px : amt;   // V47 : la carte est en dollars
-        out.push(`≈ <b>${LT.fmtQty(coins)} ${esc(H.unit || '')}</b> (${LT.usdFmt(coins * px)}) de positions à liquider entre ${LT.fmtP(c.lo)} et ${LT.fmtP(c.hi)}<div class="muted small">${c.q >= 255 ? 'au plus fort de l\'image · ' : ''}carte des liquidations : estimation (intérêt ouvert Binance, leviers 10× à 100×)</div>`);
+        const H = S.liqMap, px = (c.lo + c.hi) / 2, amt = H.ref * Math.pow(c.q / 255, 1 / 0.85) * (H.real || 1), coins = H.usd ? amt / px : amt;   // V47 : la carte est en dollars ; V72 : ramenée à l'échelle des vraies liquidations
+        out.push(`≈ <b>${LT.fmtQty(coins)} ${esc(H.unit || '')}</b> (${LT.usdFmt(coins * px)}) de positions à fermer de force entre ${LT.fmtP(c.lo)} et ${LT.fmtP(c.hi)}<div class="muted small">${c.q >= 255 ? 'au plus fort de l\'image · ' : ''}carte des liquidations : ordre de grandeur, calé sur les vraies liquidations</div>`);
       }
     }
     return out.length ? out.join('<div style="height:6px"></div>') : null;
@@ -912,6 +952,6 @@ const Desk = (() => {
     LT = lt;
     wireChooser(); wireUserTabs(); tidy69(); renderBar();
   }
-  return {init, apply, curSet, wsOf, rememberTf, isView, userTab, viewName, addTab, renameTab, deleteTab, hideTab, restoreTab, moveTab, resetBar, renderBar, renderUserTabs, firstTab, shownTabs, renderLegend, toggleChooser, closeChooser, renderTabs, setTab, openTab, onLayout, pollHeat, tick, tickTab, heatTip, viewOf, VIEWS, EL, PRESET, freshSet,
+  return {init, apply, curSet, wsOf, rememberTf, viewTf, isView, userTab, viewName, addTab, renameTab, deleteTab, hideTab, restoreTab, moveTab, resetBar, renderBar, renderUserTabs, firstTab, shownTabs, renderLegend, flowStatus, vwapStatus, toggleChooser, closeChooser, renderTabs, setTab, openTab, onLayout, pollHeat, tick, tickTab, heatTip, viewOf, VIEWS, EL, PRESET, freshSet,
     paneCfg, paneShown, setPane, paneAct, paneOpts, openChooser, setEl, MODELS, tidy69};
 })();

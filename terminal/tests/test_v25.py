@@ -6,7 +6,6 @@ import math
 import tempfile
 import unittest
 from datetime import datetime, timezone
-from unittest import mock
 
 from data import fed, fred, imf
 from engine import macromonth as mm
@@ -357,13 +356,6 @@ class MonthTests(unittest.TestCase):
         D = mv.Data({"DGS2": daily(ms(2026, 1, 1), self.NOW, lambda t: 4.0 if t < self.NOW - 91 * DAY else 3.5),
                      "DGS10": daily(ms(2026, 1, 1), self.NOW, lambda t: 4.2 if t < self.NOW - 91 * DAY else 4.0)})
         self.assertEqual(mm.curve_move(D, self.NOW)["kind"], "bull_steep")      # le 2 ans baisse plus que le 10 ans
-        txt, rows = mm.parse_banks("Analyse.\n<banques>\nbanque | date | baisses | taux | 10 ans | récession | S&P | dollar | crypto | source\n"
-                                   "|---|---|\nGoldman Sachs | 2026-10-03 | 2 | 3,25 | 4,10 | 30 % | 7000 | baisse | prudent | https://exemple.org/gs\n"
-                                   "JPMorgan | 2026-10-01 | ? | ? | 4,25 | 35 % | ? | stable | ? | pas une adresse\n</banques>\nFin.")
-        self.assertEqual(txt, "Analyse.\n\nFin.")
-        self.assertEqual([r["bank"] for r in rows], ["Goldman Sachs", "JPMorgan"])
-        self.assertEqual((rows[0]["cuts"], rows[0]["source"], rows[1]["cuts"], rows[1]["source"]), ("2", "https://exemple.org/gs", "", ""))
-        self.assertEqual(mm.parse_banks("rien"), ("rien", []))
 
     def test_build_month(self):
         f = fake_fred(self.NOW, True, False)
@@ -440,17 +432,6 @@ class ServiceTests(unittest.TestCase):
         n = len(sent)
         app.macro_month_tick(force=True)
         self.assertEqual(len(sent), n)                                            # une seule fois
-        answer = "Le mois.\n<banques>\nGoldman Sachs | 2026-10-20 | 2 | 3,25 | 4,1 | 25 % | 7200 | baisse | positif | https://exemple.org/gs\n</banques>"
-        with mock.patch.object(app.assistant, "ask", return_value={"ok": True, "answer": answer, "usd": 0.31, "model": "m"}) as ask:
-            res = app.macro_month_research(None)
-        self.assertTrue(res["ok"])
-        self.assertEqual(ask.call_args.kwargs["src"], "mois")
-        self.assertEqual(ask.call_args.kwargs["web_uses"], 10)
-        self.assertIn("Analyse macro du mois", ask.call_args.kwargs["context"])
-        b = svc.macro_month()["banks"]
-        self.assertEqual((b["text"], b["rows"][0]["bank"]), ("Le mois.", "Goldman Sachs"))
-        self.assertIn("Rapports des banques", svc.macro_month()["summary"])
-        self.assertTrue(svc.macro_months()["months"][0]["banks"])
         lec = svc.lecture("BTCUSDT") if svc.markets["BTCUSDT"].ready else None
         if lec:
             chip = next(c for c in lec["chips"] if c["key"] == "macroweek")

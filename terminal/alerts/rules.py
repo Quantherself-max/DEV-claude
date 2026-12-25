@@ -64,9 +64,9 @@ def prob_line(z: dict) -> str:
 
 def format_alert(kind: str, st: dict, z: dict) -> str:
     arrow = {"above": "▲", "below": "▼", "in": "◆"}[z["side"]]
-    where = {"above": "au-dessus du prix : plutot attiree vers le haut",
-             "below": "sous le prix : plutot attiree vers le bas",
-             "in": "le prix est dans la zone"}[z["side"]]
+    where = {"above": "au-dessus du prix",
+             "below": "sous le prix",
+             "in": "le prix est dedans"}[z["side"]]
     head = "🔔 Nouvelle confluence" if kind == "new" else "📍 Le prix approche la confluence"
     names = " + ".join(member_label(m) for m in sorted(zone_members(st, z), key=lambda m: m["price"]))
     return (f"{head} {arrow} {st['symbol']} {fmt_price(z['mid'])}\n"
@@ -74,7 +74,7 @@ def format_alert(kind: str, st: dict, z: dict) -> str:
             f"{names}\n"
             f"Score {z['score']} · prix {fmt_price(st['price'])}\n"
             f"{prob_line(z)}\n"
-            f"Regle « aimant » (hypothese non validee) : zone {where}.")
+            f"Zone {where}. Un repere : une zone n'attire pas le prix.")
 
 
 class AlertEngine:
@@ -268,26 +268,16 @@ class AlertEngine:
             self.started = True
 
     def startup_summary(self, st_by_symbol: dict):
+        """Zones déjà là au démarrage, si leurs alertes sont demandées. V72 : le mot de démarrage lui-même vient du pilote des idées (alerts/ideas.py)."""
         if not self.extras_on("alert_zones"):
-            cfg = self.cfg
-            d = getattr(cfg, "signal_direction", "both")
-            sens = (" Sens : achat seulement ; une configuration de vente t'arrive comme « alerte pour tes longs » (hors quota)." if d == "long" else
-                    " Sens : vente seulement ; une configuration d'achat t'arrive comme « alerte pour tes shorts » (hors quota)." if d == "short" else
-                    (" Une seule direction à la fois, toutes paires confondues : pas d'idée dans l'autre sens tant qu'une idée est en cours."
-                     if getattr(cfg, "signal_opposite", "hedge") == "never" else
-                     " Une idée dans l'autre sens peut arriver pendant une idée en cours : elle la couvre sans l'annuler (chaque idée garde son stop et ses objectifs)."))
-            text = ("✅ Terminal démarré. Tu ne recevras que les idées de trade "
-                    f"({cfg.signal_max_week} par semaine au maximum) "
-                    f"sur : {', '.join(cfg.symbols)}." + sens
-                    if getattr(cfg, "signal_on", True) else "✅ Terminal démarré (idées de trade désactivées dans les réglages).")
-        else:
-            lines = []
-            for sym, st in st_by_symbol.items():
-                for z in sorted([z for z in st["zones"] if self.qualifies(z)], key=lambda z: z["distAtr"])[:5]:
-                    arrow = {"above": "▲", "below": "▼", "in": "◆"}[z["side"]]
-                    names = " + ".join(member_label(m) for m in sorted(zone_members(st, z), key=lambda m: m["price"]))
-                    lines.append(f"{arrow} {sym} {fmt_price(z['mid'])} ({sigeng.fmt_pct(z['distPct'], 2, sign=True)}) · {names}")
-            text = "✅ Terminal demarre\n" + ("\n".join(lines) if lines else "Aucune confluence active pour l'instant.")
+            return
+        lines = []
+        for sym, st in st_by_symbol.items():
+            for z in sorted([z for z in st["zones"] if self.qualifies(z)], key=lambda z: z["distAtr"])[:5]:
+                arrow = {"above": "▲", "below": "▼", "in": "◆"}[z["side"]]
+                names = " + ".join(member_label(m) for m in sorted(zone_members(st, z), key=lambda m: m["price"]))
+                lines.append(f"{arrow} {sym} {fmt_price(z['mid'])} ({sigeng.fmt_pct(z['distPct'], 2, sign=True)}) · {names}")
+        text = "📍 Zones à surveiller\n" + ("\n".join(lines) if lines else "Aucune confluence active pour l'instant.")
         if os.environ.get("LIQ_RESTART"):                         # relance apres une mise a jour : Telegram reste reserve aux idees de trade
             ok, detail = False, "relance automatique (mise à jour) : message non envoyé"
         else:

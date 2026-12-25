@@ -1,125 +1,234 @@
-"""Absorptions (V21) : beaucoup d'ordres AGRESSIFS d'un cote, et pourtant le prix ne va pas dans leur sens. En face, des ordres passifs
-(souvent caches et reapprovisionnes au fur et a mesure) ont tout « absorbe ».
+"""Absorptions : beaucoup d'ordres AGRESSIFS arrivent à un bout de la bougie, et le prix revient quand même. En face, des ordres posés ont tout encaissé.
 
-DETECTION sur les bougies. Delta = volume acheteur agressif - volume vendeur agressif, VRAI chez Binance (jamais estime ici) :
-  - absorption ACHETEUSE (les vendeurs sont absorbes : signal haussier) : delta tres negatif, au moins Z_MIN ecarts-types de la normale
-    des N_NORM bougies precedentes, sur une bougie qui finit pourtant en HAUSSE (cloture au-dessus de l'ouverture) ;
-  - absorption VENDEUSE (les acheteurs sont absorbes : signal baissier) : delta tres positif sur une bougie qui finit en BAISSE ;
-  - « au plus bas » (« au plus haut ») : la bougie fait le plus bas (plus haut) des EXT bougies precedentes : les vendeurs (acheteurs)
-    ont pousse jusqu'a un nouvel extreme et y ont ete absorbes.
-Echelle du delta : racine de la moyenne des carres des deltas des N_NORM bougies precedentes (rien du futur).
+Jusqu'à la V71, une absorption était une bougie dont le delta TOTAL allait contre son sens. Deux défauts : on ne savait pas à quel prix les ordres
+avaient été encaissés, et la règle ne se déclenchait presque jamais sur les grandes unités (une vingtaine de fois en sept ans en 4 heures).
 
-MESURE (study) : apres chaque absorption, sur les H bougies suivantes,
-  - le prix va-t-il dans le sens de l'absorption (hausse apres une absorption acheteuse) ?
-  - le plus bas (plus haut) de la bougie d'absorption tient-il ?
-face a des bougies SEMBLABLES (meme sens, corps a +/- 30 % en ATR, volume relatif a +/- 30 %, meme distance entre la cloture et le plus
-bas (plus haut) a +/- 30 % ou 0,1 ATR, meme position au plus bas / plus haut des EXT bougies ou non) dont le delta est ORDINAIRE (a moins
-d'1 ecart-type de zero) : meme mouvement du prix, meme meche, flux normal. On isole ainsi ce qu'ajoute le delta. Les NCONT plus proches dans
-le temps. V22 : la meche est appariee (sans elle, la longue meche basse d'une absorption acheteuse eloignait son plus bas du prix et le
-faisait « tenir » plus souvent par simple mecanique).
-Moities de la periode pour la stabilite, comme les autres mesures du terminal. Module PUR."""
+LA RÈGLE DE LA V72 (bougies fermées, vrai volume acheteur et vendeur agressif de Binance, jamais estimé) :
+  - VENTES ABSORBÉES (« bull ») : dans le quart le plus bas de la bougie, les ventes agressives dépassent les achats d'au moins Z_MIN fois
+    l'habitude (racine de la moyenne des carrés des N_NORM bougies précédentes, rien du futur), et la bougie finit dans sa moitié haute ;
+  - ACHATS ABSORBÉS (« bear ») : la même chose à l'envers, dans le quart le plus haut, et la bougie finit dans sa moitié basse ;
+  - FORTE : Z_STRONG fois l'habitude, avec un volume d'au moins STRONG_VR fois la normale ;
+  - CASSÉE : une bougie suivante a clôturé au-delà du bout de la bougie : le prix défendu n'a pas tenu.
+Où, dans la bougie, les ordres sont-ils arrivés ? D'après chaque transaction (engine/footprint.py) quand on les a, sinon d'après les bougies plus
+fines qui la composent, chacune comptée à son prix typique.
+
+MESURE (study) : après chaque absorption, sur les H bougies suivantes, le prix va-t-il dans son sens, et le bout de la bougie tient-il ? Face à des
+bougies SEMBLABLES (même amplitude et même volume à 30 % près, même distance entre la clôture et le bout testé, même position au plus bas ou au plus
+haut des EXT bougies) dont le flux au même endroit est ORDINAIRE (moins d'une fois l'habitude). On isole ainsi ce qu'ajoutent les ordres. Moitiés de
+la période pour la stabilité, comme les autres mesures du terminal. Module PUR."""
 from __future__ import annotations
 import math
+from bisect import bisect_left
 from collections import deque
 
-VERSION = 3              # V22 : temoins apparies aussi sur la meche (distance cloture - extreme) et la position au plus bas / plus haut
-N_NORM = 96            # bougies precedentes pour l'echelle du delta et le volume habituel
-Z_MIN = 2.0            # delta d'au moins 2 ecarts-types contre le sens de la bougie
-EXT = 12               # « au plus bas / au plus haut » des 12 bougies precedentes
-STRONG_VR = 1.3        # V21.1 : absorption FORTE = au moins 3 ecarts-types OU au plus bas / plus haut, ET volume >= 1,3 fois la normale
-CLUSTER = 3            # une seule absorption affichee (la plus forte) par grappe de 3 bougies du meme cote
+VERSION = 4              # V72 : le flux est lu au bout de la bougie, plus sur toute la bougie
+PART = 0.25              # le quart le plus bas (le plus haut) de la bougie
+N_NORM = 96              # bougies précédentes pour l'habitude du flux et du volume
+Z_MIN = 2.0
+Z_STRONG = 3.0
+STRONG_VR = 1.3
+EXT = 12                 # « au plus bas / au plus haut » des 12 bougies précédentes
+CLUSTER = 3              # une seule absorption affichée (la plus forte) par grappe de 3 bougies du même côté
 HORIZONS = (1, 4, 12, 24, 72)
-PRIMARY = 4            # horizon de reference des verdicts : les 4 bougies suivantes (fixe avant toute mesure)
+PRIMARY = 4              # horizon de référence des verdicts : les 4 bougies suivantes (fixé avant toute mesure)
 NCONT = 20
-WIN = 10000            # ecart maximal (en bougies) pour chercher des bougies semblables ; les NCONT plus proches dans le temps sont pris d'abord
-                       # (V22 : 600 ne suffisait plus une fois la meche appariee : trop d'absorptions sans temoins)
-SIDE_TXT = {"bull": "acheteuse", "bear": "vendeuse"}
-
-
-def arrays(src):
-    """(t, o, h, l, c, v, d) depuis une liste de Candle (delta = 2 x volume acheteur agressif - volume) ou un fine.Bars (colonne d)."""
-    if hasattr(src, "step") and hasattr(src, "d"):
-        return list(src.t), list(src.o), list(src.h), list(src.l), list(src.c), list(src.v), list(src.d)
-    t, o, h, l, c, v, d = [], [], [], [], [], [], []
-    for k in src:
-        t.append(k.t); o.append(k.o); h.append(k.h); l.append(k.l); c.append(k.c); v.append(k.v); d.append(2.0 * k.tb - k.v)
-    return t, o, h, l, c, v, d
+MISFIT = 0.02            # part du volume de l'empreinte tolérée hors de la bougie
+WIN = 10000              # écart maximal (en bougies) pour chercher des bougies semblables ; les NCONT plus proches dans le temps
+SIDE_TXT = {"bull": "Ventes absorbées", "bear": "Achats absorbés"}
 
 
 def has_real_delta(candles) -> bool:
-    """Au moins 80 % des bougies recentes portent un volume acheteur agressif : donnee reelle de la bourse (sinon pas d'absorption)."""
+    """Au moins 80 % des bougies récentes portent un volume acheteur agressif : donnée réelle de la bourse (sinon pas d'absorption)."""
     xs = [k for k in candles[-300:] if k.v > 0]
     return bool(xs) and sum(1 for k in xs if k.tb > 0) >= 0.8 * len(xs)
 
 
-def features(t, o, h, l, c, v, d, n: int = N_NORM, ext: int = EXT):
-    """Par bougie i (les n premieres exclues) : z (delta en ecarts-types), vr (volume / volume moyen), body (corps en ATR), atr,
-    lowExt / highExt (plus bas / plus haut des ext bougies precedentes). None ou False quand l'historique ne suffit pas."""
+# ---------- où les ordres agressifs sont arrivés dans la bougie ----------
+def quarters(lo: float, hi: float) -> tuple:
+    """Limites du quart le plus bas et du quart le plus haut, bord compris : un prix pile dessus compte toujours (l'arrondi des nombres à virgule le
+    comptait ou l'oubliait au hasard ; une bougie de PUMP n'a parfois qu'une vingtaine de prix)."""
+    w = PART * (hi - lo) + 1e-9 * hi
+    return lo + w, hi - w
+
+
+def ends(bars, sub) -> list:
+    """Par bougie de `bars` : (achats, ventes) agressifs du quart le plus bas, puis du quart le plus haut (en pièces), d'après les bougies plus fines
+    `sub` (fine.Bars, au moins trois par bougie), chacune à son prix typique. None quand il en manque une."""
+    out, need = [], int(round(bars.step / sub.step))
+    if need < 3:
+        return [None] * len(bars)
+    T, H, L, C, V, D = sub.t, sub.h, sub.l, sub.c, sub.v, sub.d
+    j, n = 0, len(T)
+    for i in range(len(bars)):
+        t0, lo, hi = bars.t[i], bars.l[i], bars.h[i]
+        while j < n and T[j] < t0:
+            j += 1
+        a, b = quarters(lo, hi)
+        k, got, r = j, 0, [0.0, 0.0, 0.0, 0.0]
+        while k < n and T[k] < t0 + bars.step:
+            p, buy = (H[k] + L[k] + C[k]) / 3.0, (V[k] + D[k]) / 2.0
+            if p <= a:
+                r[0] += buy
+                r[1] += V[k] - buy
+            if p >= b:
+                r[2] += buy
+                r[3] += V[k] - buy
+            got += 1
+            k += 1
+        j = k
+        out.append(tuple(r) if got == need else None)
+    return out
+
+
+def _trades(fp, t0: int, t1: int, lo: float, hi: float):
+    """Les transactions de la bougie, par pas de prix : [(indice, prix, achats, ventes)]. None si l'empreinte ne la couvre pas en entier, ou si plus de
+    MISFIT de son volume tombe hors de la bougie : les deux ne parlent alors pas de la même chose, et un faux prix vaut moins que pas de prix."""
+    if fp is None or not fp.complete(t0, t1):
+        return None
+    out, tot, off, a, b = [], 0.0, 0.0, lo - fp.step, hi + fp.step
+    for _, rows in fp._items(t0, t1):
+        for i, x, y in rows:
+            p = fp.price_of(i)
+            tot += x + y
+            if a <= p <= b:
+                out.append((i, p, x, y))
+            else:
+                off += x + y
+    return out if tot > 0 and off <= MISFIT * tot else None
+
+
+def ends_exact(fp, t0: int, t1: int, lo: float, hi: float):
+    """La même chose avec chaque transaction (engine/footprint.Footprint) ; None si l'empreinte ne couvre pas toute la bougie (voir _trades)."""
+    got = _trades(fp, t0, t1, lo, hi)
+    if got is None:
+        return None
+    (a, b), r = quarters(lo, hi), [0.0, 0.0, 0.0, 0.0]
+    for _, p, x, y in got:
+        if p <= a:
+            r[0] += x
+            r[1] += y
+        if p >= b:
+            r[2] += x
+            r[3] += y
+    return tuple(r)
+
+
+def place(side: str, t0: int, t1: int, lo: float, hi: float, fp=None, sub=None):
+    """Le prix où l'essentiel a été encaissé, dans le quart concerné : (prix, vrai si connu à la transaction près). Avec l'empreinte : le prix moyen de la
+    tranche (un douzième de la bougie) où les agressifs dominent le plus ; sinon le prix moyen de leurs ordres, d'après les bougies plus fines."""
+    bull = side == "bull"
+    a, b = quarters(lo, hi)
+    got = _trades(fp, t0, t1, lo, hi) if hi > lo else None
+    if got:
+        acc = {}
+        for i, p, x, y in got:
+            if p <= a if bull else p >= b:
+                e = acc.setdefault(i, [0.0, 0.0])
+                e[0] += y if bull else x                                  # les agressifs
+                e[1] += x if bull else y
+        if acc:
+            R, best = max(1, int(round((hi - lo) / 12.0 / fp.step))), None
+            for i in sorted(acc):
+                win = [acc[j] for j in range(i, i + R) if j in acc]
+                net = sum(e[0] - e[1] for e in win)
+                if best is None or net > best[0]:
+                    best = (net, i)
+            js = [j for j in range(best[1], best[1] + R) if j in acc]
+            q = sum(acc[j][0] for j in js)
+            if q > 0:
+                return sum(acc[j][0] * fp.price_of(j) for j in js) / q, True
+    if sub is not None:
+        q = pq = 0.0
+        for k in range(sub.idx(t0), len(sub)):
+            if sub.t[k] >= t1:
+                break
+            p = (sub.h[k] + sub.l[k] + sub.c[k]) / 3.0
+            if p <= a if bull else p >= b:
+                w = (sub.v[k] - sub.d[k] if bull else sub.v[k] + sub.d[k]) / 2.0
+                q += w
+                pq += w * p
+        if q > 0:
+            return pq / q, False
+    return (lo if bull else hi), False
+
+
+# ---------- détection ----------
+def features(bars, flow, n: int = N_NORM, ext: int = EXT):
+    """Par bougie : z du quart bas (négatif : ventes) et du quart haut (positif : achats), volume relatif, amplitude en ATR, ATR, plus bas / plus haut des
+    `ext` bougies précédentes. None ou False tant que l'habitude n'est pas connue ou que le flux de la bougie manque (elle ne compte alors pas)."""
+    h, l, c, v = bars.h, bars.l, bars.c, bars.v
     N = len(c)
-    z, vr, body, atr = [None] * N, [None] * N, [None] * N, [None] * N
+    zl, zh, vr, rr, atr = ([None] * N for _ in range(5))
     lo_ext, hi_ext = [False] * N, [False] * N
-    s2 = sv = 0.0
+    past: deque = deque()
+    s = [0.0, 0.0, 0.0]
     a = None
     for i in range(N):
-        if i >= n and a:
-            if i % 2000 == 0:                                   # recalcul exact de temps en temps (erreurs d'arrondi des sommes glissantes)
-                s2 = sum(x * x for x in d[i - n:i])
-                sv = sum(v[i - n:i])
-            rms, mv = math.sqrt(max(s2, 0.0) / n), sv / n
-            if rms > 0 and mv > 0:
-                z[i], vr[i], body[i], atr[i] = d[i] / rms, v[i] / mv, (c[i] - o[i]) / a, a
-                lo_ext[i] = l[i] <= min(l[max(0, i - ext):i])
-                hi_ext[i] = h[i] >= max(h[max(0, i - ext):i])
+        f = flow[i]
+        if f is not None:
+            x, y = f[0] - f[1], f[2] - f[3]
+            if len(past) >= n and a:
+                if i % 2000 == 0:                                        # recalcul exact de temps en temps (erreurs d'arrondi des sommes glissantes)
+                    s = [sum(p[k] for p in past) for k in range(3)]
+                r0, r1, mv = math.sqrt(max(s[0], 0.0) / n), math.sqrt(max(s[1], 0.0) / n), s[2] / n
+                if r0 > 0 and r1 > 0 and mv > 0:
+                    zl[i], zh[i], vr[i], rr[i], atr[i] = x / r0, y / r1, v[i] / mv, (h[i] - l[i]) / a, a
+                    lo_ext[i] = l[i] <= min(l[max(0, i - ext):i])
+                    hi_ext[i] = h[i] >= max(h[max(0, i - ext):i])
+            e = (x * x, y * y, v[i])
+            past.append(e)
+            for k in range(3):
+                s[k] += e[k]
+            if len(past) > n:
+                e = past.popleft()
+                for k in range(3):
+                    s[k] -= e[k]
         tr = h[i] - l[i] if i == 0 else max(h[i] - l[i], abs(h[i] - c[i - 1]), abs(l[i] - c[i - 1]))
         a = tr if a is None else (a * 13 + tr) / 14
-        s2 += d[i] * d[i]
-        sv += v[i]
-        if i >= n:
-            s2 -= d[i - n] * d[i - n]
-            sv -= v[i - n]
-    return z, vr, body, atr, lo_ext, hi_ext
+    return zl, zh, vr, rr, atr, lo_ext, hi_ext
 
 
-def side_of(zi, oi, ci, z_min: float = Z_MIN):
-    if zi is None:
-        return None
-    if zi <= -z_min and ci > oi:
-        return "bull"
-    if zi >= z_min and ci < oi:
-        return "bear"
-    return None
+def _clv(h, l, c) -> float:
+    return (2 * c - h - l) / (h - l) if h > l else 0.0
 
 
-def grade_of(zi, ex, z_min: float = Z_MIN) -> int:
-    return 1 + (abs(zi) >= 1.5 * z_min) + bool(ex)
+def side_of(zl, zh, clv, z_min: float = Z_MIN):
+    """Ventes encaissées en bas (« bull »), achats encaissés en haut (« bear »), ou None. Les deux dans la même bougie : la plus forte."""
+    bull = zl is not None and zl <= -z_min and clv >= 0
+    bear = zh is not None and zh >= z_min and clv <= 0
+    if bull and bear:
+        return "bull" if -zl >= zh else "bear"
+    return "bull" if bull else "bear" if bear else None
 
 
-def is_strong(zi, ex, vri, z_min: float = Z_MIN) -> bool:
-    """Absorption FORTE (V21.1, ce que le graphique montre par defaut) : delta d'au moins 3 ecarts-types ou bougie au plus bas / plus haut
-    des EXT precedentes, ET volume d'au moins STRONG_VR fois la normale (un vrai effort)."""
-    return grade_of(zi, ex, z_min) >= 2 and vri is not None and vri >= STRONG_VR
+def is_strong(z, vr) -> bool:
+    return z is not None and abs(z) >= Z_STRONG and vr is not None and vr >= STRONG_VR
 
 
-def detect(src, last: int | None = None, n: int = N_NORM, z_min: float = Z_MIN, ext: int = EXT) -> list:
-    """Absorptions des bougies donnees (toutes FERMEES : l'appelant retire la bougie en cours), au plus sur les `last` dernieres.
-    [{t, side, price (plus bas pour acheteuse, plus haut pour vendeuse), delta, volume, z, vr, body, clv, extreme, grade, strong, top}]
-    top : la plus forte de sa grappe (CLUSTER bougies de part et d'autre, meme cote) : une seule marque par grappe a l'affichage."""
-    t, o, h, l, c, v, d = arrays(src)
-    z, vr, body, atr, lo_ext, hi_ext = features(t, o, h, l, c, v, d, n, ext)
-    out, idx = [], []
-    for i in range(max(n, len(c) - last if last else 0), len(c)):
-        side = side_of(z[i], o[i], c[i], z_min)
+def detect(bars, flow, last: int | None = None, n: int = N_NORM, z_min: float = Z_MIN, ext: int = EXT) -> list:
+    """Absorptions des bougies données (toutes FERMÉES : l'appelant retire la bougie en cours), au plus sur les `last` dernières.
+    [{t, end, side, price (le bout défendu), open, close, high, low, qty (pièces encaissées), part (part de tous les ordres du même sens de la
+    bougie), z, vr, clv, extreme, strong, top, broken (heure de clôture de la bougie qui a cassé, ou None)}]
+    top : la plus forte de sa grappe (CLUSTER bougies de part et d'autre, même côté) : une seule marque par grappe à l'affichage."""
+    t, o, h, l, c, v, d = bars.t, bars.o, bars.h, bars.l, bars.c, bars.v, bars.d
+    zl, zh, vr, _, _, lo_ext, hi_ext = features(bars, flow, n, ext)
+    out, idx, N = [], [], len(c)
+    for i in range(max(n, N - last if last else 0), N):
+        clv = _clv(h[i], l[i], c[i])
+        side = side_of(zl[i], zh[i], clv, z_min)
         if not side:
             continue
-        rng = h[i] - l[i]
-        ex = lo_ext[i] if side == "bull" else hi_ext[i]
-        out.append({"t": int(t[i]), "side": side, "price": l[i] if side == "bull" else h[i], "open": o[i], "close": c[i], "high": h[i], "low": l[i],
-                    "delta": d[i], "volume": v[i], "z": round(z[i], 2), "vr": round(vr[i], 2), "body": round(body[i], 3),
-                    "clv": round((2 * c[i] - h[i] - l[i]) / rng, 3) if rng > 0 else 0.0, "extreme": bool(ex),
-                    "grade": grade_of(z[i], ex, z_min), "strong": is_strong(z[i], ex, vr[i], z_min)})
+        bull = side == "bull"
+        z, qty, same = (zl[i], flow[i][1], (v[i] - d[i]) / 2) if bull else (zh[i], flow[i][2], (v[i] + d[i]) / 2)
+        edge = l[i] if bull else h[i]
+        cut = next((j for j in range(i + 1, N) if (c[j] < edge if bull else c[j] > edge)), None)
+        out.append({"t": int(t[i]), "end": int(t[i] + bars.step), "side": side, "price": edge, "open": o[i], "close": c[i], "high": h[i], "low": l[i],
+                    "qty": qty, "part": round(min(1.0, qty / same), 3) if same > 0 else None, "z": round(z, 2), "vr": round(vr[i], 2), "clv": round(clv, 3),
+                    "extreme": bool(lo_ext[i] if bull else hi_ext[i]), "strong": is_strong(z, vr[i]),
+                    "broken": int(t[cut] + bars.step) if cut is not None else None})
         idx.append(i)
-    key = lambda e: (e["strong"], e["grade"], abs(e["z"]))
-    for e, i in zip(out, idx):                                 # a egalite, la plus ancienne de la grappe l'emporte
+    key = lambda e: (e["strong"], abs(e["z"]))
+    for e, i in zip(out, idx):                                 # à égalité, la plus ancienne de la grappe l'emporte
         e["top"] = not any(f["side"] == e["side"] and j != i and abs(j - i) <= CLUSTER and (key(f) > key(e) or (key(f) == key(e) and j < i))
                            for f, j in zip(out, idx))
     return out
@@ -127,7 +236,7 @@ def detect(src, last: int | None = None, n: int = N_NORM, z_min: float = Z_MIN, 
 
 # ---------- mesure ----------
 def _paired(groups):
-    """groups : par evenement, liste de couples (resultat 0/1 ou reel, moyenne des temoins). Taux, ecart et statistique t."""
+    """groups : par événement, liste de couples (résultat 0/1 ou réel, moyenne des témoins). Taux, écart et statistique t."""
     xs = [(x, y) for g in groups for x, y in g]
     n = len(xs)
     if n < 30:
@@ -140,13 +249,13 @@ def _paired(groups):
 
 
 def _future_extremes(h, l, horizons):
-    """{h: (plus bas, plus haut) des bougies i+1 .. i+h} (None au-dela de la fin)."""
+    """{h: (plus bas, plus haut) des bougies i+1 .. i+h} (None au-delà de la fin)."""
     N = len(h)
     out = {}
     for hz in horizons:
         lo, hi = [None] * N, [None] * N
         qa, qb = deque(), deque()
-        for j in range(N):                                     # fenetre [j - hz + 1, j] = bougies i+1 .. i+hz pour i = j - hz
+        for j in range(N):                                     # fenêtre [j - hz + 1, j] = bougies i+1 .. i+hz pour i = j - hz
             while qa and l[qa[-1]] >= l[j]:
                 qa.pop()
             qa.append(j)
@@ -165,7 +274,7 @@ def _future_extremes(h, l, horizons):
 
 
 def _verdict(r, r1, r2):
-    """Net : |t| >= 2 sur toute la periode ET meme signe sur les deux moities ; contraire : net mais dans l'autre sens ; instable : |t| >= 2
+    """Net : |t| >= 2 sur toute la période ET même signe sur les deux moitiés ; contraire : net mais dans l'autre sens ; instable : |t| >= 2
     sans confirmation ; hasard ; insuffisant."""
     t, dd = r.get("t"), r.get("diff")
     if t is None or dd is None:
@@ -177,52 +286,55 @@ def _verdict(r, r1, r2):
     return "instable" if abs(t) >= 2 else "hasard"
 
 
-def study(src, horizons=HORIZONS, primary: int = PRIMARY, n: int = N_NORM, z_min: float = Z_MIN, ext: int = EXT,
+def study(bars, flow, horizons=HORIZONS, primary: int = PRIMARY, n: int = N_NORM, z_min: float = Z_MIN, ext: int = EXT,
           ncont: int = NCONT, win: int = WIN) -> dict:
-    """Mesure des absorptions sur des bougies au VRAI delta (fermees, continues). Voir l'en-tete du module."""
-    t, o, h, l, c, v, d = arrays(src)
+    """Mesure des absorptions sur des bougies fermées et continues. Voir l'en-tête du module."""
+    t, h, l, c = bars.t, bars.h, bars.l, bars.c
     N = len(c)
-    if N < n + 300:
+    if N < n + 300 or sum(1 for f in flow if f is not None) < n + 300:
         return {"ready": False, "bars": N}
-    z, vr, body, atr, lo_ext, hi_ext = features(t, o, h, l, c, v, d, n, ext)
+    zl, zh, vr, rr, atr, lo_ext, hi_ext = features(bars, flow, n, ext)
+    clv = [_clv(h[i], l[i], c[i]) for i in range(N)]
     H = sorted(set(list(horizons) + [primary]))
     fut = _future_extremes(h, l, H)
     half = (n + N) // 2
+    side = [side_of(zl[i], zh[i], clv[i], z_min) for i in range(N)]
 
     def outcome(k, hz, sgn):
         if k + hz >= N:
             return None
-        lo, hi = fut[hz][0][k], fut[hz][1][k]
         up = int((c[k + hz] - c[k]) * sgn > 0)
-        hold = int(lo > l[k]) if sgn > 0 else int(hi < h[k])
+        hold = int(fut[hz][0][k] > l[k]) if sgn > 0 else int(fut[hz][1][k] < h[k])
         return up, hold, (c[k + hz] / c[k] - 1.0) * 100.0 * sgn
 
-    def cushion(j, sgn):                                      # distance entre la cloture et l'extreme teste, en ATR (la meche du cote de l'absorption)
-        return ((c[j] - l[j]) if sgn > 0 else (h[j] - c[j])) / atr[j]
-
-    def controls(i, sgn):
-        out, bi, vi = [], body[i], vr[i]
-        if not bi or not vi or not atr[i]:
-            return out
-        ci, ex = cushion(i, sgn), (lo_ext if sgn > 0 else hi_ext)
-        tol = max(0.1, 0.3 * ci)
-        for dj in range(1, win + 1):
-            if i - dj < n and i + dj >= N - 1:
-                break
-            for j in (i - dj, i + dj):
-                if n <= j < N - 1 and z[j] is not None and abs(z[j]) < 1.0 and body[j] and (body[j] > 0) == (bi > 0) \
-                        and abs(body[j] / bi - 1) <= 0.3 and abs(vr[j] / vi - 1) <= 0.3 and ex[j] == ex[i] and abs(cushion(j, sgn) - ci) <= tol:
-                    out.append(j)
-                    if len(out) >= ncont:
-                        return out
-        return out
-
     res = {}
-    for side, sgn in (("bull", 1), ("bear", -1)):
-        evs = [i for i in range(n, N - 1) if side_of(z[i], o[i], c[i], z_min) == side]
-        recs = []                                              # (i, extreme, {h: (resultat, moyenne temoins) x 3})
+    for name, sgn, z, exs in (("bull", 1, zl, lo_ext), ("bear", -1, zh, hi_ext)):
+        cush = [None if atr[i] is None else ((c[i] - l[i]) if sgn > 0 else (h[i] - c[i])) / atr[i] for i in range(N)]
+        pool = {x: [j for j in range(n, N - 1) if z[j] is not None and abs(z[j]) < 1.0 and clv[j] * sgn >= 0 and exs[j] == x and rr[j]] for x in (False, True)}
+
+        def controls(i):
+            js, out = pool[exs[i]], []
+            a = b = bisect_left(js, i)
+            tol = max(0.1, 0.3 * cush[i])
+            while len(out) < ncont:                              # les plus proches dans le temps d'abord, de part et d'autre
+                da = i - js[a - 1] if a > 0 else win + 1
+                db = js[b] - i if b < len(js) else win + 1
+                if min(da, db) > win:
+                    break
+                if da <= db:
+                    a -= 1
+                    j = js[a]
+                else:
+                    j = js[b]
+                    b += 1
+                if j != i and abs(rr[j] / rr[i] - 1) <= 0.3 and abs(vr[j] / vr[i] - 1) <= 0.3 and abs(cush[j] - cush[i]) <= tol:
+                    out.append(j)
+            return out
+
+        evs = [i for i in range(n, N - 1) if side[i] == name and rr[i] and vr[i]]
+        recs = []                                              # (i, au plus bas / haut, {h: (résultat, moyenne des témoins) x 3}, forte)
         for i in evs:
-            ctl = controls(i, sgn)
+            ctl = controls(i)
             if len(ctl) < 3:
                 continue
             per = {}
@@ -232,8 +344,7 @@ def study(src, horizons=HORIZONS, primary: int = PRIMARY, n: int = N_NORM, z_min
                 if x is None or not ys:
                     continue
                 per[hz] = tuple((x[q], sum(y[q] for y in ys) / len(ys)) for q in range(3))
-            ex = lo_ext[i] if sgn > 0 else hi_ext[i]
-            recs.append((i, ex, per, is_strong(z[i], ex, vr[i], z_min)))
+            recs.append((i, exs[i], per, is_strong(z[i], vr[i])))
 
         def agg(sel, hz):
             g = [r[2][hz] for r in sel if hz in r[2]]
@@ -250,20 +361,19 @@ def study(src, horizons=HORIZONS, primary: int = PRIMARY, n: int = N_NORM, z_min
         first = agg([r for r in recs if r[0] < half], primary)
         second = agg([r for r in recs if r[0] >= half], primary)
         extreme = agg([r for r in recs if r[1]], primary)
-        strong = [r for r in recs if r[3]]                    # V21.1 : seulement les absorptions fortes (ce que montre le graphique)
+        strong = [r for r in recs if r[3]]                    # seulement les absorptions fortes (ce que montre le graphique)
         sa, s1, s2 = agg(strong, primary), agg([r for r in strong if r[0] < half], primary), agg([r for r in strong if r[0] >= half], primary)
         p = hs[str(primary)]
-        res[side] = {"n": len(evs), "matched": len(recs), "extreme": sum(1 for r in recs if r[1]), "per1000": round(1000 * len(evs) / max(1, N - n), 2),
+        res[name] = {"n": len(evs), "matched": len(recs), "extreme": sum(1 for r in recs if r[1]), "per1000": round(1000 * len(evs) / max(1, N - n), 2),
                      "h": hs, "first": first, "second": second, "extremeOnly": extreme,
                      "verdict": {"up": _verdict(p["up"], first["up"], second["up"]), "hold": _verdict(p["hold"], first["hold"], second["hold"])},
                      "strong": {"n": len(strong), "per1000": round(1000 * len(strong) / max(1, N - n), 2), "agg": sa, "first": s1, "second": s2,
                                 "verdict": {"up": _verdict(sa["up"], s1["up"], s2["up"]), "hold": _verdict(sa["hold"], s1["hold"], s2["hold"])}}}
     base = {}
-    for hz in H:                                              # taux de hausse de toutes les bougies (reference)
+    for hz in H:                                              # taux de hausse de toutes les bougies (référence)
         ups = [int(c[k + hz] > c[k]) for k in range(n, N - hz)]
         base[str(hz)] = sum(ups) / len(ups) if ups else None
-    step = int(t[1] - t[0]) if N > 1 else 0
-    return {"ready": True, "bars": N, "from": int(t[n]), "to": int(t[-1]), "step": step, "zMin": z_min, "norm": n, "ext": ext,
+    return {"ready": True, "bars": N, "from": int(t[n]), "to": int(t[-1]), "step": int(bars.step), "zMin": z_min, "norm": n, "ext": ext,
             "horizons": H, "primary": primary, "bull": res["bull"], "bear": res["bear"], "base": base}
 
 
@@ -289,7 +399,7 @@ VERDICT_TXT = {"net": "effet net et stable", "contraire": "effet CONTRAIRE, net 
 
 
 def summary(st: dict, label: str = "") -> list:
-    """Constats lisibles : [{side, verdict, text}] (verdict du sens pris sur l'horizon de reference)."""
+    """Constats lisibles : [{side, verdict, text}] (verdict du sens pris sur l'horizon de référence)."""
     if not st or not st.get("ready"):
         return []
     out = []
@@ -301,21 +411,21 @@ def summary(st: dict, label: str = "") -> list:
         up, hold = p["up"], p["hold"]
         mv = "monte" if side == "bull" else "baisse"
         ext = "plus bas" if side == "bull" else "plus haut"
-        txt = (f"Absorption {SIDE_TXT[side]} ({label + ', ' if label else ''}bougies de {u}, {s['n']} cas) : dans les {st['primary']} bougies suivantes, le prix "
+        txt = (f"{SIDE_TXT[side]} ({label + ', ' if label else ''}bougies de {u}, {s['n']} cas) : dans les {st['primary']} bougies suivantes, le prix "
                f"{mv} {_pct(up['rate'])} du temps, contre {_pct(up['control'])} après une bougie semblable au flux ordinaire (écart {_pts(up['diff'])}, "
                f"statistique {_num(up['t'])}) : {VERDICT_TXT[s['verdict']['up']]}. Le {ext} de la bougie tient {_pct(hold['rate'])} du temps, contre "
                f"{_pct(hold['control'])} : {VERDICT_TXT[s['verdict']['hold']]}.")
         sg = s.get("strong")
         if sg and sg["agg"]["up"]["rate"] is not None:
             su = sg["agg"]["up"]
-            txt += (f" Absorptions fortes seulement ({sg['n']} cas, celles que le graphique montre par défaut) : le prix {mv} {_pct(su['rate'])} du temps, "
+            txt += (f" Les fortes seulement ({sg['n']} cas, celles que le graphique montre par défaut) : le prix {mv} {_pct(su['rate'])} du temps, "
                     f"contre {_pct(su['control'])} : {VERDICT_TXT[sg['verdict']['up']]}.")
         out.append({"side": side, "verdict": s["verdict"]["up"], "holdVerdict": s["verdict"]["hold"], "text": txt})
     return out
 
 
 def compact(st: dict):
-    """Ce que le graphique et la Lecture affichent : par cote, taux a l'horizon de reference et verdicts."""
+    """Ce que le graphique et la Lecture affichent : par côté, taux à l'horizon de référence et verdicts."""
     if not st or not st.get("ready"):
         return None
     hz = str(st["primary"])
@@ -342,8 +452,8 @@ TF_ORDER = ("5m", "15m", "1h", "4h", "1d")
 
 
 def report(label: str, tfs: dict, source: str, origin: str, computed_at: int, seconds: float | None = None) -> dict:
-    """Rapport « absorption » (page Backtest) : une mesure par unite de temps. origin : « terminal » (calcule en tache de fond sur
-    l'historique 1 h du terminal) ou « outil » (tools/run_absorption_study.py sur l'historique 1 minute de Binance Vision)."""
+    """Rapport « absorption » (page Backtest) : une mesure par unité de temps, faite par tools/run_absorption_study.py sur l'historique 1 minute de
+    Binance Vision."""
     ok = {tf: st for tf, st in tfs.items() if st and st.get("ready")}
     sums = []
     for tf in sorted(ok, key=lambda x: TF_ORDER.index(x) if x in TF_ORDER else 9):
@@ -355,4 +465,4 @@ def report(label: str, tfs: dict, source: str, origin: str, computed_at: int, se
     f1 = max((st["to"] for st in ok.values()), default=None)
     return {"symbol": label, "kind": "absorption", "label": label, "version": VERSION, "origin": origin, "source": source,
             "computedAt": computed_at, "seconds": seconds, "period": {"from": f0, "to": f1, "text": f"{_day(f0)} → {_day(f1)}" if f0 else "—"},
-            "verdict": {"text": "Absorptions (delta fort contre le sens de la bougie). " + first}, "tfs": tfs, "summary": sums}
+            "verdict": {"text": "Absorptions (gros ordres encaissés à un bout de la bougie). " + first}, "tfs": tfs, "summary": sums}

@@ -14,8 +14,10 @@ const VIZ = (() => {
   // ---------- nombres et dates en français ----------
   const ok = v => v != null && isFinite(v);
   const NF = {}, nf = d => NF[d] || (NF[d] = new Intl.NumberFormat('fr-FR', {minimumFractionDigits: d, maximumFractionDigits: d}));         // V71 : gardé, en refaire un à chaque nombre prenait 35 fois plus de temps
-  const num = (v, d = 0) => ok(v) ? nf(d).format(Math.round(v * 10 ** d) === 0 ? 0 : v).replace('-', '−') : '–';
-  const sgn = (v, d = 0) => !ok(v) ? '–' : (Math.round(v * 10 ** d) === 0 ? '' : v > 0 ? '+' : '−') + num(Math.abs(v), d);
+  // V72 : l'arrondi se décide sur la valeur sans signe (Math.round(-0,5) vaut 0 : « −0,5 » devenait « 1 », sans son signe)
+  const nil = (v, d) => Math.round(Math.abs(v) * 10 ** d) === 0;
+  const num = (v, d = 0) => ok(v) ? nf(d).format(nil(v, d) ? 0 : v).replace('-', '−') : '–';
+  const sgn = (v, d = 0) => !ok(v) ? '–' : (nil(v, d) ? '' : v > 0 ? '+' : '−') + num(Math.abs(v), d);
   const pct = (v, d = 1) => ok(v) ? sgn(v, d) + '\u00a0%' : '–';               // V71 : espace insécable, le signe ne passe jamais seul à la ligne
   const pc = (v, d = 0) => ok(v) ? num(v, d) + '\u00a0%' : '–';
   function usd(v, sign) {
@@ -160,6 +162,25 @@ const VIZ = (() => {
       if (ro) ro.observe(el);
     });
     for (const id of [...specs.keys()]) if (+id < seq - 600) specs.delete(id);          // les anciennes pages ne s'accumulent pas
+  }
+  // V72 : redessine un bloc sans défaire ce que la personne vient d'y faire : un repli ouvert le reste, ce qu'elle a fait défiler ne revient pas en arrière,
+  // une image déjà reçue n'est pas redemandée. `fresh` : elle a changé d'onglet, de filtre ou de ligne, on repart de zéro.
+  const rolled = new Set();                                              // ce qu'elle a fait défiler
+  if (typeof document !== 'undefined') document.addEventListener('scroll', e => { if (e.target.nodeType === 1) rolled.add(e.target); }, true);
+  const NAME = {details: d => d.querySelector('summary').textContent, img: i => i.src, '*': x => x.tagName + x.className};
+  function swap(el, h, fresh) {
+    const tell = q => { const n = {}; return [...el.querySelectorAll(q)].map(x => { const k = NAME[q](x); n[k] = (n[k] || 0) + 1; return [k + ' ' + n[k], x]; }); };      // son nom, et son rang parmi ceux du même nom
+    let folds = [], pics = [], rolls = [];
+    if (!fresh) {
+      folds = tell('details').map(([k, d]) => [k, d.open]); pics = tell('img').filter(([, i]) => i.complete && i.naturalWidth);
+      for (const x of rolled) if (!x.isConnected) rolled.delete(x);
+      if ([...rolled].some(x => el.contains(x))) rolls = tell('*').filter(([, x]) => rolled.has(x)).map(([k, x]) => [k, x.scrollLeft, x.scrollTop]);
+    }
+    el.innerHTML = h;
+    if (folds.length) { const m = new Map(folds); tell('details').forEach(([k, d]) => { if (m.has(k)) d.open = m.get(k); }); }
+    if (pics.length) { const m = new Map(pics); tell('img').forEach(([k, i]) => { if (m.has(k)) i.replaceWith(m.get(k)); }); }
+    paint(el);
+    if (rolls.length) { const m = new Map(tell('*')); rolls.forEach(([k, x, y]) => { const n = m.get(k); if (n) { n.scrollLeft = x; n.scrollTop = y; rolled.add(n); } }); }
   }
   function draw(el, s) {
     const w = Math.round(el.clientWidth);
@@ -309,8 +330,8 @@ const VIZ = (() => {
       });
     });
     const P = s.pts.map(p => [r1(px(p.x)), r1(py(p.y))]), busy = (x0, x1, y0, y1) => P.some((p, i) => p[0] + (i === P.length - 1 && p[0] <= W * 0.7 ? 90 : 9) > x0 && p[0] - 9 < x1 && p[1] + 9 > y0 && p[1] - 9 < y1);      // V70 : le nom d'un axe change de côté s'il tombe sur un point
-    const under = busy(m + pw - 66, m + pw, cy - 18, cy), left = busy(cx + 4, cx + 46, mt, mt + 18) && !busy(cx - 46, cx - 4, mt, mt + 18);
-    h += `<text x="${m + pw - 7}" y="${cy + (under ? 15 : -6)}" class="ax" text-anchor="end">${esc(s.xName)} →</text><text x="${cx + (left ? -7 : 7)}" y="${mt + 14}" class="ax"${left ? ' text-anchor="end"' : ''}>↑ ${esc(s.yName)}</text>`;
+    const under = busy(m + pw - 66, m + pw, cy - 18, cy), spots = [[1, mt], [-1, mt], [1, mt + ph - 22], [-1, mt + ph - 22]], yn = spots.find(([d, y]) => !busy(d > 0 ? cx + 4 : cx - 46, d > 0 ? cx + 46 : cx - 4, y, y + 18)) || spots[0];      // V72 : les deux côtés du haut pris, il descend au bas de l'axe
+    h += `<text x="${m + pw - 7}" y="${cy + (under ? 15 : -6)}" class="ax" text-anchor="end">${esc(s.xName)} →</text><text x="${cx + 7 * yn[0]}" y="${yn[1] + 14}" class="ax"${yn[0] < 0 ? ' text-anchor="end"' : ''}>↑ ${esc(s.yName)}</text>`;
     h += `<path d="M${P.map(p => p.join(',')).join('L')}" class="ln" stroke="${C.line}" stroke-opacity=".4" stroke-dasharray="2 4" style="stroke-width:1.5"/>`;
     P.forEach((p, i) => { const last = i === P.length - 1; h += `<circle cx="${p[0]}" cy="${p[1]}" r="${last ? 7 : 3}" fill="${last ? '#fff' : C.line}" fill-opacity="${last ? 1 : 0.25 + 0.5 * i / P.length}" class="${last ? 'dt' : ''}"/>`; });
     const e = P[P.length - 1]; if (e && s.now !== false) h += `<g class="qg"><text x="${e[0] + (e[0] > W * 0.7 ? -12 : 12)}" y="${e[1] + 4}" class="vv" text-anchor="${e[0] > W * 0.7 ? 'end' : 'start'}">${esc(s.now || 'maintenant')}</text></g>`;
@@ -451,7 +472,7 @@ const VIZ = (() => {
     return `<div class="ev"><time><b>${day(e.t, 'dm')}</b>${DF.hm.format(new Date(e.t))}</time><div class="t"><b>${esc(evName(e))}</b><small>${[f, q].filter(Boolean).join(' · ') || 'pas de chiffre attendu'}</small></div><span>${imp(impOf(e))}${one || e.t - Date.now() < 2 * 864e5 ? `<small class="muted">${until(e.t)}</small>` : ''}</span></div>`;
   }
   // ---------- idée de trade : où est le prix entre le stop, l'entrée et l'objectif (à gauche on perd, à droite on gagne, achat comme vente) ----------
-  const RES = {tp: ['Objectif atteint', 'up'], tp2: ['Objectif atteint', 'up'], tp1_be: ['Moitié gagnée', 'up'], stop: ['Stop touché', 'dn'], timeout: ['Durée écoulée', ''], switch: ['Fermée', ''], expired: ['Jamais exécutée', ''], missed: ['Jamais exécutée', ''],
+  const RES = {tp: ['Objectif atteint', 'up'], tp2: ['Objectif 2 atteint', 'up'], tp1_be: ['Objectif 1, puis entrée', 'up'], stop: ['Stop touché', 'dn'], timeout: ['Durée écoulée', ''], switch: ['Fermée', ''], expired: ['Jamais exécutée', ''], missed: ['Jamais exécutée', ''],
     switch_cancel: ['Annulée', ''], late: ['Partie trop tard', ''], nodata: ['Fin inconnue', ''], expired_active: ['Suivi arrêté', '']};
   const DECIDED = ['tp', 'tp2', 'tp1_be', 'stop', 'timeout', 'switch'];
   const riskOf = t => t.entry && t.stop ? Math.abs(t.entry - t.stop) / t.entry * 100 : null;          // distance du stop, en % du prix d'entrée
@@ -462,10 +483,10 @@ const VIZ = (() => {
   function trade(t, px, o = {}) {
     const f = o.fmtP || (v => num(v, 2)), buy = t.side === 'long', tp = t.solo ? t.tp1 : t.tp2 || t.tp1, span = tp - t.stop, side = buy ? 1 : -1;
     const pos = v => Math.max(0, Math.min(100, (v - t.stop) / span * 100)), e = r1(pos(t.entry)), wait = t.status === 'pending', g = ok(px) && !wait ? (px / t.entry - 1) * 100 * side : null;
-    const dist = v => pct((v / t.entry - 1) * 100 * side), left = t.until ? t.until - Date.now() : null;
-    return `<article class="tr ${buy ? 'long' : 'short'}"><div class="h">${tag(buy ? 'Achat' : 'Vente', buy ? 'up' : 'dn')}<b>${esc(String(t.symbol).replace('USDT', ''))}</b><small class="muted">${wait ? 'ordre en attente' : ago(t.filledAt || t.created)}</small>${ok(g) ? `<span class="r ${Math.abs(g) < 0.05 ? '' : g >= 0 ? 'up' : 'dn'}">${pct(g)}</span>` : ''}</div>` +
-      `<div class="trk"><span class="l" style="left:0;width:${e}%"></span><span class="g" style="left:${e}%;right:0"></span><span class="e" style="left:${e}%"></span>${ok(px) ? `<span class="p" style="left:${r1(pos(px))}%" title="prix : ${esc(f(px))}"></span>` : ''}</div>` +
-      `<div class="trl"><span style="left:0">${esc(f(t.stop))}<small>stop ${dist(t.stop)}</small></span><span style="left:max(${e}%,92px)">${esc(f(t.entry))}<small>entrée</small></span><span style="right:0;text-align:right">${esc(f(tp))}<small>objectif ${dist(tp)}</small></span></div>` +
+    const dist = v => pct((v / t.entry - 1) * 100 * side), left = t.until ? t.until - Date.now() : null, two = t.kind === 'swing' && tp !== t.tp1, m = two ? r1(pos(t.tp1)) : 0, half = t.status === 'tp1';   // V72 : deux objectifs
+    return `<article class="tr ${buy ? 'long' : 'short'}"><div class="h">${tag(buy ? 'Achat' : 'Vente', buy ? 'up' : 'dn')}<b>${esc(String(t.symbol).replace('USDT', ''))}</b><small class="muted">${wait ? 'ordre à poser, en attente' : ago(t.filledAt || t.created)}</small>${ok(g) ? `<span class="r ${Math.abs(g) < 0.05 ? '' : g >= 0 ? 'up' : 'dn'}">${pct(g)}</span>` : ''}</div>` +
+      `<div class="trk"><span class="l" style="left:0;width:${e}%"></span><span class="g" style="left:${e}%;right:0"></span><span class="e" style="left:${e}%"></span>${two ? `<span class="e t" style="left:${m}%"></span>` : ''}${ok(px) ? `<span class="p" style="left:${r1(pos(px))}%" title="prix : ${esc(f(px))}"></span>` : ''}</div>` +
+      `<div class="trl"><span style="left:0">${esc(f(t.stop))}<small>stop ${dist(t.stop)}</small></span><span style="left:max(${e}%,92px)">${esc(f(t.entry))}<small>${half ? 'entrée, et stop' : 'entrée'}</small></span>${two ? `<span class="o1${half ? ' ok' : ''}" style="left:${m}%">${esc(f(t.tp1))}<small>${half ? 'touché : moitié sortie' : `objectif 1 ${dist(t.tp1)}`}</small></span>` : ''}<span style="right:0;text-align:right">${esc(f(tp))}<small>objectif ${two ? '2 ' : ''}${dist(tp)}</small></span></div>` +
       `<div class="f">${left != null && !wait ? `<span>${left > 0 ? `sortie au plus tard ${until(t.until)}` : 'durée écoulée'}</span>` : ''}${o.buttons || ''}</div></article>`;
   }
   const point = () => typeof matchMedia !== 'undefined' && matchMedia('(hover: none)').matches ? 'Touche' : 'Survole';
@@ -491,6 +512,6 @@ const VIZ = (() => {
   const empty = (t, sub) => `<div class="em">${esc(t)}${sub ? `<small>${esc(sub)}</small>` : ''}</div>`;
   const load = t => `<div class="ld"><i></i>${esc(t || 'Chargement…')}</div>`;
 
-  return {fine, scale, fly, spread, pills, point, C, esc, ok, num, sgn, pct, pc, usd, val, evName, evBrief, evRow, imp, impOf, day, ago, until, DF, icon, ticks, timeTicks, tip, tipRow, slot, paint, spark, gauge, ring, hbars, seg, legend, versus, months, card, stat, lean, tiltPos, tiltWord, tag, state, more, pick, empty, load, help, trade, resultOf, riskOf, DECIDED};
+  return {fine, scale, fly, spread, pills, point, touch, C, esc, ok, num, sgn, pct, pc, usd, val, evName, evBrief, evRow, imp, impOf, day, ago, until, DF, icon, ticks, timeTicks, tip, tipRow, slot, paint, swap, spark, gauge, ring, hbars, seg, legend, versus, months, card, stat, lean, tiltPos, tiltWord, tag, state, more, pick, empty, load, help, trade, resultOf, riskOf, DECIDED};
 })();
 if (typeof module !== 'undefined') module.exports = VIZ;

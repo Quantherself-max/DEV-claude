@@ -16,16 +16,19 @@ from .base import DataError, Source
 FAPI = "https://fapi.binance.com"
 SPOT = "https://api.binance.com"
 COINBASE = "https://api.exchange.coinbase.com"
+WEIGHT_STOP = 1920       # V72 : Binance accepte 2 400 points de demandes par minute et par connexion ; a 80 %, les pages d'historique attendent la minute suivante
 
 
 class BinanceSource(Source):
     name = "binance"
+    together = True                          # V72 : plusieurs lectures en meme temps au premier passage (DataStore.fetch)
 
     def __init__(self, base: str = FAPI, timeout: int = 20, pause: float = 0.12, retries: int = 3,
                  spot_base: str = SPOT, coinbase_base: str = COINBASE):
         self.base, self.timeout, self.pause, self.retries = base.rstrip("/"), timeout, pause, retries
         self.spot_base, self.coinbase_base = spot_base.rstrip("/"), coinbase_base.rstrip("/")
         self.cool_until: dict = {}           # V46 : serveur -> heure avant laquelle on ne l'appelle plus (il a repondu « trop de requetes »)
+        self.used = (0, 0)                   # V72 : (minute, points deja comptes par Binance pour toute la connexion), lu dans chacune de ses reponses
 
     def _get(self, path: str, params: dict | None = None, host: str | None = None, retries: int | None = None,
              timeout: float | None = None):
@@ -40,6 +43,10 @@ class BinanceSource(Source):
             try:
                 req = urllib.request.Request(url, headers={"User-Agent": "liq-terminal/1.0", **net.ACCEPT})
                 with urllib.request.urlopen(req, timeout=timeout or self.timeout) as r:
+                    if srv == self.base:
+                        w = (getattr(r, "headers", None) or {}).get("X-MBX-USED-WEIGHT-1M")
+                        if w and w.isdigit():
+                            self.used = (int(time.time() // 60), int(w))
                     return json.loads(net.body(r).decode("utf-8"))
             except urllib.error.HTTPError as e:
                 body = net.error_text(e)
@@ -61,8 +68,17 @@ class BinanceSource(Source):
                 raise DataError(f"HTTP {e.code}{hint} ({url.split('?')[0]}) : {body}") from e
             except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
                 last = str(e)
-                time.sleep(1.0 * (attempt + 1))
+                if attempt < retries - 1:                          # V72 : plus d'attente pour rien apres le dernier essai
+                    time.sleep(1.0 * (attempt + 1))
         raise DataError(f"injoignable : {url.split('?')[0]} ({last})")
+
+    def _spare(self) -> None:
+        """V72 : avant une grosse page d'historique. Pres de la limite de Binance, attendre la minute suivante (le compteur y repart de zero) : sans cela,
+        une premiere ouverture avec beaucoup de paires se ferait refuser, et les prix s'arreteraient une minute."""
+        minute, used = self.used
+        now = time.time()
+        if used >= WEIGHT_STOP and int(now // 60) == minute:
+            time.sleep(60.5 - now % 60)
 
     @staticmethod
     def parse_klines(rows):
@@ -88,6 +104,8 @@ class BinanceSource(Source):
         out, t = [], listing.clamp(symbol, start_ms)                # V42 : jamais avant le premier jour de la paire (data/listing.py)
         while t <= end_ms:
             lim = page_limit(t, end_ms, step, 1500)
+            if lim > 99:
+                self._spare()
             rows = self._get("/fapi/v1/klines", {"symbol": symbol, "interval": interval,
                                                    "startTime": t, "endTime": end_ms, "limit": lim})
             if not rows:
@@ -167,10 +185,11 @@ class BinanceSource(Source):
         return out
 
     def spot_price(self, symbol):
-        return float(self._get("/api/v3/ticker/price", {"symbol": symbol}, host=self.spot_base)["price"])
+        """V72 : un seul essai, 8 secondes au plus (comme Coinbase) : une information de contexte ne doit jamais retarder les bougies et les idées."""
+        return float(self._get("/api/v3/ticker/price", {"symbol": symbol}, host=self.spot_base, retries=1, timeout=8)["price"])
 
     def coinbase_price(self, product):
-        return float(self._get(f"/products/{product}/ticker", None, host=self.coinbase_base)["price"])
+        return float(self._get(f"/products/{product}/ticker", None, host=self.coinbase_base, retries=1, timeout=8)["price"])
 
     def last_price(self, symbol):
         """Dernier prix (une seule tentative, delai court : appele chaque seconde quand le flux temps reel
