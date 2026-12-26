@@ -1,7 +1,8 @@
-# Liq Terminal (V75)
+# Liq Terminal (V76)
 
 Un terminal **local**, qui tourne uniquement sur ton PC. Il rassemble :
 
+- **Tes trades Hyperliquid, à partir de ton adresse** (V76) : une page **Mes trades** où tu colles ton adresse, rien d'autre. Bilan en images, chaque trade avec son trajet et son commentaire, et ce qui se change, essayé sur tes propres trades (voir « V76 » plus bas).
 - **Une actualité vérifiée, et rien d'autre** (V75) : une nouvelle n'apparaît, à l'écran comme sur Telegram, qu'une fois officielle ou recoupée. Le reste n'est jamais montré ; si une nouvelle déjà affichée est démentie, le terminal le dit. Les journaux sont relus toutes les 15 à 60 secondes, sans clé.
 - **L'actualité minute par minute, et trois cryptos de plus** (V74) : un onglet Actualité dans la page Macro, trié par importance et par crypto, relié aux idées Telegram ; ETH, ZEC et HYPE partout ; et un bouton qui vérifie, sur la durée, si les zones de squeeze marchent vraiment (voir « V74 » plus bas).
 - **Les vraies positions ouvertes sur Hyperliquid, et les prix où elles sautent** (V73) : dans la page Quant, à quel prix acheteurs et vendeurs à levier sont entrés, combien de millions sont coincés en perte, où leurs stops et leurs liquidations se déclenchent, et de quel côté un squeeze serait le plus facile (voir « V73 » plus bas).
@@ -102,7 +103,7 @@ Si Binance est injoignable depuis ton PC, un bandeau rouge l'affiche avec un bou
 
 ## Lire le terminal
 
-Six pages, toujours dans la barre du haut (en bas de l'écran sur un téléphone) :
+Sept pages, toujours dans la barre du haut (en bas de l'écran sur un téléphone) :
 
 | Page | La question à laquelle elle répond |
 |---|---|
@@ -112,6 +113,7 @@ Six pages, toujours dans la barre du haut (en bas de l'écran sur un téléphone
 | **Macro** | L'économie aide-t-elle le Bitcoin, et qu'est-ce que ça donne ensuite ? |
 | **Idées** | Quelles idées sont en cours, et qu'ont donné les anciennes ? |
 | **Backtest** | Qu'est-ce que ces idées auraient rapporté, et est-ce solide ? |
+| **Mes trades** | Qu'ont donné mes trades sur Hyperliquid, et qu'est-ce que je peux changer ? |
 
 **Le graphique.**
 - **En haut** : l'unité de temps, le type de bougies, la **vue** (graphique, carnet en couleurs, multi-unités, TPO, gamma des options, deux paires, graphique vide), **Indicateurs** pour ajouter ou retirer ce qui est dessiné, annuler et rétablir, image, plein écran. La touche `/` ouvre les indicateurs.
@@ -129,6 +131,45 @@ Six pages, toujours dans la barre du haut (en bas de l'écran sur un téléphone
 - **Terminal fermé, rien ne part.** Pour recevoir les idées à l'heure où elles naissent, il doit tourner en continu : voir `serveur/GUIDE.md`.
 - **Au choix** (Réglages, « Ce que tu reçois ») : les bilans macro de la semaine et du mois en image, les gros paris d'options, et les alertes de zones, de poches balayées et d'annonces. Tout cela est coupé au départ.
 - **Tu peux écrire au bot** : `/etat`, `/idees`, `/aide`.
+
+## V76 : « Mes trades », ton compte Hyperliquid à partir de ton adresse
+
+Page **Mes trades**, dans la barre du haut. Tu colles l'adresse publique de ton compte (celle qui commence par `0x`, en haut à droite de l'appli Hyperliquid). C'est tout : ni clé, ni mot de passe, ni connexion. Le terminal lit, il ne peut passer aucun ordre.
+
+- **Ce qui sort de ton PC** : l'adresse, envoyée à Hyperliquid pour lire ce que la bourse publie déjà pour tout le monde. Rien d'autre. L'historique reste dans `data_local/compte/`.
+- **Si tu colles une clé privée ou une phrase secrète par erreur**, elle est refusée sur place : elle n'est ni gardée, ni écrite, ni envoyée à Hyperliquid.
+- **Clé d'API, sous-compte, coffre** : l'adresse d'une clé d'API est remplacée par celle du compte auquel elle appartient. Pour un sous-compte ou un coffre, la page dit de quoi ce sont les trades. Tes sous-comptes sont proposés en un clic.
+
+### Ce que la page montre
+- **Le bilan** : part de trades gagnants, ce que rapporte un gain et ce que coûte une perte, résultat cumulé, pire baisse, frais et funding. Le total est comparé à celui qu'Hyperliquid affiche, et la page dit s'il tombe juste.
+- **Ce que tu peux changer** : trois conseils au plus, chacun avec « ton résultat » et « avec ce changement ».
+- **Tes positions ouvertes** : liquidation, stop, entrée, objectif et prix du moment sur une seule ligne, toujours de la sortie en perte à gauche vers l'objectif à droite.
+- **Où tu gagnes, où tu perds** : par crypto, achats ou ventes, mois par mois, par durée, et selon la façon dont le trade s'est fermé (stop, objectif, à la main, liquidation).
+- **Tous tes trades**, du plus récent au plus ancien : résultat, trajet (au plus bas, au plus haut, à la fin) et une ou deux phrases de commentaire. Un clic ouvre le graphique du prix, avec tes entrées, tes sorties et ton stop, et ce qu'il y avait à essayer.
+- Partout, le résultat est donné **après frais et funding**, et les pourcentages sont ceux de la position, **sans le levier**.
+- **Les trades pris sur une idée du terminal** sont reconnus (même crypto, même sens, dans les trois jours qui suivent l'idée) et comptés à part.
+
+### Le suivi
+- Page ouverte, les positions sont relues toutes les 15 secondes ; page fermée, toutes les 2 minutes. Un trade fermé apparaît tout seul, avec son commentaire, en 20 secondes environ. Un trade ouvert et refermé entre deux lectures est retrouvé dans les 10 minutes.
+- **Terminal fermé, rien ne se perd** : au démarrage suivant, il relit ce qui s'est passé entre-temps.
+- La première lecture remonte aussi loin que la bourse le permet. Sur un vrai compte de 155 trades : premiers chiffres en 1 seconde, tout était mesuré en 46 secondes.
+
+### D'où viennent les conseils
+- **Chaque conseil est un essai refait sur tes vrais trades** : un stop à 2, 3, 5, 8, 12 ou 20 %, un stop remonté à l'entrée après un certain gain, pas de renfort en perte, la même taille partout, une pause d'une heure après une perte, sans telle crypto ou sans telle durée.
+- **Il n'est donné que s'il aurait aidé dans la première moitié de ton historique et dans la seconde**, sur 8 trades au moins, et s'il rend au moins 8 % de ce que tu as perdu. Sous 20 trades, aucun conseil : ce serait du hasard.
+- **Ce que valent ces conseils ensuite, mesuré sans tricher** : sur 60 comptes publics, les conseils ont été cherchés dans le début de l'historique seulement, puis essayés sur la suite. Quarante comptes en ont reçu au moins un ; il a encore aidé **64 % du temps**. C'est mieux que le hasard, loin d'une certitude, et la page le dit. Les mieux vus : ceux sur la durée (30 comptes, 66 %) et la pause après une perte (11 comptes, 73 %). Les conseils sur le stop n'ont pu être jugés que sur quelques comptes, faute de bougies assez anciennes : trop peu pour conclure.
+- **Une indication, pas une promesse** : « avec ce changement » suppose que tes autres décisions seraient restées les mêmes.
+
+### Vérifié
+- Sur douze comptes publics lus en entier, le total calculé ici s'écarte de moins de 1 % de celui d'Hyperliquid pour huit comptes, de 1 à 3 % pour deux. Pour les deux derniers, l'écart est plus grand et la bourse n'en publie pas le détail : dans ce cas, la page l'affiche au lieu de le cacher.
+- Les trades sont reconstitués exécution par exécution. Sur 88 comptes publics, 10 296 trades : la somme des résultats retombe au centime sur celle des exécutions.
+
+### Limites
+- **Les contrats perpétuels seulement.** Le comptant est compté à part : un transfert de jetons fausse le prix d'achat que la bourse retient.
+- **Les vieux trades courts n'ont plus de bougies** : Hyperliquid n'en garde que les 5 000 dernières par unité de temps. Leur résultat est exact, mais leur trajet manque et le commentaire est plus court.
+- **Un trade commencé avant l'historique lu** compte dans le résultat et porte une mention ; il reste hors des durées et des essais.
+- **Une seule adresse à la fois.** Celle d'avant reste sur le disque : recolle-la pour la retrouver. « Effacer » supprime vraiment ses données de ton PC.
+- **Hyperliquid seulement** : tes trades sur d'autres bourses n'y sont pas.
 
 ## V75 : seulement l'actualité vérifiée, la plus rapide possible sans clé
 
@@ -2569,15 +2610,16 @@ engine/             calculs : profils de volume (auto et choisis), séries VWAP 
                     V10 : rotation.py et rotationstudy.py (carte du capital, rotation, or), goldbtc.py (asymétrie bitcoin / or), squeeze.py (delta, divergences, squeezes), squeezestudy.py (mesure) ;
                     V14 : pocketrank.py (importance d'une poche : taille, confluences, fraîcheur), pocketstudy.py (mesure sur l'historique) ;
                     V15 : sessionvp.py (le volume profile, le même partout ; refait en V72) ;
-                    V72 : swing.py (la règle des idées de 3 jours à 2 semaines), piege.py (« Qui est piégé ? »), gros.py (gros ordres, comptés en entier), absorption.py (refait), vwapx.py (VWAP et leurs étoiles)
+                    V72 : swing.py (la règle des idées de 3 jours à 2 semaines), piege.py (« Qui est piégé ? »), gros.py (gros ordres, comptés en entier), absorption.py (refait), vwapx.py (VWAP et leurs étoiles) ;
+                    V76 : compte.py (les trades reconstitués exécution par exécution), bilan.py (chiffres et commentaires de « Mes trades »), conseils.py (ce qui se change, essayé sur tes trades)
 data/               sources : simulée et Binance ; V15 : orderflow.py (carnet Binance synchronisé, nombre d'ordres OKX, ruban, gros ordres) ; historique en mémoire et contexte (funding, L/S, spot, Coinbase) ; V9 : derivs.py (options, DVOL, base, financement multi-bourses), opendata.py (jeux libres GitHub) ; V72 : murs.py (murs d'achat et de vente)
-ingest/             lecture continue des bourses : transactions, carnet, options, ETF ; V72 : radar.py (31 cryptos à chaque clôture de 4 heures, avec rattrapage au démarrage)
+ingest/             lecture continue des bourses : transactions, carnet, options, ETF ; V76 : compte.py (tes trades Hyperliquid, à partir de ton adresse) ; V72 : radar.py (31 cryptos à chaque clôture de 4 heures, avec rattrapage au démarrage)
 alerts/             règles d'alerte, envoi Telegram ; ideas.py, trades.py et ideacard.py (V72 : idées trouvées, envoyées et suivies ; image et textes du message) ; bot.py (commandes du bot) ; journal.py (récit de chaque idée, statistiques par catégorie, trajet du prix, V24) ; readings.py (lecture quotidienne et ce que le prix a fait ensuite, V13) ; dessin.py et macrocard.py (images du bilan macro, sans bibliothèque à installer, V69)
 service.py          relie les données et les moteurs, fabrique l'état JSON
 server.py           serveur local : API, réglages, sécurité
 web/                interface : index.html + style.css ; app.js (pages, prix en direct, réglages), viz.js (diagrammes communs), panels.js, panes.js et desk.js
                     (graphiques, fenêtres du dessous, menu Indicateurs), dessins.js et formes.js (outils de dessin), rail.js (panneau de droite), mtf.js, tpo.js et gex.js (vues),
-                    qtab.js (Quant), macro.js, ideas.js, backtest.js, options.js ; V72 : carnet.js (murs, gros ordres, absorptions, carnet), vwaps.js (VWAP et étoiles), profil.js (volume profile, jumeau de sessionvp.py) ; TradingView Lightweight Charts et police Inter (vendor/)
+                    qtab.js (Quant), macro.js, ideas.js, backtest.js, options.js, trades.js (Mes trades, V76) ; V72 : carnet.js (murs, gros ordres, absorptions, carnet), vwaps.js (VWAP et étoiles), profil.js (volume profile, jumeau de sessionvp.py) ; TradingView Lightweight Charts et police Inter (vendor/)
 tools/              V72 : mesure_swing.py (la règle des idées, sans tricher), mesure_piege.py (« Qui est piégé ? »), mesure_vwap.py (étoiles), run_absorption_study.py ; run_pocket_study.py (V14), run_rotation.py, run_squeeze_study.py (V10), run_indicators.py, run_derivs_study.py (V9), fetch_history.py (historique 1 min Binance), run_study.py (rapport de backtest des idées du terminal), run_strategy.py (rapport de ta stratégie VWAP / profil de volume) et run_avwap_swing.py (VWAP ancrés sur un mouvement de 5 % ou plus)
 reports/            rapports livrés : swing_ALL.json (la règle des idées), piege_ALL.json, vwap_ALL.json, absorption_BTC.json et absorption_SOL.json (V72) ; backtest_BTC.json (idées d'avant la V31), strategy_BTC.json (ta stratégie) et avwap_BTC.json (VWAP ancrés sur un mouvement) indicators_BTC.json (indicateurs en chaîne et macro), rotation_BTC.json (où va l'argent, or) et squeeze_BTC.json (delta, CVD, squeezes) ; les tiens vont dans data_local/reports/
 serveur/            installation sur un serveur 24 h/24 (script et guide)

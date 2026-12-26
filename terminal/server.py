@@ -41,8 +41,8 @@ from updater import Updater, UpdateError
 
 mimetypes.add_type("font/woff2", ".woff2")                       # V69 : police de la page (inconnue des vieux Python)
 WEB = Path(__file__).resolve().parent / "web"
-VERSION = "75"                                                   # V68 : lu tel quel par updater.py (ce numero decide de la mise a jour) : garder cette forme, et l'augmenter a chaque version
-API_LEVEL = 75                                                   # adresses /api que les pages web de cette version attendent (la page compare)
+VERSION = "76"                                                   # V68 : lu tel quel par updater.py (ce numero decide de la mise a jour) : garder cette forme, et l'augmenter a chaque version
+API_LEVEL = 76                                                   # adresses /api que les pages web de cette version attendent (la page compare)
 READY_S, SCREEN_S = 120, 600                                     # V72 : les autres paires restent prêtes (recalculées toutes les 2 minutes) tant qu'une page a été ouverte dans les 10 dernières minutes
 OPENING_S = 90                                                   # V72 : à l'ouverture, les gros calculs laissent passer les prix, le graphique et les idées, ce temps au plus
 CODE_SKIP = {"data_local", "__pycache__", "tests", "serveur", ".update", ".git", "node_modules"}
@@ -331,6 +331,16 @@ def default_hyper(cfg, service):
     return Hyper(cfg.data_dir, cfg.symbols, now=lambda: service.source.now_ms() / 1000)
 
 
+def default_wallet(cfg, service, old=None):
+    """V76 : page « Mes trades » (ingest/compte.py). Rien n'est lu tant qu'aucune adresse n'est collée ; les réglages qui changent ne l'interrompent pas."""
+    if old is not None and old.folder == cfg.data_dir:
+        return old
+    from ingest.compte import Wallet
+    base = getattr(cfg, "hyper_base", "")
+    from ingest.hyper import Link
+    return Wallet(cfg.data_dir, lambda: int(time.time() * 1000), link=(lambda: Link(base)) if base else Link)
+
+
 def default_actu(cfg, service):
     """V74 : actualité (ingest/actu.py) : flux publics des journaux. Données réelles seulement : None en mode simulé (sauf adresse d'essai)."""
     if not getattr(cfg, "news_on", True) or (cfg.source != "binance" and not getattr(cfg, "news_base", "")):
@@ -508,6 +518,16 @@ class App:
                 self.actu.on_sorted = self.newsalerts.tick
         except Exception as e:
             service.errors["actualité"] = f"{type(e).__name__}: {str(e)[:160]}"
+        old_wallet = getattr(self, "wallet", None)
+        try:                                                      # V76 : les trades de l'adresse collée dans « Mes trades »
+            self.wallet = default_wallet(cfg, service, old_wallet)
+            self.wallet.hurry(False)                              # rend ce qui a été prêté par l'ancien lecteur des positions
+            self.wallet.lender = getattr(self.hyper, "limiter", None)
+        except Exception as e:
+            self.wallet = None
+            service.errors["mes trades"] = f"{type(e).__name__}: {str(e)[:160]}"
+        if old_wallet is not None and old_wallet is not self.wallet:
+            old_wallet.stop()
         self.quant = default_quant(cfg, source, service, feed, flow, self.cex, self.options)
         self.longs = default_longs(cfg, source, service)          # V70 : toute la vie de chaque paire, livrée avec le terminal
         from data.longhist import LongKeeper
@@ -573,6 +593,8 @@ class App:
                 self.hyper.start()
             if self.actu:
                 self.actu.start()
+            if self.wallet:
+                self.wallet.start()
             self.keeper.start()
         self._bot_restart()
 
@@ -826,6 +848,8 @@ class App:
             self.quant.start()
         if self.actu:
             self.actu.start()                                        # V74 : tout de suite : les idées attendent sa première lecture
+        if self.wallet:
+            self.wallet.start()                                      # V76 : « Mes trades », si une adresse est suivie
         self.keeper.start()
         self._bot_restart()
         self.launched = time.time()
@@ -883,6 +907,8 @@ class App:
             self.hyper.stop()
         if getattr(self, "actu", None):
             self.actu.stop()
+        if getattr(self, "wallet", None):
+            self.wallet.stop()                                   # V76 : enregistre les trades lus
         self.keeper.stop()
         if self.tgchat:
             self.tgchat.close()
@@ -1291,6 +1317,42 @@ class App:
         coin = coin.upper().replace("USDT", "")
         coin = coin if coin in self.actu.pairs or (coin == "ECO" and not top) else ""
         return {"ready": True, **(self.actu.top(min(top, 10), coin) if top > 0 else self.actu.page(coin))}
+
+    def wallet_page(self, period: str = "", coin: str = "") -> dict:
+        """V76 : page « Mes trades » : les trades de l'adresse collée, leur bilan et ce qui se change (engine/bilan.py)."""
+        w = self.wallet
+        if w is None:
+            return {"ready": False, "address": "", "why": self.service.errors.get("mes trades") or "lecture coupée"}
+        w.seen()
+        if not w.addr:
+            return {"ready": False, "address": "", "rev": w.rev}
+        from engine import bilan
+        from ingest.hyper import name_of
+        ideas = [(name_of(t["symbol"]), 1 if t["side"] == "long" else -1, t["created"]) for t in self.ideas_sent()]
+        return {"ready": True, "address": w.addr, "rev": w.rev, "fatal": w.fatal, "status": w.status(), "subs": w.subs, "check": w.check(), "spot": w.spot(),
+                **w.read(lambda: bilan.page(w.trades(), w.now(), w.paths, w.orders, w.orders_from, w.open, w.trig if w.trig_t else None, w.now_paths, ideas, period, coin))}
+
+    def ideas_sent(self) -> list:
+        """Les idées de trade du journal (sans les alertes de prudence)."""
+        return [t for t in list(self.desk.trades) if t.get("mode") != "alerte" and t.get("created")]
+
+    def wallet_trade(self, tid: str) -> dict:
+        """V76 : le trajet du prix d'un trade, ses entrées et ses sorties."""
+        if self.wallet is None:
+            raise KeyError("lecture coupée")
+        return self.wallet.detail(tid)
+
+    def wallet_set(self, body: dict) -> dict:
+        w = self.wallet
+        if w is None:
+            return {"ok": False, "detail": "lecture coupée"}
+        if body.get("forget"):
+            w.forget()
+            return {"ok": True}
+        try:
+            return {"ok": True, "address": w.follow(str(body.get("address") or "")[:400])}
+        except ValueError as e:
+            return {"ok": False, "detail": str(e)}
 
     def news_wait(self, since: int, seconds: float = 25.0) -> dict:
         """V75 : répond dès que l'actualité change (ou au bout de 25 secondes) : la page n'a plus à demander sans arrêt. rev : numéro de l'actualité, 0 si elle n'est pas lue."""
@@ -1996,7 +2058,7 @@ class App:
 class SlowRequests:
     """V49 : requêtes en cours. Une requête qui dure plus de `limit` secondes est signalée UNE fois dans la fenêtre du terminal, avec son
     adresse : si la page reste sur « chargement… », la fenêtre noire dit ce qui bloque (au lieu de rien)."""
-    WAITS = {"/api/news/wait": 60.0}                              # V75 : elle attend exprès (25 secondes) que l'actualité change ; signalée seulement au bout d'une minute
+    WAITS = {"/api/news/wait": 60.0, "/api/compte/wait": 60.0}                              # V75 : elle attend exprès (25 secondes) que l'actualité change ; signalée seulement au bout d'une minute
 
     def __init__(self, limit: float = 15.0, now=time.monotonic, out=print):
         self.limit, self.now, self.out = limit, now, out
@@ -2249,6 +2311,15 @@ def make_handler(app: App):
                     return self._json(_slim(app.news_page((q.get("coin") or [""])[0], int((q.get("top") or ["0"])[0] or 0))))
                 if u.path == "/api/news/wait":                       # V75 : prévenue à la seconde
                     return self._json(app.news_wait(int((q.get("since") or ["0"])[0] or 0)))
+                if u.path == "/api/compte":                          # V76 : page « Mes trades »
+                    return self._json(_slim(app.wallet_page((q.get("p") or [""])[0], (q.get("coin") or [""])[0])))
+                if u.path == "/api/compte/wait":
+                    return self._json({"rev": app.wallet.wait(int((q.get("since") or ["0"])[0] or 0), 25.0) if app.wallet else 0})
+                if u.path == "/api/compte/trade":
+                    try:
+                        return self._json(app.wallet_trade((q.get("id") or [""])[0]))
+                    except KeyError as e:
+                        return self._json({"error": str(e.args[0])}, 404)
                 if u.path == "/api/hyper/zones":                     # V74 : ces zones marchent-elles ? (demandé par le bouton seulement)
                     return self._json(app.zones_page((q.get("symbol") or [app.cfg.symbols[0]])[0].upper()))
                 if u.path == "/api/hyper":                           # V73 : vraies positions sur Hyperliquid (page Quant)
@@ -2367,6 +2438,8 @@ def make_handler(app: App):
                     return self._json(app.prefs_sync_dir(body))
                 if path == "/api/prefs/import":
                     return self._json(app.prefs_import(body))
+                if path == "/api/compte":                           # V76 : suivre une adresse, ou l'oublier
+                    return self._json(app.wallet_set(body))
                 if path == "/api/options/depth":                     # V71 : mesurer le flux d'options sur deux ans au lieu de 30 jours
                     return self._json(app.options_depth(int(body.get("days") or 30)))
                 if path == "/api/update/check":

@@ -630,11 +630,11 @@ class WiringTest(unittest.TestCase):
     def test_every_menu_entry_opens_something(self):
         html, app = read("index.html"), read("app.js")
         pages = re.findall(r'data-page="(\w+)"', html)
-        self.assertEqual(sorted(pages), sorted(["desk", "quant", "options", "macro", "ideas", "backtest"]))      # V71 : page Options
+        self.assertEqual(sorted(pages), sorted(["desk", "quant", "options", "macro", "ideas", "trades", "backtest"]))      # V71 : page Options ; V76 : Mes trades
         for nav in ("nav", "botnav"):
             part = html[html.index(f'<nav id="{nav}"'):]
             part = part[:part.index("</nav>")]
-            self.assertEqual(re.findall(r'data-nav="(\w+)"', part), ["desk", "quant", "options", "macro", "ideas", "backtest"], nav)
+            self.assertEqual(re.findall(r'data-nav="(\w+)"', part), ["desk", "quant", "options", "macro", "ideas", "trades", "backtest"], nav)
         for old in re.search(r"const OLD_PAGES = \{([^}]*)\}", app).group(1).split(","):       # anciennes adresses : toujours une page
             self.assertIn(old.split(":")[1].strip(" '"), pages)
         for box in re.findall(r"\['\w+', '(\w+Box)', '[\w.]+'\]", app):

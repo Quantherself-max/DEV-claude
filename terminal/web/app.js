@@ -505,7 +505,7 @@ function banner(kind, html) {
   b.className = kind; b.hidden = false;
   if (b.innerHTML !== html) b.innerHTML = html;
 }
-const NEED_API = 75;                                                   // niveau d'interface attendu du programme (server.py, API_LEVEL) : le détail par version est dans README.md
+const NEED_API = 76;                                                   // niveau d'interface attendu du programme (server.py, API_LEVEL) : le détail par version est dans README.md
 const LAUNCHER = /Mac/.test(navigator.platform || navigator.userAgent) ? 'Lancer-Terminal-Mac.command' : 'Lancer-Terminal-Windows.bat';
 const serverOld = () => !!st.cfg && !(st.cfg.api >= NEED_API);
 function updateBanner(d) {
@@ -674,9 +674,9 @@ function buildControls(cfg) {
 }
 
 // ---------- V69 : les pages (barre du haut ; V71 : « Options »), panneau de droite, barre du graphique ----------
-const PAGES = {desk: 'Graphique', quant: 'Quant', options: 'Options', macro: 'Macro', ideas: 'Idées', backtest: 'Backtest'};
+const PAGES = {desk: 'Graphique', quant: 'Quant', options: 'Options', macro: 'Macro', ideas: 'Idées', trades: 'Mes trades', backtest: 'Backtest'};
 const OLD_PAGES = {overview: 'ideas', signals: 'ideas', history: 'ideas', analysis: 'macro'};           // adresses et pages retenues d'avant la V69
-const PAGE_MOD = {quant: ['QUANTV', 'quantBox', 'qtab.js'], options: ['Opt', 'optBox', 'options.js'], macro: ['Macro', 'macroBox', 'macro.js'], ideas: ['Ideas', 'ideasBox', 'ideas.js'], backtest: ['Backtest', 'btBox', 'backtest.js']};
+const PAGE_MOD = {quant: ['QUANTV', 'quantBox', 'qtab.js'], options: ['Opt', 'optBox', 'options.js'], macro: ['Macro', 'macroBox', 'macro.js'], ideas: ['Ideas', 'ideasBox', 'ideas.js'], trades: ['Trades', 'tradesBox', 'trades.js'], backtest: ['Backtest', 'btBox', 'backtest.js']};
 const modOf = n => { try { return new Function('return typeof ' + n + ' !== "undefined" ? ' + n + ' : null')(); } catch (e) { return null; } };
 function navigate(page, sub) {
   if (OLD_PAGES[page]) { page = OLD_PAGES[page]; sub = ''; }
@@ -1288,7 +1288,7 @@ function loop() {
 function hasMod(name) { try { return typeof window[name] !== 'undefined' || new Function('return typeof ' + name + ' !== "undefined"')(); } catch (e) { return false; } }
 // V54.3 : quand un fichier n'arrive pas, la page demande au serveur qui l'a arrêté : le serveur (il répond une erreur), le navigateur
 // (le serveur envoie le fichier mais une extension l'empêche d'arriver ou de s'exécuter) ou le serveur arrêté.
-const MOD_WHY = {}, MODS = [['QUANTV', 'qtab.js'], ['GEXV', 'gex.js'], ['Dessins', 'dessins.js'], ['Rail', 'rail.js'], ['Opt', 'options.js'], ['Macro', 'macro.js'], ['Ideas', 'ideas.js'], ['Backtest', 'backtest.js'], ['Controle', 'controle.js']];
+const MOD_WHY = {}, MODS = [['QUANTV', 'qtab.js'], ['GEXV', 'gex.js'], ['Dessins', 'dessins.js'], ['Rail', 'rail.js'], ['Opt', 'options.js'], ['Macro', 'macro.js'], ['Ideas', 'ideas.js'], ['Trades', 'trades.js'], ['Backtest', 'backtest.js'], ['Controle', 'controle.js']];
 const MOD_OF = Object.fromEntries(MODS.map(([g, f]) => [f, g]));
 // V69 : fichiers dont toute la page a besoin (dessin des graphiques, icônes, formes). S'il en manque un, les fichiers suivants n'ont pas pu
 // démarrer non plus : les redemander ne suffit pas. La page se recharge une fois toute seule, puis elle dit clairement ce qui manque.

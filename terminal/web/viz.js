@@ -60,6 +60,7 @@ const VIZ = (() => {
     macro: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.6 2.4 3.8 5.2 3.8 8.5s-1.2 6.1-3.8 8.5c-2.6-2.4-3.8-5.2-3.8-8.5S9.4 5.9 12 3.5z"/>',
     options: '<path d="M3 20h18" opacity=".55"/><path d="M3 15.5h7.5L20 5"/><circle cx="10.5" cy="15.5" r="1.7" fill="currentColor" stroke="none"/>',
     ideas: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.6"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/>',
+    trades: '<rect x="3" y="6" width="18" height="13.5" rx="2.6"/><path d="M3.4 8.2C4 5.8 5 5 7 4.6l8.6-1.4c1.4-.2 2.4.6 2.4 2V6"/><path d="M21 10.6h-4.2a2.2 2.2 0 000 4.4H21"/>',
     test: '<path d="M4 4v16h16"/><path d="M7 14.5l3-3.4 3 2.2 5-6.3"/><path d="M14.6 7H18v3.4"/>',
     gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.8 1.8M16.7 16.7l1.8 1.8M18.5 5.5l-1.8 1.8M7.3 16.7l-1.8 1.8"/>',
     market: '<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2" fill="var(--bg)"/><circle cx="15" cy="12" r="2" fill="var(--bg)"/><circle cx="7" cy="18" r="2" fill="var(--bg)"/>',

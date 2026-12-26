@@ -135,6 +135,7 @@ class Config:
     news_on: bool = True                 # V74 : actualité (ingest/actu.py) : flux publics des journaux et de Google Actualités, sans clé
     news_telegram: bool = True           # V74 : message Telegram quand une nouvelle majeure touche une idée en cours ou fait bouger une de tes cryptos de façon anormale
     news_base: str = ""                  # V74 : adresse de remplacement des flux (essais)
+    hyper_base: str = ""                 # V76 : adresse de remplacement d'Hyperliquid pour « Mes trades » (essais)
     hyper_on: bool = True                # V73 : vraies positions ouvertes sur Hyperliquid (page Quant, « Qui est piégé ? ») : lecture publique, sans clé
     whale_usd: float = 1_000_000.0       # V51 : notionnel minimal d'un ordre d'options pour être une baleine (dollars)
     sizeflow_days: int = 14               # V39 : jours de transactions du marche SPOT (flux par taille d'ordre) ; et jours recents du perpetuel dont l'archive est relue une fois pour ce flux ; 0 = spot desactive
@@ -252,6 +253,7 @@ def load_config(env_path: Path | None = None) -> Config:
     c.news_on = g("TERMINAL_NEWS", "1").lower() not in ("0", "false", "non", "no")
     c.news_telegram = g("TERMINAL_NEWS_TELEGRAM", "1").lower() not in ("0", "false", "non", "no")
     c.news_base = g("TERMINAL_NEWS_BASE", c.news_base).rstrip("/")
+    c.hyper_base = g("TERMINAL_HYPER_BASE", c.hyper_base).rstrip("/")
     c.hyper_on = g("TERMINAL_HYPER", "1").lower() not in ("0", "false", "non", "no")
     c.etf_on = g("TERMINAL_ETF", "1").lower() not in ("0", "false", "non", "no")
     c.etf_key = g("TERMINAL_SOSOVALUE_API_KEY", "").strip()

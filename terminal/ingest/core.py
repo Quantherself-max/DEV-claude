@@ -87,6 +87,12 @@ class RateLimiter:
             self.sleep(wait)
             total += wait
 
+    def needs(self, weight: float) -> float:
+        """Secondes avant de pouvoir payer ce poids sans attendre (V76)."""
+        with self.lock:
+            self._refill()
+            return max(0.0, self.not_before - self.now(), (min(float(weight), self.burst) - self.tokens) / self.rate)
+
     def penalize(self, seconds: float) -> None:
         with self.lock:
             self.not_before = max(self.not_before, self.now() + max(0.0, seconds))
