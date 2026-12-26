@@ -4,6 +4,7 @@
 - une nouvelle majeure et un mouvement anormal du prix en même temps sur une de tes cryptos, même sans idée en cours.
 
 Le message dit ce qui est paru et ce que le prix a fait autour. Il ne dit jamais que la nouvelle est la cause, ni d'acheter ou de vendre.
+V75 : seules les nouvelles vérifiées partent (engine/verite.py). Si l'une d'elles est démentie ensuite, un rectificatif part aussitôt, en plus des trois par jour.
 Une case des réglages les coupe (« Telegram, ce que je reçois »)."""
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from data.files import write_text
 from engine import nouvelles as nv
 
 HOUR, DAY = nv.HOUR, nv.DAY
+TOO_OLD = 12 * HOUR                                # V75 : parue depuis plus longtemps : trop tard, même si elle vient d'être vérifiée
 MAX_DAY, LATE, GAP = 3, 3 * HOUR, HOUR // 2        # par jour ; nouvelle trop vieille pour prévenir ; écart entre deux messages sur la même crypto
 SAME = DAY                                         # la même histoire racontée autrement (un mot propre en commun, même crypto) : pas deux fois dans la journée
 PLAIN = nv.words("jump drop liquidation etf bitcoin ethereum solana zcash hyperliquid pump.fun buy sell analyst investor network research report") | set(nv.COINS)
@@ -53,7 +55,7 @@ class NewsAlerts:
         """cfg(), notifier(), opens() : réglages, envoi et idées en cours du moment ; price(paire) : dernier prix."""
         self.path = Path(folder) / "actu" / "alertes.json"
         self.cfg, self.notifier, self.opens, self.price, self.now_ms, self.errors = cfg, notifier, opens, price, now_ms, errors if errors is not None else {}
-        self.s = {"day": 0, "n": 0, "told": [], "last": {}, "said": []}        # said : [heure, crypto, mots propres]
+        self.s = {"day": 0, "n": 0, "told": [], "last": {}, "said": [], "quoted": [], "fixed": []}        # quoted : dites dans une idée ; fixed : démentis déjà signalés ; said : [heure, crypto, mots propres]
         try:
             d = json.loads(self.path.read_text(encoding="utf-8"))
             self.s.update({k: d[k] for k, v in self.s.items() if isinstance(d.get(k), type(v))})
@@ -65,7 +67,7 @@ class NewsAlerts:
         return bool(getattr(c, "news_telegram", False) and c.telegram_on)
 
     def _save(self) -> None:
-        self.s["told"] = self.s["told"][-400:]
+        self.s.update({k: self.s[k][-n:] for k, n in (("told", 400), ("quoted", 200), ("fixed", 200))})
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             write_text(self.path, json.dumps(self.s))
@@ -73,7 +75,11 @@ class NewsAlerts:
             pass
 
     def cited(self, g: dict) -> None:
-        """Nouvelle déjà dite dans le message d'une idée : elle ne repart pas à part. Une nouvelle seulement importante peut encore devenir majeure : elle n'est pas retenue."""
+        """Nouvelle déjà dite dans le message d'une idée : elle ne repart pas à part. Une nouvelle seulement importante peut encore devenir majeure : elle repartira.
+        Dans les deux cas, un démenti sera signalé."""
+        if not g["ids"] <= set(self.s["quoted"]):
+            self.s["quoted"] += sorted(g["ids"])
+            self._save()
         if g["level"] == 3 and not g["ids"] <= set(self.s["told"]):
             self.s["told"] += sorted(g["ids"])
             self._said(g["on"], g)
@@ -91,8 +97,10 @@ class NewsAlerts:
             now = self.now_ms()
             if self.s["day"] != now // DAY:
                 self.s.update(day=now // DAY, n=0)
+            if not self._rectify(stories, now):
+                return
             opens = self.opens()
-            for g in sorted((g for g in stories if g["level"] == 3 and now - g["t"] <= LATE), key=lambda g: g["t"]):
+            for g in sorted((g for g in stories if g["level"] == 3 and g["sure"] and now - max(g["t"], g.get("sure_at", 0)) <= LATE and now - g["t"] <= TOO_OLD), key=lambda g: g["t"]):
                 told = set(self.s["told"])
                 if self.s["n"] >= MAX_DAY or g["ids"] & told:
                     continue
@@ -114,13 +122,31 @@ class NewsAlerts:
         except Exception as e:                                            # Telegram en panne n'arrête jamais la lecture de l'actualité
             self.errors["actualité Telegram"] = f"{type(e).__name__}: {str(e)[:120]}"
 
+    def _rectify(self, stories: list, now: int) -> bool:
+        """Une nouvelle déjà dite (seule, ou dans le message d'une idée) vient d'être démentie, ou n'est plus confirmée : il faut le dire. Faux si Telegram refuse le message."""
+        told, done = set(self.s["told"]) | set(self.s["quoted"]), set(self.s["fixed"])
+        for g in stories:
+            d, o = g["truth"].get("den"), g.get("gone")
+            ids = g["ids"] | set(o["ids"] if o else ())
+            if not (d or o) or not ids & told or ids & done:
+                continue
+            ok, detail = self.notifier().send("\n".join([f"❌ Rectificatif : une nouvelle que je t'ai envoyée {'est démentie' if d else 'ne tient plus'}", f"« {o['title'] if o else g['title']} »",
+                                                         f"Le démenti : « {d['title']} » ({d['src']}, il y a {ago(max(0, now - d['t']))})." if d else o["why"],
+                                                         "", "Dans le doute, n'en tiens plus compte. Le terminal l'a retirée de l'écran et de ses analyses.", d["url"] if d else g["url"]]))
+            if not ok:
+                self.errors["actualité Telegram"] = f"Telegram n'a pas pris le message : {str(detail)[:120]}"
+                return False
+            self.s["fixed"] += sorted(ids & told)
+            self._save()
+        return True
+
     def text(self, g: dict, mine: list, now: int, stories=()) -> str:
         """stories : le reste de l'actualité. Les autres titres de la même heure sur la même crypto sont cités : à toi de juger lequel compte."""
-        L = [f"🗞 Nouvelle majeure{' · ' + ', '.join(g['coins'][:3]) if g['coins'] else ''}", f"« {g['title']} »", f"{who(g)}, {old(g, now)}."]
+        L = [f"🗞 Nouvelle majeure{' · ' + ', '.join(g['coins'][:3]) if g['coins'] else ''}", f"« {g['title']} »", f"{who(g)}, {old(g, now)}.", f"{g['truth']['label']} : {g['truth']['why'][0].lower() + g['truth']['why'][1:]}"]
         d = did(g)
         if d:
             L.append(d[0].upper() + d[1:] + ".")
-        near = sorted((x for x in stories if x["id"] != g["id"] and x["kind"] == "info" and g["on"] in x["coins"] and abs(x["t"] - g["t"]) <= HOUR), key=lambda x: (-x["n"], -x["t"]))[:2]
+        near = sorted((x for x in stories if x["id"] != g["id"] and x["sure"] and x["kind"] == "info" and g["on"] in x["coins"] and abs(x["t"] - g["t"]) <= HOUR), key=lambda x: (-x["n"], -x["t"]))[:2]
         L += ["", "Au même moment :"] + [f"« {x['title']} » ({who(x)})" for x in near] if near else []
         for t in mine[:3]:
             c, way = base(t["symbol"]), 1 if t["side"] == "long" else -1

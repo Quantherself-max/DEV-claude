@@ -41,8 +41,8 @@ from updater import Updater, UpdateError
 
 mimetypes.add_type("font/woff2", ".woff2")                       # V69 : police de la page (inconnue des vieux Python)
 WEB = Path(__file__).resolve().parent / "web"
-VERSION = "74"                                                   # V68 : lu tel quel par updater.py (ce numero decide de la mise a jour) : garder cette forme, et l'augmenter a chaque version
-API_LEVEL = 74                                                   # adresses /api que les pages web de cette version attendent (la page compare)
+VERSION = "75"                                                   # V68 : lu tel quel par updater.py (ce numero decide de la mise a jour) : garder cette forme, et l'augmenter a chaque version
+API_LEVEL = 75                                                   # adresses /api que les pages web de cette version attendent (la page compare)
 READY_S, SCREEN_S = 120, 600                                     # V72 : les autres paires restent prêtes (recalculées toutes les 2 minutes) tant qu'une page a été ouverte dans les 10 dernières minutes
 OPENING_S = 90                                                   # V72 : à l'ouverture, les gros calculs laissent passer les prix, le graphique et les idées, ce temps au plus
 CODE_SKIP = {"data_local", "__pycache__", "tests", "serveur", ".update", ".git", "node_modules"}
@@ -336,7 +336,7 @@ def default_actu(cfg, service):
     if not getattr(cfg, "news_on", True) or (cfg.source != "binance" and not getattr(cfg, "news_base", "")):
         return None
     from ingest.actu import Actu
-    return Actu(cfg.data_dir, cfg.symbols, service.recent_m5, service.source.now_ms, base=getattr(cfg, "news_base", ""))
+    return Actu(cfg.data_dir, cfg.symbols, service.recent_m5, service.source.now_ms, base=getattr(cfg, "news_base", ""), price=service.last_price)
 
 
 def default_radar(cfg, service):
@@ -1292,6 +1292,11 @@ class App:
         coin = coin if coin in self.actu.pairs or (coin == "ECO" and not top) else ""
         return {"ready": True, **(self.actu.top(min(top, 10), coin) if top > 0 else self.actu.page(coin))}
 
+    def news_wait(self, since: int, seconds: float = 25.0) -> dict:
+        """V75 : répond dès que l'actualité change (ou au bout de 25 secondes) : la page n'a plus à demander sans arrêt. rev : numéro de l'actualité, 0 si elle n'est pas lue."""
+        a = self.actu
+        return {"rev": a.wait(since, seconds) if a is not None else 0}
+
     def zones_page(self, sym: str) -> dict:
         """V74 : « Est-ce que ça marche ? » : les zones de squeeze notées en arrière-plan, jugées sur ce que le prix a fait ensuite (data/zones.py)."""
         return {"ready": False, "why": "les vraies positions ne sont pas lues"} if self.zones is None else {"ready": True, "symbol": sym, **self.zones.page(sym)}
@@ -1991,6 +1996,7 @@ class App:
 class SlowRequests:
     """V49 : requêtes en cours. Une requête qui dure plus de `limit` secondes est signalée UNE fois dans la fenêtre du terminal, avec son
     adresse : si la page reste sur « chargement… », la fenêtre noire dit ce qui bloque (au lieu de rien)."""
+    WAITS = {"/api/news/wait": 60.0}                              # V75 : elle attend exprès (25 secondes) que l'actualité change ; signalée seulement au bout d'une minute
 
     def __init__(self, limit: float = 15.0, now=time.monotonic, out=print):
         self.limit, self.now, self.out = limit, now, out
@@ -2007,7 +2013,7 @@ class SlowRequests:
                 with hub.lock:
                     hub.n += 1
                     self.k = hub.n
-                    hub.live[self.k] = [what[:120], hub.now(), False]
+                    hub.live[self.k] = [what[:120], hub.now(), False, max(hub.limit, hub.WAITS.get(what.split(" ")[-1].split("?")[0], 0))]
                 return self
 
             def __exit__(self, *exc):
@@ -2023,12 +2029,12 @@ class SlowRequests:
         t, said = self.now(), []
         with self.lock:
             for e in self.live.values():
-                if not e[2] and t - e[1] >= self.limit:
+                if not e[2] and t - e[1] >= e[3]:
                     e[2] = True
-                    said.append(e[0])
-        for w in said:
-            self.out(f"\n== Requête lente : {w} attend depuis plus de {self.limit:.0f} s ==", flush=True)
-        return said
+                    said.append((e[0], e[3]))
+        for w, s in said:
+            self.out(f"\n== Requête lente : {w} attend depuis plus de {s:.0f} s ==", flush=True)
+        return [w for w, _ in said]
 
     def start(self, every: float = 5.0) -> None:
         if self.thread is None:
@@ -2087,6 +2093,8 @@ def make_handler(app: App):
         def _quiet(self, answer):
             """V72 : page fermée ou rechargée pendant la réponse : plus personne n'écoute. Avant, une longue trace d'erreur s'affichait dans la fenêtre du terminal."""
             try:
+                if self.command == "GET" and self.path.split("?")[0] in SLOW.WAITS:
+                    return answer()                                  # V75 : cette demande dort jusqu'à 25 secondes, en permanence : les calculs de fond n'ont pas à s'écarter pour elle
                 with calme.page:                                     # V72 : pendant une réponse, les gros calculs de fond s'écartent
                     return answer()
             except ConnectionError:
@@ -2239,6 +2247,8 @@ def make_handler(app: App):
                     return self._json(_slim(app.trap_page((q.get("symbol") or [app.cfg.symbols[0]])[0].upper())))
                 if u.path == "/api/news":                            # V74 : actualité (page Macro)
                     return self._json(_slim(app.news_page((q.get("coin") or [""])[0], int((q.get("top") or ["0"])[0] or 0))))
+                if u.path == "/api/news/wait":                       # V75 : prévenue à la seconde
+                    return self._json(app.news_wait(int((q.get("since") or ["0"])[0] or 0)))
                 if u.path == "/api/hyper/zones":                     # V74 : ces zones marchent-elles ? (demandé par le bouton seulement)
                     return self._json(app.zones_page((q.get("symbol") or [app.cfg.symbols[0]])[0].upper()))
                 if u.path == "/api/hyper":                           # V73 : vraies positions sur Hyperliquid (page Quant)

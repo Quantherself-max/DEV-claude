@@ -43,17 +43,36 @@ var Rail = (() => {                                                      // rech
     return `<h4>Niveaux les plus proches</h4>${up.map(q => zoneRow(q, d, p)).join('')}<div class="lvp">${LT.fmtP(p)}<span>prix</span></div>${dn.map(q => zoneRow(q, d, p)).join('')}`;
   }
   // V74 : la nouvelle la plus forte des 48 dernières heures sur cette crypto (page Macro, onglet Actualité), relue chaque minute
-  const news = {sym: '', at: 0, g: null};
+  // V75 : prévenue par le terminal (fil.js) dès que l'actualité change ; vérifiées seulement. live : tout juste vérifiée ; gone : montrée, puis démentie
+  const news = {sym: '', at: 0, g: null, live: null, gone: null};
   function pullNews() {
     const S = st().symbol, t = Date.now(); if (news.sym === S && t - news.at < 6e4) return;
-    if (news.sym !== S) news.g = null;
+    if (news.sym !== S) news.g = news.live = news.gone = null;
     news.sym = S; news.at = t;
-    LT.api('/api/news?top=1&coin=' + base(S)).then(r => { if (news.sym === S) { const g = (r.items || [])[0] || null, was = news.g && news.g.id; news.g = g && {...g, skew: Date.now() - r.now}; if ((g && g.id) !== was && cur === 'market') paint(); } }, () => {});
+    LT.api('/api/news?top=1&coin=' + base(S)).then(r => { if (news.sym === S) { const at = L => (L && L[0] ? {...L[0], skew: Date.now() - r.now} : null), k = () => [news.g, news.live, news.gone].map(x => x ? x.id + x.title : '').join('|'), was = k(); news.g = at(r.items); news.live = at(r.live); news.gone = at(r.gone); if (k() !== was && cur === 'market') paint(); } }, () => {});
   }
   function newsRow() {
-    pullNews(); const g = news.sym === st().symbol && news.g, m = g && g.move; if (!g) return '';
-    const v = m ? m[m.k] : null, hot = m && m.odd;
-    return `<h4>${g.level === 3 ? 'Nouvelle majeure' : 'Dernière nouvelle importante'}</h4><a class="nwr l${g.level}" href="#/macro/news"><b>${esc(g.title)}</b><small>${esc(g.src)}${g.n > 1 ? ` et ${g.n - 1} autre${g.n > 2 ? 's' : ''}` : ''} · ${VIZ.ago(g.t + g.skew)}${ok(v) ? ` · ${esc(g.on)} <em class="${hot ? v >= 0 ? 'up' : 'dn' : ''}">${pct(v)}</em>` : ''}</small></a>`;
+    pullNews(); if (news.sym !== st().symbol) return '';
+    const g = news.g, l = news.live && !(g && g.id === news.live.id) ? news.live : null, x = news.gone;
+    return (x ? `<h4>À oublier</h4><a class="nwr bad" href="#/macro/news"><b>${esc(x.title)}</b><small><em class="vr no" title="${esc(x.why)}">${icon('cross', 12)}${esc(x.label)}</em>${VIZ.ago(x.at + x.skew)}</small></a>` : '') + (l ? newsOne(l, 'Tout juste vérifié') : '') + (g ? newsOne(g, g.level === 3 ? 'Nouvelle majeure' : 'Dernière nouvelle importante') : '');
+  }
+  // V75 : une nouvelle majeure, vérifiée depuis moins de trois heures, ou une nouvelle à oublier : dite une fois, quelle que soit la page ouverte
+  function once(id, text) {
+    let L = []; try { L = JSON.parse(localStorage.getItem('lt.majeures') || '[]'); } catch (e) { /* navigateur sans stockage */ }
+    if (L.includes(id)) return;
+    try { localStorage.setItem('lt.majeures', JSON.stringify([...L, id].slice(-30))); } catch (e) { /* idem */ }
+    LT.toast(text);
+  }
+  function major() {
+    LT.api('/api/news?top=1').then(r => {
+      const g = (r.items || [])[0], x = (r.gone || [])[0], late = t => r.now - t > 108e5;
+      if (x && x.level > 1 && !late(x.at)) once('x' + x.id, `À oublier : « ${x.title} ». ${x.label}.`);
+      if (g && g.level === 3 && !late(Math.max(g.t, g.sure_at || 0))) once(g.id, 'Nouvelle majeure : ' + g.title);
+    }, () => {});
+  }
+  function newsOne(g, name) {
+    const m = g.move, v = m ? m[m.k] : null, hot = m && m.odd, t = g.truth;
+    return `<h4>${name}</h4><a class="nwr l${g.level}" href="#/macro/news"><b>${esc(g.title)}</b><small>${t ? `<em class="vr ok" title="${esc(t.why)}">${icon('ok', 12)}${esc(t.label)}</em>` : ''}${esc(g.src)}${g.n > 1 ? ` et ${g.n - 1} autre${g.n > 2 ? 's' : ''}` : ''} · ${VIZ.ago(g.t + g.skew)}${ok(v) ? ` · ${esc(g.on)} <em class="${hot ? v >= 0 ? 'up' : 'dn' : ''}">${pct(v)}</em>` : ''}</small></a>`;
   }
   function market() {
     const S = st(), d = S.data, an = S.an && S.an.symbol === S.symbol ? S.an : null, p = price();
@@ -196,6 +215,7 @@ var Rail = (() => {                                                      // rech
   }
   function init(lt, el) {
     LT = lt; box = el;
+    if (typeof Fil !== 'undefined') Fil.on(() => { news.at = 0; if (cur === 'market') pullNews(); major(); });
     window.addEventListener('dessins-change', () => { if (cur === 'objects') paint(); });
     box.addEventListener('click', e => {
       const q = s => e.target.closest(s), S = st();

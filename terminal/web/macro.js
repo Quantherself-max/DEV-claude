@@ -306,44 +306,60 @@ var Macro = (() => {                                                     // rech
   // ce que le prix a fait : [valeur en %, mots courts] ; le mouvement d'avant la parution passe devant quand c'est lui l'anormal
   function moved(g) { const m = g.move; if (!m) return null; return m.k === 'before' ? [m.before, 'dans les 3 h d\'avant'] : m.k === 'near' ? [m.near, 'à la parution'] : [m.h1, m.done ? 'en 1 heure' : 'depuis']; }
   const odd = g => !!(g.move && g.move.odd);
+  // V75 : le serveur n'envoie que ce qui est vérifié (engine/verite.py). Vérifiée depuis moins d'une heure : la ligne dit depuis quand.
+  const fresh = g => ok(g.sure_at) && now() - g.sure_at < 36e5, since = t => ago(Date.now() - (now() - t));
+  const truth = g => { const t = g.truth; return t ? `<em class="vr ok" title="${esc(t.why)}">${icon('ok', 12)}${esc(t.label)}${fresh(g) && t.s !== 'off' ? ' ' + since(g.sure_at) : ''}</em>` : ''; };
   function nwRow(g, small) {
     const q = moved(g), big = odd(g), p = (g.move && g.move.path) || [], up = q && q[0] >= 0;
     const eff = !q ? '' : `<span class="nw-e${big ? up ? ' up' : ' dn' : ''}"><b>${pct(q[0])}</b><small>${esc(g.on)} ${q[1]}</small></span>`;
-    const body = `<time title="${esc(day(g.t, 'dm'))}${g.vague ? ', heure inconnue' : ' à ' + hm(g.t)}">${g.vague ? '–' : hm(g.t)}</time><span class="nw-t"><b>${title(g)}</b><small>${g.level === 3 ? '<em class="hot">Majeure</em>' : g.level === 0 ? `<em>${g.kind === 'pub' ? 'Publicité' : g.kind === 'resume' ? 'Résumé' : 'Avis'}</em>` : ''}${by(g)} · ${g.vague ? day(g.t, 'dm') : ago(Date.now() - (now() - g.t))}${g.theme ? ' · ' + esc(g.theme) : ''}</small></span>` +
+    const body = `<time title="${esc(day(g.t, 'dm'))}${g.vague ? ', heure inconnue' : ' à ' + hm(g.t)}">${g.vague ? '–' : hm(g.t)}</time><span class="nw-t"><b>${title(g)}</b><small>${truth(g)}${g.level === 3 ? '<em class="hot">Majeure</em>' : ''}${by(g)} · ${g.vague ? day(g.t, 'dm') : 'parue ' + since(g.t)}${g.theme ? ' · ' + esc(g.theme) : ''}</small></span>` +
       (big && p.length > 5 && !small ? V.spark(p.map(x => x[1]), {w: 74, h: 26, color: up ? C.up : C.dn}) : '<i></i>') + eff;
-    if (small) return `<a class="nw l${g.level}" href="#/macro/news">${body}</a>`;
+    const cls = `nw l${g.level}`, t = g.truth;
+    if (small) return `<a class="${cls}" href="#/macro/news">${body}</a>`;
     const m = g.move, w = m && [`${esc(g.on)} : <b>${pct(m.h1)}</b> ${m.done ? 'entre 10 minutes avant la parution et une heure après' : 'depuis la parution'} ; d'habitude, ±${num(m.usual, 1)} % en une heure.`,
-      ok(m.before) && Math.abs(m.before) >= 2 * m.usual ? `Dans les 3 heures d'avant : <b>${pct(m.before)}</b>.` : '', m.k === 'near' ? `D'une demi-heure avant la parution à 20 minutes après : <b>${pct(m.near)}</b>.` : '', ok(m.since) ? `Depuis la parution : <b>${pct(m.since)}</b>.` : ''].filter(Boolean).join(' ');
-    return `<details class="nwd" data-ev="nw${esc(g.id)}"${opened.has('nw' + g.id) ? ' open' : ''}><summary class="nw l${g.level}">${body}</summary><div class="nw-x">${w ? `<p>${w}</p>` : ''}<ul>${[g, ...g.more].map(x => `<li>${link(x, title(x))}<small>${esc(x.src)}${ok(x.at) ? ', ' + hm(x.at) : ''}</small></li>`).join('')}</ul></div></details>`;
+      ok(m.before) && Math.abs(m.before) >= 2 * m.usual ? `Dans les 3 heures d'avant : <b>${pct(m.before)}</b>.` : '', m.k === 'near' ? `D'une demi-heure avant la parution à 20 minutes après : <b>${pct(m.near)}</b>.` : '', ok(m.since) && m.done ? `Depuis la parution : <b>${pct(m.since)}</b>.` : ''].filter(Boolean).join(' ');
+    return `<details class="nwd" data-ev="nw${esc(g.id)}"${opened.has('nw' + g.id) ? ' open' : ''}><summary class="${cls}">${body}</summary><div class="nw-x">${t ? `<p class="nw-v">${esc(t.why)}</p>` : ''}${w ? `<p>${w}</p>` : ''}<ul>${[g, ...g.more].map(x => `<li>${link(x, title(x))}<small>${esc(x.src)}${ok(x.at) ? ', ' + hm(x.at) : ''}</small></li>`).join('')}</ul></div></details>`;
   }
   function nwBar() {
     const c = nwCoin(), d = nw.d, S = (d && d.sources) || [], good = S.filter(s => s.good).length, live = d && d.read && now() - d.read < 3e5;
     return `<div class="nw-b">${V.pick('Crypto', [['', 'Tout'], ...nwCoins().map(k => [k, k]), ['ECO', 'Économie']], c, 'coin')}<span class="nw-s">${d && d.ready ? `<i class="${live ? 'on' : ''}"></i>${live ? `en direct · ${good} source${good > 1 ? 's' : ''} sur ${S.length}` : d.read ? `dernière lecture ${ago(Date.now() - (now() - d.read))}` : 'première lecture…'}` : ''}</span>
       ${'Translator' in window ? `<button type="button" class="ibt" data-tr aria-pressed="${!!nw.tr}" title="Traduction faite par ton navigateur, sur ton ordinateur">${nw.busy ? 'Traduction…' : nw.tr ? 'Titres d\'origine' : 'Traduire en français'}</button>` : ''}</div>`;
   }
+  // montrée comme vérifiée, puis démentie, contredite ou plus assez prouvée : on le dit, au lieu de l'effacer en silence
+  const nwGone = (L, small) => (L || []).slice(0, small ? 1 : 3).map(g => `<p class="say no">${icon('cross', 16)}<span><b>À oublier</b> : <s>${title(g)}</s> ${esc(g.label)} ${since(g.at)}. ${esc(g.why)}${g.den ? ` ${link(g.den, title(g.den))}` : ''}</span></p>`).join('');
+  // ce qui vient d'être vérifié : moins d'une heure, le plus récent en premier
+  const nwFresh = () => ((nw.d && nw.d.items) || []).filter(g => g.sure && fresh(g)).sort((a, b) => b.sure_at - a.sure_at).slice(0, 5);
+  function nwNow() {
+    const d = nw.d; if (!d || !d.ready) return '';
+    const L = nwFresh(), G = nwGone(d.gone), H = (d.hot || []).map(h => `<p class="say">${icon('info', 16)}<span><b>${esc(NM[h.coin] || h.coin)} bouge plus que d'habitude</b> : ${pct(h.move)} en 15 minutes. Ses sources sont relues toutes les 30 secondes.</span></p>`).join('');
+    if (!L.length && !H && !G) return '';
+    return V.card({title: L.length ? 'Tout juste vérifié' : G ? 'Rectificatif' : 'En ce moment', cls: 'nws', help: 'Ce que le terminal a pu vérifier depuis moins d\'une heure. L\'heure à gauche est celle de la parution : une annonce sensible (piratage, justice, Fed, ETF) attend au moins une heure sans démenti avant d\'apparaître ici.',
+      body: G + L.map(g => nwRow(g)).join('') + H});
+  }
   function nwList() {
     const c = nwCoin(), d = nw.d, T = c === 'ECO' ? 'Fed, économie, géopolitique' : c ? NM[c] || c : 'Toute l\'actualité', tog = V.pick('Tri', [['', 'Important'], ['1', 'Tout']], nw.all ? '1' : '', 'nall');
-    const help = 'Une nouvelle est « importante » d\'après trois choses : ce que le prix a fait autour de sa parution, comparé à ses mouvements habituels ; le nombre de journaux qui en parlent ; et le sujet. Les prévisions de prix et les publicités sont mises de côté. Un mouvement en même temps ne prouve pas que la nouvelle en est la cause.';
+    const help = 'Une nouvelle est « importante » d\'après trois choses : ce que le prix a fait autour de sa parution, comparé à ses mouvements habituels ; le nombre de journaux qui en parlent ; et le sujet. Seul ce qui est vérifié apparaît : l\'organisme concerné l\'a publié lui-même, ou au moins deux sources indépendantes le donnent, dont une rédaction reconnue. Dans un titre, […] remplace un chiffre qu\'un seul journal donne. Un mouvement en même temps ne prouve pas que la nouvelle en est la cause.';
     if (nw.err && !d) return V.card({title: T, body: V.empty('Actualité indisponible', nw.err)});
     if (!d) return V.card({title: T, body: V.load('Lecture des journaux…')});
     if (!d.ready) return V.card({title: T, body: V.empty('Pas d\'actualité', d.why)});
-    const L = d.items.filter(g => nw.all || g.level >= 2), none = d.items.length;
-    if (!L.length) return V.card({title: T, help, right: tog, body: !d.read && d.first ? V.empty('Aucun journal ne répond', 'Vérifie ta connexion. Le terminal réessaie tout seul.') : !d.first ? V.load('Lecture des journaux…')
-      : V.empty(none ? `Rien d'important sur ${d.days} jours` : `Aucun article sur ${d.days} jours`, none ? `${none} nouvelle${none > 1 ? 's' : ''} ordinaire${none > 1 ? 's' : ''} : clique sur « Tout » pour les voir.` : 'Le terminal continue de chercher.')});
+    const top = new Set(nwFresh().map(g => g.id)), A = d.items.filter(g => g.sure), L = A.filter(g => !top.has(g.id) && (nw.all || g.level >= 2)), none = A.length - top.size;
+    const wait = d.wait ? ` ${d.wait} nouvelle${d.wait > 1 ? 's' : ''} des dernières 24 heures n'${d.wait > 1 ? 'ont' : 'a'} pas encore assez de preuves : ${d.wait > 1 ? 'elles ne sont pas montrées' : 'elle n\'est pas montrée'}.` : '';
+    if (!L.length) return V.card({title: T, help, right: tog, foot: wait.trim(), body: !d.read && d.first ? V.empty('Aucun journal ne répond', 'Vérifie ta connexion. Le terminal réessaie tout seul.') : !d.first ? V.load('Lecture des journaux…')
+      : V.empty(none > 0 || top.size ? 'Rien d\'autre d\'important, vérifié' : 'Rien de vérifié pour l\'instant', none > 0 ? `${none} nouvelle${none > 1 ? 's' : ''} ordinaire${none > 1 ? 's' : ''} vérifiée${none > 1 ? 's' : ''} : clique sur « Tout » pour les voir.` : 'Le terminal continue de chercher.')});
     let last = '';
-    return V.card({title: T, cls: 'nws', help, right: tog, body: L.map(g => { const k = nwDay(g.t), h = k !== last ? `<h4>${k}</h4>` : ''; last = k; return h + nwRow(g); }).join(''), foot: `Clique sur une nouvelle pour ouvrir les articles. Titres et liens seulement, l'article est sur le site du journal.`});
+    return V.card({title: T, cls: 'nws', help, right: tog, body: L.map(g => { const k = nwDay(g.t), h = k !== last ? `<h4>${k}</h4>` : ''; last = k; return h + nwRow(g); }).join(''), foot: `Clique sur une nouvelle pour ouvrir les articles, sur le site du journal.${wait}`});
   }
   function nwSide() {
     const d = nw.d, T = 'Ce qui a le plus bougé autour d\'une nouvelle'; if (!d || !d.ready) return '';
-    const L = d.items.filter(g => g.level >= 2 && odd(g) && moved(g)).sort((a, b) => Math.abs(moved(b)[0]) - Math.abs(moved(a)[0])).slice(0, 4), m = Math.max(...L.map(g => Math.abs(moved(g)[0])), 1);
-    const src = V.more('Les journaux lus', `<div class="nw-src">${d.sources.map(s => `<span class="${s.good ? 'ok' : 'no'}">${icon(s.good ? 'ok' : 'cross', 14)}${esc(s.name)}<small>${s.good ? 'lu ' + ago(Date.now() - (now() - s.ok)) : esc(s.error || 'pas encore lu')}</small></span>`).join('')}</div>`);
+    const L = d.items.filter(g => g.sure && g.level >= 2 && odd(g) && moved(g)).sort((a, b) => Math.abs(moved(b)[0]) - Math.abs(moved(a)[0])).slice(0, 4), m = Math.max(...L.map(g => Math.abs(moved(g)[0])), 1);
+    const src = V.more('Les journaux lus', `<div class="nw-src">${d.sources.map(s => `<span class="${s.good ? 'ok' : 'no'}">${icon(s.good ? 'ok' : 'cross', 14)}${esc(s.name)}<small>${s.good ? (ok(s.lag) ? `arrive en ${s.lag < 90 ? s.lag + ' s' : num(s.lag / 60) + ' min'}` : 'lu ' + ago(Date.now() - (now() - s.ok))) : esc(s.error || 'pas encore lu')}</small></span>`).join('')}</div>`);
     return V.card({title: T, help: 'Mouvement du prix autour de la parution, sur les sept derniers jours. Il est retenu à partir de quatre fois le mouvement habituel d\'une heure.', body: (L.length ? V.hbars(L.map(g => ({label: raw(g).length > 74 ? raw(g).slice(0, 72).trimEnd() + '…' : raw(g), sub: `${day(g.t, 'dm')}, ${g.on} ${moved(g)[1]}`, v: moved(g)[0], txt: pct(moved(g)[0])})), {div: true, max: m})
       : V.empty('Aucun mouvement anormal autour d\'une nouvelle', 'Sur les sept derniers jours, avec ce filtre.')) + src});
   }
   // une de la synthèse : les trois nouvelles les plus fortes des dernières 48 heures
   function nwTop() {
-    const d = nw.top; if (!d || !d.ready || !d.items.length) return '';
-    return V.card({title: 'À la une', cls: 'nws', right: '<a href="#/macro/news">Toute l\'actualité</a>', body: d.items.slice(0, 3).map(g => nwRow(g, true)).join('')});
+    const d = nw.top, v = d && d.ready && (d.live || [])[0], live = v && !d.items.slice(0, 3).some(g => g.id === v.id) ? v : null, G = d && d.ready ? nwGone(d.gone, true) : ''; if (!d || !d.ready || !d.items.length && !live && !G) return '';
+    return V.card({title: 'À la une', cls: 'nws', right: '<a href="#/macro/news">Toute l\'actualité</a>', body: G + (live ? '<h4>Tout juste vérifié</h4>' + nwRow(live, true) + (d.items.length ? '<h4>Depuis 48 heures</h4>' : '') : '') + d.items.slice(0, 3).map(g => nwRow(g, true)).join('')});
   }
   async function pullNews() {
     const id = ++nw.seq, c = nwCoin(), mine = tab === 'news';
@@ -368,12 +384,12 @@ var Macro = (() => {                                                     // rech
   // ---------- page ----------
   const PARTS = {
     sum: [['c4', 'wind', wind], ['c8', 'cone', cone], ['', 'top', nwTop], ['c6', 'odds', odds], ['c6', 'scen', scen], ['', 'next', nextEv]],
-    news: [['', 'nbar', nwBar], ['c8', 'nlist', nwList], ['c4', 'nside', nwSide]],
+    news: [['', 'nbar', nwBar], ['', 'nnow', nwNow], ['c8', 'nlist', nwList], ['c4', 'nside', nwSide]],
     cal: [['c7', 'up', upc], ['c5', 'past', past], ['c6', 'typ', typical], ['c6', 'surp', surp]],
     eco: [['c7', 'fed', fedCard], ['c5', 'quad', quad], ['c4', 'grow', () => comp('growth')], ['c4', 'infl', () => comp('inflation')], ['c4', 'rec', reces], ['c6', 'proj', proj], ['c6', 'stm', statement], ['', 'more', ecoMore]],
     market: [['c4', 'mk', markets], ['c4', 'corr', corr], ['c4', 'fng', fng], ['c4', 'dom', dom], ['c4', 'alts', alts], ['c4', 'after', after]],
     trend: [['c4', 'bias', bias], ['c4', 'why', why], ['c4', 'prob', prob], ['c7', 'lev', lev], ['c5', 'model', model]]};
-  const opened = new Set(), SUB = {sum: 'Le décor économique, et ce qu\'il peut changer pour le Bitcoin', news: 'Ce qui vient de tomber, et ce que le prix a fait', cal: 'Ce qui arrive, et ce que ça fait d\'habitude', eco: 'Où va l\'économie américaine, et la Fed avec elle', market: 'Ce que font les autres marchés, et où va l\'argent', trend: 'De quel côté penche la paire, et avec quelles preuves'};
+  const opened = new Set(), SUB = {sum: 'Le décor économique, et ce qu\'il peut changer pour le Bitcoin', news: 'Seulement ce qui est vérifié, et ce que le prix a fait', cal: 'Ce qui arrive, et ce que ça fait d\'habitude', eco: 'Où va l\'économie américaine, et la Fed avec elle', market: 'Ce que font les autres marchés, et où va l\'argent', trend: 'De quel côté penche la paire, et avec quelles preuves'};
   function head() {
     const L = list[per], I = !L ? [] : per === 'w' ? L.weeks.map(x => [x.week, weekName(x.week) + (x.current ? ' (en cours)' : '')]) : L.months.map(x => [x.month, cap(x.label) + (x.current ? ' (en cours)' : '')]), now = want[per] || (L && L.current) || '';
     return `<div class="ph"><h1>Macro</h1><span class="s">${SUB[tab]}${tab === 'trend' ? ' · ' + esc(base(LT.st.symbol)) : ''}</span><div class="rt">${tab === 'trend' || tab === 'news' ? '' : V.pick('Bilan', [['w', 'Semaine'], ['m', 'Mois']], per, 'per') + (I.length ? `<select class="sel" id="mxArch" title="Bilans précédents">${I.map(([k, n]) => `<option value="${esc(k)}"${k === now ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select>` : '') +
@@ -413,6 +429,7 @@ var Macro = (() => {                                                     // rech
   function choose(t) { tab = TABS.some(x => x[0] === t) ? t : 'sum'; try { localStorage.setItem(KEY, tab); } catch (e) { /* navigateur sans stockage */ } render(); if (tab === 'news' || tab === 'sum') pullNews(); }
   function init(lt, el) {
     LT = lt; box = el; if (!box) return;
+    if (typeof Fil !== 'undefined') Fil.on(() => { if (on && (tab === 'news' || tab === 'sum')) pullNews(); });              // V75 : relue dès que l'actualité change
     box.addEventListener('click', e => {
       const q = s => e.target.closest(s);
       if (q('[data-coin]')) { nw.coin = q('[data-coin]').dataset.coin; nw.d = null; render(true); pullNews(); }
@@ -427,8 +444,8 @@ var Macro = (() => {                                                     // rech
   }
   function show(sub) {
     on = true; shown = ''; if (sub && TABS.some(x => x[0] === sub)) tab = sub;
-    render(); if (!list.w) lists(); pull('w'); pull('m'); pullNews(); clearInterval(nw.timer); nw.timer = setInterval(() => { if (!document.hidden && (tab === 'news' || tab === 'sum')) pullNews(); }, 2e4); clearInterval(timer); timer = setInterval(() => { ['w', 'm'].forEach(k => { if (!want[k]) pull(k); }); }, 3e5);
+    render(); if (!list.w) lists(); pull('w'); pull('m'); pullNews(); clearInterval(nw.timer); nw.timer = setInterval(() => { if (!document.hidden && (tab === 'news' || tab === 'sum')) pullNews(); }, typeof Fil !== 'undefined' ? 6e4 : 2e4); clearInterval(timer); timer = setInterval(() => { ['w', 'm'].forEach(k => { if (!want[k]) pull(k); }); }, 3e5);
   }
-  return {init, show, hide: () => { on = false; clearInterval(timer); clearInterval(nw.timer); }, onAnalysis: a => { an = a; if (on && tab === 'news' && nw.sym !== LT.st.symbol) { nw.d = null; pullNews(); } render(); }, _: {windPos, biasPos, oddsRows, events, FNG, nw, nwRow, nwBar, nwList, nwSide, nwTop, nwCoin, pullNews, setTab: t => { tab = t; on = true; }, set: o => { if (o.an) an = o.an; if (o.w) rep.w = o.w; if (o.m) rep.m = o.m; if (o.per) per = o.per; if (o.LT) LT = o.LT; }, part: k => Object.values(PARTS).flat().find(p => p[1] === k)[2]()}};
+  return {init, show, hide: () => { on = false; clearInterval(timer); clearInterval(nw.timer); }, onAnalysis: a => { an = a; if (on && tab === 'news' && nw.sym !== LT.st.symbol) { nw.d = null; pullNews(); } render(); }, _: {windPos, biasPos, oddsRows, events, FNG, nw, nwRow, nwBar, nwNow, nwList, nwSide, nwTop, nwCoin, pullNews, setTab: t => { tab = t; on = true; }, set: o => { if (o.an) an = o.an; if (o.w) rep.w = o.w; if (o.m) rep.m = o.m; if (o.per) per = o.per; if (o.LT) LT = o.LT; }, part: k => Object.values(PARTS).flat().find(p => p[1] === k)[2]()}};
 })();
 if (typeof module !== 'undefined') module.exports = Macro;

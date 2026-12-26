@@ -133,9 +133,9 @@ def context(ctx: dict, t: dict) -> list:
 def news(n: dict, t: dict) -> str:
     """V74 : la nouvelle la plus importante des trois derniers jours sur cette crypto, ce que le prix a fait autour, et si elle va avec ou contre l'idée."""
     if not n.get("title"):
-        return f"Actualité : aucune grosse nouvelle sur {base(t['symbol'])} depuis {n['days']} jours."
+        return f"Actualité : aucune grosse nouvelle vérifiée sur {base(t['symbol'])} depuis {n['days']} jours."
     way = 1 if t["side"] == "long" else -1
-    return f"Actualité : « {n['title']} » ({n['who']}, {n['ago']})" + (f", {n['did']}" if n.get("did") else "") + \
+    return f"Actualité : « {n['title']} » ({n['who']}, {n['ago']}{', ' + n['check'] if n.get('check') else ''})" + (f", {n['did']}" if n.get("did") else "") + \
         (" : elle va dans le sens de l'idée." if n["sense"] == way else " : elle va contre l'idée." if n["sense"] == -way else ".")
 
 

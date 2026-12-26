@@ -505,7 +505,7 @@ function banner(kind, html) {
   b.className = kind; b.hidden = false;
   if (b.innerHTML !== html) b.innerHTML = html;
 }
-const NEED_API = 74;                                                   // niveau d'interface attendu du programme (server.py, API_LEVEL) : le détail par version est dans README.md
+const NEED_API = 75;                                                   // niveau d'interface attendu du programme (server.py, API_LEVEL) : le détail par version est dans README.md
 const LAUNCHER = /Mac/.test(navigator.platform || navigator.userAgent) ? 'Lancer-Terminal-Mac.command' : 'Lancer-Terminal-Windows.bat';
 const serverOld = () => !!st.cfg && !(st.cfg.api >= NEED_API);
 function updateBanner(d) {
@@ -1424,6 +1424,7 @@ function openSymbol(sym, page) {
   step('icônes', () => icons());
   step('historique', () => Passe.init(window.LT));                      // V70 : bougies plus anciennes, période ou date, échelle logarithmique
   step('contrôle des données', () => { if (window.Controle) Controle.init(window.LT); });                  // V70 : menu d'état
+  step('actualité', () => { if (hasMod('Fil')) Fil.init(window.LT); });                                    // V75 : prévenue dès qu'une nouvelle arrive
   step('panneau', () => { if (hasMod('Rail')) Rail.init(window.LT, $('#railBox')); else $('#railBox').innerHTML = modMissing('du panneau', 'rail.js'); });
   Object.entries(PAGE_MOD).forEach(([k, [name, box, file]]) => step(PAGES[k], () => { const m = modOf(name), el = document.getElementById(box); if (m) m.init(window.LT, el); else el.innerHTML = modMissing(PAGES[k], file); }));
   document.body.classList.toggle('theme-nuit', st.theme === 'nuit');

@@ -81,7 +81,7 @@ class Ideas:
         return (reports_mod.load(self.app.service.report_dirs, "ALL", "swing") or {}).get("chance")
 
     def news(self, tr: dict, now: int):
-        """V74 : ce que le message dit de l'actualité. La nouvelle la plus importante des trois derniers jours, celle qui va contre l'idée d'abord ;
+        """V74 : ce que le message dit de l'actualité. La nouvelle vérifiée (V75) la plus importante des trois derniers jours, celle qui va contre l'idée d'abord ;
         None si l'actualité n'est pas lue (rien n'est dit plutôt que « rien à signaler »)."""
         x = getattr(self.app, "actu", None)
         if x is None or not any(f["ok"] for f in x.feeds):
@@ -94,7 +94,7 @@ class Ideas:
         told = getattr(self.app, "newsalerts", None)
         if told is not None:
             told.cited(g)
-        return {"title": g["title"], "who": newsalert.who(g), "ago": newsalert.old(g, now), "did": newsalert.did(g), "sense": nv.sense(g, c), "level": g["level"], "url": g["url"]}
+        return {"title": g["title"], "who": newsalert.who(g), "ago": newsalert.old(g, now), "did": newsalert.did(g), "sense": nv.sense(g, c), "level": g["level"], "url": g["url"], "check": g["truth"]["label"].lower()}
 
     def compose(self, tr: dict, now: int) -> tuple:
         """(image, légende, texte) d'une idée. Chaque source est lue à part : une panne n'enlève que sa partie."""

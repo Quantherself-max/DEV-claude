@@ -165,7 +165,8 @@ class GroupeTest(unittest.TestCase):
         self.assertEqual(n(art(fr, 5, "C", "fr"), art(en, 4)), 1)
         self.assertEqual(n(art(fr, 17, "C", "fr"), art(en, 4)), 2)                                   # treize heures d'écart
         self.assertEqual(n(art(en, 5, "C"), art("Hyperliquid wallet hacked overnight", 4)), 2)        # même langue : un mot ne suffit pas
-        self.assertEqual(n(art("Bourse piratée", 5, "C", "fr"), art("Exchange hacked", 4)), 1)        # deux mots, sans crypto
+        self.assertEqual(n(art("Kraken piraté", 5, "C", "fr"), art("Kraken hacked", 4)), 1)          # deux mots, dont un nom, sans crypto
+        self.assertEqual(n(art("Bourse piratée", 5, "C", "fr"), art("Exchange hacked", 4)), 2)        # V75 : aucun nom, peut-être deux affaires : elles ne se confirment pas
         self.assertEqual(n(art("Zcash 2026", 5, "C", "fr"), art("Zcash 2026", 4)), 2)                 # un nombre n'est pas un fait
 
     def test_a_long_story_ends(self):
@@ -599,16 +600,17 @@ class LecteurTest(unittest.TestCase):
         self.assertNotIn("wallet", " ".join(g["title"] for g in a.stories))
 
     def test_when_the_sorting_is_done_again(self):
-        """Du neuf : au plus toutes les 20 secondes. Rien de neuf : chaque minute, ou toutes les 10 secondes tant qu'il manque un prix. Chaque tri est transmis aux alertes."""
+        """Du neuf : dans la seconde (V75), sauf si le tri est long. Rien de neuf : chaque minute, ou toutes les 10 secondes tant qu'il manque un prix. Chaque tri est transmis aux alertes."""
         a, told = self.make(), []
         a.on_sorted = lambda S: told.append(len(S))
         a.step()
         self.assertEqual(told, [2])
-        for blind, new, wait, want in ((False, False, 55, 0), (False, False, 65, 1), (False, True, 15, 0), (False, True, 25, 1), (True, False, 7, 0), (True, False, 12, 1), (False, False, 25, 0)):
+        for blind, new, cost, wait, want in ((False, False, 0, 55, 0), (False, False, 0, 65, 1), (False, True, 0, 0.5, 0), (False, True, 0, 1.2, 1), (False, True, 1, 5, 0), (False, True, 1, 6.5, 1),
+                                             (True, False, 0, 7, 0), (True, False, 0, 12, 1), (False, False, 0, 25, 0)):
             told.clear()
-            a.blind, a._new, a._sorted = blind, new, time.monotonic() - wait
+            a.blind, a._new, a._cost, a._sorted = blind, new, cost, time.monotonic() - wait
             a.step()
-            self.assertEqual(len(told), want, (blind, new, wait))
+            self.assertEqual(len(told), want, (blind, new, cost, wait))
 
     def test_the_oldest_leave_when_there_are_too_many(self):
         """Mémoire bornée ; et « rien de neuf » (304) n'est pas une panne."""
@@ -667,8 +669,10 @@ class LecteurTest(unittest.TestCase):
         self.assertGreater(next(g for g in a.stories if g["coins"] == ["ZEC"])["move"]["h1"], 15)
 
     def test_page_and_top(self):
-        self.web.pages["cryptoast"] = rss([(NOW - 3 * H, "La Fed baisse ses taux", "https://f.test/1"), (NOW - 60 * H, "La Fed parle des taux", "https://f.test/2")])
-        self.web.pages["jdc"] = rss([(NOW - 3 * H, "La Fed baisse ses taux, surprise", "https://g.test/1"), (NOW - 4 * H, "Une recette de cuisine", "https://g.test/2")])
+        self.web.pages["cryptoast"] = rss([(NOW - 3 * H, "La Fed baisse ses taux", "https://cryptoast.fr/1"), (NOW - 60 * H, "La Fed parle des taux", "https://cryptoast.fr/2")])
+        self.web.pages["jdc"] = rss([(NOW - 3 * H, "La Fed baisse ses taux, surprise", "https://journalducoin.com/1"), (NOW - 4 * H, "Une recette de cuisine", "https://journalducoin.com/2"), (NOW - 59 * H, "La Fed parle des taux et du dollar", "https://journalducoin.com/3"), (NOW - H, "Une rumeur sur Zcash", "https://journalducoin.com/4")])
+        self.web.pages["decrypt"] = rss([(NOW - H, "Zcash note published by Anthropic", "https://decrypt.co/1")])
+        self.web.pages["coindesk"] = rss([(NOW - H, "Zcash note published", "https://coindesk.com/1")])
         a = self.make()
         a.step()
         titles = lambda c: [g["title"] for g in a.page(c)["items"]]
@@ -698,7 +702,8 @@ class LecteurTest(unittest.TestCase):
 def story(level=3, h1=17.0, z=30.0, coins=("ZEC",), t=NOW - 10 * MIN, **kw):
     """odd suit z : un mouvement est anormal à partir de 4 fois l'habitude."""
     return {"id": "x", "ids": {"x", "y"}, "t": t, "title": "Zcash bondit", "url": "https://a.test/1", "src": "Cryptoast", "lang": "fr", "kind": "info", "wide": False, "coins": list(coins), "themes": ["techno"], "n": 6, "level": level, "on": coins[0] if coins else "BTC",
-            "move": {"h1": h1, "done": False, "before": 0.1, "since": h1, "usual": 1.1, "z": z, "zb": 0.1, "near": 0.2, "zn": 0.1, "calm": True, "k": "h1", "odd": z >= nv.Z_BIG, "path": []}, **kw}
+            "move": {"h1": h1, "done": False, "before": 0.1, "since": h1, "usual": 1.1, "z": z, "zb": 0.1, "near": 0.2, "zn": 0.1, "calm": True, "k": "h1", "odd": z >= nv.Z_BIG, "path": []},
+            "sure": True, "truth": {"s": "ok", "label": "Vérifiée", "why": "2 sources indépendantes : Cryptoast, The Block.", "n": 2}, **kw}
 
 
 class AlerteTest(unittest.TestCase):
@@ -715,7 +720,7 @@ class AlerteTest(unittest.TestCase):
     def test_a_major_news_with_an_abnormal_move(self):
         a = self.make()
         a.tick([story()])
-        self.assertEqual(self.sent[0].split("\n")[:4], ["🗞 Nouvelle majeure · ZEC", "« Zcash bondit »", "Cryptoast et 5 autres journaux, il y a 10 min.", "ZEC +17,0 % depuis (d'habitude ±1,1 % en une heure)."])
+        self.assertEqual(self.sent[0].split("\n")[:5], ["🗞 Nouvelle majeure · ZEC", "« Zcash bondit »", "Cryptoast et 5 autres journaux, il y a 10 min.", "Vérifiée : 2 sources indépendantes : Cryptoast, The Block.", "ZEC +17,0 % depuis (d'habitude ±1,1 % en une heure)."])
         self.assertTrue(self.sent[0].endswith("https://a.test/1"))
         a.tick([story(ids={"y", "z"})])                                                               # même nouvelle, un article de plus
         self.make().tick([story()])                                                                   # terminal relancé
@@ -787,7 +792,7 @@ class AlerteTest(unittest.TestCase):
         g, o = story(), lambda i, n=1, h=0.0, **kw: story(id=i, ids={i}, title=i, src="S", n=n, t=NOW - 10 * MIN - int(h * H), **kw)
         L = [g, o("petit"), o("gros", 4), o("moyen", 2), o("ancien", 9, 1.1), o("avis", 9, kind="avis"), o("Solana", 9, coins=("SOL",))]
         t = self.make().text(g, [], NOW, L).splitlines()
-        self.assertEqual(t[4:8], ["", "Au même moment :", "« gros » (S et 3 autres journaux)", "« moyen » (S et 1 autre journal)"])
+        self.assertEqual(t[5:9], ["", "Au même moment :", "« gros » (S et 3 autres journaux)", "« moyen » (S et 1 autre journal)"])
         self.assertNotIn("Au même moment :", self.make().text(g, [], NOW, [g]))
         self.assertIn("« pile une heure »", self.make().text(g, [], NOW, [g, o("pile une heure", 1, 1.0)]))
         L = [o("premier", 1, 0.5), o("deuxième", 1, 0.2), o("troisième", 1, 0.1)]
@@ -835,7 +840,7 @@ class AlerteTest(unittest.TestCase):
         g["move"].update(k="near", near=-6.0)
         self.assertEqual(na.did(g), "ZEC −6,0 % au moment de la parution (d'habitude ±1,1 % en une heure)")
         t = self.make().text(story(move=None), [{"symbol": "ZECUSDT", "side": "long", "stop": 700.0}], NOW)
-        self.assertEqual(t.splitlines()[3:5], ["", "Ton idée en cours, achat ZEC : pas de sens net pour l'instant. Prix 834,00 $, stop 700,00 $."])
+        self.assertEqual(t.splitlines()[4:6], ["", "Ton idée en cours, achat ZEC : pas de sens net pour l'instant. Prix 834,00 $, stop 700,00 $."])
 
     def test_refused_then_sent(self):
         a, self.good = self.make(), False
@@ -870,7 +875,7 @@ class IdeeTest(PilotTests):
     def test_news_against_the_idea_comes_first(self):
         for t in self.words(story(coins=("BTC",), t=T0 - H, title="Le Bitcoin bondit")):
             self.assertEqual(t.split("\n")[3], "⚠️ Une nouvelle majeure va contre cette idée : mets moins gros, ou attends la prochaine.")
-            self.assertIn("Actualité : « Le Bitcoin bondit » (Cryptoast et 5 autres journaux, il y a 1 h), BTC +17,0 % depuis (d'habitude ±1,1 % en une heure) : elle va contre l'idée.", t)
+            self.assertIn("Actualité : « Le Bitcoin bondit » (Cryptoast et 5 autres journaux, il y a 1 h, vérifiée), BTC +17,0 % depuis (d'habitude ±1,1 % en une heure) : elle va contre l'idée.", t)
         self.assertNotIn("⚠️", self.words(story(level=2, coins=("BTC",), t=T0 - H))[1])                  # importante, pas majeure : dite, sans alarme
 
     def test_news_with_the_idea(self):
@@ -879,7 +884,7 @@ class IdeeTest(PilotTests):
         self.assertIn("elle va dans le sens de l'idée", t)
 
     def test_quiet_or_unread(self):
-        self.assertIn("Actualité : aucune grosse nouvelle sur BTC depuis 3 jours.", self.words()[1])
+        self.assertIn("Actualité : aucune grosse nouvelle vérifiée sur BTC depuis 3 jours.", self.words()[1])
         self.assertNotIn("Actualité", self.words(ok=None)[1])                                         # aucun journal lu : on ne dit pas « rien »
         self.assertNotIn("Actualité", self.words(first=False)[1])
 
@@ -913,7 +918,7 @@ for _name in [n for n in dir(PilotTests) if n.startswith("test_")]:             
 
 class ServeurTest(unittest.TestCase):
     def test_route_settings_and_reasons(self):
-        web = FakeNews({"coindesk": rss([(int(time.time() * 1000) - H, "Zcash note published", "https://a.test/1")])})
+        web = FakeNews({"coindesk": rss([(int(time.time() * 1000) - H, "Zcash note published", "https://coindesk.com/1")])})
         self.addCleanup(web.close)
         with tempfile.TemporaryDirectory(**TMP_KW) as d:
             env = Path(d) / ".env"
@@ -926,7 +931,13 @@ class ServeurTest(unittest.TestCase):
                 get = lambda q: json.load(urllib.request.urlopen(f"http://127.0.0.1:{srv.server_address[1]}/api/news{q}"))
                 app.actu.step()
                 r = get("?coin=zecusdt")
-                self.assertEqual((r["ready"], r["coin"], [g["title"] for g in r["items"]], r["coins"]), (True, "ZEC", ["Zcash note published"], ["BTC", "ZEC"]))
+                self.assertEqual((r["ready"], r["coin"], [g["title"] for g in r["items"]], r["coins"], r["wait"]), (True, "ZEC", [], ["BTC", "ZEC"], 1))            # V75 : un seul journal : pas encore montrée
+                web.pages["decrypt"] = rss([(int(time.time() * 1000) - H, "Zcash note published by Anthropic", "https://decrypt.co/1")])
+                for f in app.actu.feeds:
+                    f["next"] = 0
+                app.actu._sorted = 0.0
+                app.actu.step()
+                self.assertEqual([(g["title"], g["n"]) for g in get("?coin=ZEC")["items"]], [("Zcash note published", 2)])
                 self.assertEqual((get("?coin=INCONNU")["coin"], get("?top=2")["items"]), ("", []))
                 self.assertTrue(app.get_settings()["newsTelegram"] if hasattr(app, "get_settings") else True)
                 app.actu = None
@@ -986,7 +997,7 @@ class ServeurTest(unittest.TestCase):
                 app.shutdown()
 
     def test_only_with_real_data(self):
-        sv = NS(recent_m5=None, source=NS(now_ms=lambda: NOW))
+        sv = NS(recent_m5=None, last_price=None, source=NS(now_ms=lambda: NOW))
         with tempfile.TemporaryDirectory(**TMP_KW) as d:
             self.assertIsNone(server.default_actu(Config(source="simulated", data_dir=d), sv))
             self.assertIsNone(server.default_actu(Config(source="binance", news_on=False, data_dir=d), sv))
@@ -1004,12 +1015,12 @@ class EcranTest(unittest.TestCase):
         cls.r = node(PAGE + r"""
 ctx.window = ctx; load('viz.js', 'macro.js'); const M = get('Macro')._, lt = LTF({api: () => Promise.reject(new Error('non'))}); M.set({LT: lt}); M.setTab('news');
 const w = h => clean(h).replace(/\s+/g, ' '), path = Array.from({length: 20}, (_, i) => [NOW - (20 - i) * 6e5, 100 + i]);
-const G = o => ({id: 'a', t: NOW - 2 * H1, last: NOW, title: 'Zcash <b>bondit</b>', url: 'https://a.test/1', src: 'Cryptoast', lang: 'fr', coins: ['ZEC'], themes: ['techno'], theme: 'Technique et sécurité', n: 6, kind: 'info', on: 'ZEC', level: 3,
+const G = o => ({id: 'a', t: NOW - 2 * H1, last: NOW, title: 'Zcash <b>bondit</b>', url: 'https://a.test/1', src: 'Cryptoast', lang: 'fr', coins: ['ZEC'], themes: ['techno'], theme: 'Technique et sécurité', n: 6, kind: 'info', on: 'ZEC', level: 3, sure: true, truth: {s: 'ok', label: 'Vérifiée', why: '2 sources indépendantes : Cryptoast, CoinDesk.', n: 2},
   move: {h1: 17.07, done: true, before: 0.5, near: 0.3, since: 12.3, usual: 1.1, z: 15, zb: 0.4, zn: 0.2, calm: true, k: 'h1', odd: true, path}, more: [{t: NOW - H1, title: 'Zcash rallies', url: 'https://b.test/2', src: 'CoinDesk', lang: 'en'}], ...o});
 out.row = M.nwRow(G({})); out.words = w(out.row); out.small = M.nwRow(G({}), true);
 const mv = o => ({move: {...G({}).move, h1: 0.2, z: 0.3, ...o}});
-out.before = w(M.nwRow(G(mv({before: 22, zb: 9, k: 'before'})))); out.near = w(M.nwRow(G(mv({near: -6, zn: 5, k: 'near'})))); out.calm = M.nwRow(G(mv({odd: false}))); out.vague = w(M.nwRow(G({vague: true, at: null, move: null, t: NOW - 26 * H1, more: [{t: 1, at: null, title: 'Z', url: 'https://b.test/2', src: 'Google', lang: 'fr'}]}))); out.mute = w(M.nwRow(G({move: {...G({}).move, since: null}}))); out.recap = w(M.nwRow(G({kind: 'resume', level: 0})));
-out.noMove = w(M.nwRow(G({move: null, n: 1, level: 1}))); out.trap = M.nwRow(G({url: 'javascript:alert(1)', more: []})); out.ad = w(M.nwRow(G({kind: 'pub', level: 0})));
+out.before = w(M.nwRow(G(mv({before: 22, zb: 9, k: 'before'})))); out.near = w(M.nwRow(G(mv({near: -6, zn: 5, k: 'near'})))); out.calm = M.nwRow(G(mv({odd: false}))); out.vague = w(M.nwRow(G({vague: true, at: null, move: null, t: NOW - 26 * H1, more: [{t: 1, at: null, title: 'Z', url: 'https://b.test/2', src: 'Google', lang: 'fr'}]}))); out.mute = w(M.nwRow(G({move: {...G({}).move, since: null}})));
+out.fresh = w(M.nwRow(G({move: {h1: 4.2, done: false, before: 0.5, since: 4.2, usual: 1.1, z: 3, k: 'h1', odd: false, path: []}}))); out.noMove = w(M.nwRow(G({move: null, n: 1, level: 1}))); out.trap = M.nwRow(G({url: 'javascript:alert(1)', more: []}));
 const D = o => ({ready: true, now: NOW, read: NOW - 2e4, first: true, coins: ['BTC', 'ZEC', 'HYPE'], coin: 'BTC', days: 7, items: [], sources: [{name: 'CoinDesk', ok: NOW, good: 1, of: 1, error: null}, {name: 'SEC', ok: null, good: 0, of: 1, error: 'HTTP 403'}], ...o});
 const list = o => { M.nw.d = o; return w(M.nwList()); };
 out.wait = list(null); out.off = list({ready: false, why: 'lecture coupée dans les réglages'}); out.none = list(D({})); out.dead = list(D({read: null})); out.first = list(D({read: null, first: false}));
@@ -1024,27 +1035,27 @@ M.nw.top = {ready: true, now: NOW, coins: ['BTC'], items: [1, 2, 3, 4].map(i => 
         for x in ("Majeure", "Cryptoast et 5 autres", "il y a 2 h", "Technique et sécurité", "+17,1 %", "ZEC en 1 heure", "ZEC : +17,1 % entre 10 minutes avant la parution et une heure après ; d'habitude, ±1,1 % en une heure.", "Depuis la parution : +12,3 %."):
             self.assertIn(x, self.r["words"])
         self.assertEqual(self.r["row"].count('rel="noopener noreferrer"'), 2)
-        self.assertIn("<svg", self.r["row"])
+        self.assertRegex(self.r["row"], r"</span><svg|</span><span class=.spark")
         self.assertTrue(self.r["small"].startswith('<a class="nw l3"'))
         self.assertIn("+22,0 %ZEC dans les 3 h d'avant", self.r["before"])
         self.assertIn("−6,0 %ZEC à la parution", self.r["near"])
-        self.assertIn("Résumé", self.r["recap"])
         self.assertTrue("+17,1 %" in self.r["mute"] and "Depuis la parution" not in self.r["mute"])
         self.assertRegex(self.r["vague"], r"^–Zcash.* · 22 déc\. · .*Cryptoast *Z *Google *$")            # jour seulement : jamais une heure inventée
         self.assertIn('class="nw-e"', self.r["calm"])                                                  # mouvement ordinaire : ni couleur, ni courbe
-        self.assertNotIn("<svg", self.r["calm"])
+        self.assertIn("</small></span><i></i>", self.r["calm"])
+        self.assertIn("ZEC : +4,2 % depuis la parution ; d'habitude, ±1,1 % en une heure.", self.r["fresh"])       # moins d'une heure : la phrase n'est dite qu'une fois
+        self.assertNotIn("Depuis la parution", self.r["fresh"])
         self.assertNotIn("%", self.r["noMove"])
         self.assertNotIn("javascript:", self.r["trap"])
-        self.assertIn("Publicité", self.r["ad"])
 
     def test_each_state_says_what_happens(self):
         r = self.r
         self.assertIn("Lecture des journaux", r["wait"])
         self.assertIn("lecture coupée dans les réglages", r["off"])
-        self.assertIn("Aucun article sur 7 jours", r["none"])
+        self.assertIn("Rien de vérifié pour l'instant", r["none"])
         self.assertIn("Aucun journal ne répond", r["dead"])
         self.assertIn("Lecture des journaux", r["first"])
-        self.assertIn("1 nouvelle ordinaire : clique", r["ordinary"])
+        self.assertIn("1 nouvelle ordinaire vérifiée : clique", r["ordinary"])
         self.assertTrue("Ordinaire" not in r["some"] and "Aujourd'hui" in r["some"] and "Hier" not in r["some"])
         self.assertTrue("Ordinaire" in r["all"] and "Hier" in r["all"])
         self.assertIn("en direct · 1 source sur 2", r["bar"])

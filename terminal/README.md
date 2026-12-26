@@ -1,7 +1,8 @@
-# Liq Terminal (V74)
+# Liq Terminal (V75)
 
 Un terminal **local**, qui tourne uniquement sur ton PC. Il rassemble :
 
+- **Une actualité vérifiée, et rien d'autre** (V75) : une nouvelle n'apparaît, à l'écran comme sur Telegram, qu'une fois officielle ou recoupée. Le reste n'est jamais montré ; si une nouvelle déjà affichée est démentie, le terminal le dit. Les journaux sont relus toutes les 15 à 60 secondes, sans clé.
 - **L'actualité minute par minute, et trois cryptos de plus** (V74) : un onglet Actualité dans la page Macro, trié par importance et par crypto, relié aux idées Telegram ; ETH, ZEC et HYPE partout ; et un bouton qui vérifie, sur la durée, si les zones de squeeze marchent vraiment (voir « V74 » plus bas).
 - **Les vraies positions ouvertes sur Hyperliquid, et les prix où elles sautent** (V73) : dans la page Quant, à quel prix acheteurs et vendeurs à levier sont entrés, combien de millions sont coincés en perte, où leurs stops et leurs liquidations se déclenchent, et de quel côté un squeeze serait le plus facile (voir « V73 » plus bas).
 - **Des idées de trade de 3 jours à 2 semaines, reçues même si le terminal était fermé** (V72) : 3 à 5 par mois, avec deux objectifs atteignables, une image qui explique pourquoi et comment, et une mesure sans tricher. Aussi : murs d'achat et de vente lisibles sur le graphique, « Qui est piégé ? » dans la page Quant, VWAP du trimestre avec des étoiles d'importance, volume profiles plus précis (voir « V72 » plus bas).
@@ -129,11 +130,54 @@ Six pages, toujours dans la barre du haut (en bas de l'écran sur un téléphone
 - **Au choix** (Réglages, « Ce que tu reçois ») : les bilans macro de la semaine et du mois en image, les gros paris d'options, et les alertes de zones, de poches balayées et d'annonces. Tout cela est coupé au départ.
 - **Tu peux écrire au bot** : `/etat`, `/idees`, `/aide`.
 
+## V75 : seulement l'actualité vérifiée, la plus rapide possible sans clé
+
+### Vraie d'abord
+**Tu ne vois que ce qui est vérifié.** Tant qu'une nouvelle n'a pas sa preuve, elle n'est nulle part : ni à l'écran, ni dans les idées de trade, ni sur Telegram. Il suffit d'une de ces preuves :
+
+| Statut | Ce qu'il faut |
+| --- | --- |
+| **Officielle** | L'organisme concerné l'a publiée sur son propre site (la Fed, la SEC). |
+| **Vérifiée** par la presse | Deux sources **indépendantes**, dont une rédaction reconnue. Un journal qui en cite un autre ne compte pas, un article recopié non plus, un communiqué payé ou un réseau social jamais. |
+| **Vérifiée** par la durée | Une rédaction reconnue reprise par deux autres journaux connus, ou quatre journaux connus chacun de leur côté, et aucun démenti pendant deux heures. |
+
+- **Les annonces sensibles attendent en plus une heure sans démenti** (piratage, justice, Fed, ETF, politique, cotation) ; un partenariat ou un rachat, deux heures.
+- **Deux titres contraires ne se confirment pas.** « La SEC approuve » et « la SEC rejette » partagent presque tous leurs mots : ils ne comptent jamais comme deux preuves. Même règle pour « Kraken piraté » et « KuCoin piraté », la Russie et la Chine, ou un piratage raconté de loin (hameçonnage de clients, procès, affaire d'une autre année). Si un journal connu écrit le contraire le même jour, il faut deux fois plus de sources, et une de plus, pour que la nouvelle s'affiche.
+- **Tes prix servent de garde-fou.** Un titre qui annonce un prix que tes bougies contredisent n'est jamais montré, même repris partout. À l'inverse, tes prix seuls ne suffisent pas : ils confirment « Bitcoin à 50 000 $ », pas ce que le titre ajoute derrière.
+- **Ce qui n'est pas montré** : une seule source, un journal inconnu, un titre au conditionnel ou en forme de question (il ne prouve rien non plus pour les autres), un titre qui mélange deux nouvelles dont une seule est recoupée, une prévision de prix, une publicité. Le bas de la liste dit seulement combien de nouvelles des dernières 24 heures attendent une preuve, jamais lesquelles.
+- **« À oublier »** : si une nouvelle déjà affichée est démentie, ou si son journal change son titre, elle ne s'efface pas en silence. Elle est barrée en haut de la page et dans le panneau du graphique pendant deux jours, avec la raison et le lien du démenti. Si elle était partie sur Telegram, un rectificatif part aussitôt, en plus des trois messages par jour.
+- **Les chiffres du titre sont vérifiés un par un.** Un chiffre qu'un seul journal donne est remplacé par […] ; si un autre journal raconte le même fait sans chiffre isolé, c'est son titre qui s'affiche. Écart accepté entre deux journaux : 8 %.
+- **Les imitations sont refusées** : un lien qui sort du site du journal, un « Bloomberg » publié ailleurs que chez Bloomberg, un vieil article remis en avant avec une date neuve.
+- **Une preuve doit raconter le même fait** : une rétrospective, une lettre du matin ou un nom de rubrique ne confirme rien, et un article relié à la nouvelle par un troisième non plus. Pour ce qui arrive tous les jours (entrées des ETF, achat d'une baleine), il faut la même somme.
+- **Rejoué sur quatre grandes fausses nouvelles** : Walmart et le Litecoin (2021), l'ETF de BlackRock (2023), le compte X piraté de la SEC (2024), la pause des droits de douane (2025). Avec des titres du même genre, aux heures où ils sont parus, aucune n'est jamais donnée pour vraie, et les quatre finissent démenties. Ces essais font partie des tests du terminal.
+- **Le prix à payer, c'est le temps.** Sur 24 nouvelles vérifiées, rejouées avec de vrais articles des 19 au 26 décembre 2026, il a fallu **2 h 35** entre le premier article et la preuve (valeur du milieu) : une heure au plus tôt pour un piratage, plus d'une demi-journée pour certaines. Une vraie nouvelle reprise par personne ne s'affichera jamais.
+- **Une nouvelle majeure vérifiée tard part quand même** sur Telegram : jusqu'à trois heures après sa vérification, et douze heures après sa parution. L'heure de parution est toujours dite.
+
+### Rapide ensuite
+- **Chaque journal dit combien de temps sa page reste la même** : le terminal la relit juste quand elle change, entre toutes les 15 secondes et toutes les minutes. S'il n'y a rien de neuf, presque rien n'est téléchargé. Un site lent ne retarde que lui.
+- **La page est prévenue** dès qu'une nouvelle est vérifiée ou retirée, au lieu de demander toutes les 20 secondes.
+- **Mesuré côte à côte, V74 contre V75** : 150 articles publiés au hasard pendant douze minutes sur onze faux journaux réglés comme les vrais (mêmes durées de copie). Du site du journal au terminal, il fallait **58 secondes** dans la V74 et **16** dans la V75 (valeur du milieu). La preuve arrive donc plus tôt, elle aussi. Le plus long vient des sites eux-mêmes : Cointelegraph sert la même page pendant cinq minutes, le terminal ne peut pas voir plus tôt ce qu'elle ne montre pas encore.
+- **Quand une de tes cryptos bouge anormalement en un quart d'heure**, ses sources sont relues aussitôt, puis de près pendant dix minutes, pour trouver ce qui vient de paraître. Le terminal le signale, sans dire pourquoi elle bouge.
+- **Plus de sources, toujours sans clé** : les « plans des nouvelles » que Bloomberg, The Block, Decrypt, Cryptoast et BeInCrypto publient pour les moteurs de recherche ; et Reuters, AP, le Wall Street Journal, le Financial Times, Axios et d'autres rédactions, par Google Actualités.
+- **31 flux à l'essai** (Maison-Blanche, BCE, CFTC, Unchained, The Defiant, Blockworks…) : leurs adresses viennent de listes ouvertes, et n'ont pas pu être essayées avant publication. Le terminal les tente en silence ; ceux qui répondent chez toi s'ajoutent tout seuls à « Les journaux lus ».
+
+### À l'écran
+- **« Tout juste vérifié »**, en haut de l'onglet Actualité : ce que le terminal a pu vérifier depuis moins d'une heure, avec l'heure de parution. Ouvre une nouvelle pour lire la preuve et les articles qui la racontent.
+- En dessous, toutes les nouvelles vérifiées des sept derniers jours : « Important » ou « Tout ».
+- « Les journaux lus » donne le temps que met chaque journal à arriver chez toi.
+- Une nouvelle majeure, ou une nouvelle à oublier, est annoncée en bas de l'écran, quelle que soit la page ouverte.
+
+### Limites
+- **Vérifiée ne veut pas dire certaine** : deux rédactions sérieuses peuvent se tromper ensemble. Les règles rendent l'erreur rare, pas impossible. Ouvre l'article avant d'agir.
+- **Google Actualités range les articles en retard** (un quart d'heure pour la valeur du milieu, de moins d'une minute à près d'une heure, sur 31 articles relevés dans la nuit du 26 décembre 2026) : pour Reuters, AP ou le Wall Street Journal, il n'y a pas de porte gratuite plus rapide.
+- **Les réseaux sociaux ne sont pas lus** : c'est là que naissent les fausses nouvelles, et leurs accès rapides sont payants.
+- Les salles de marché paient des agences pour recevoir une nouvelle à la seconde. Ce terminal ne les battra pas : il sert à savoir vite ce qui est vrai, pas à trader avant elles.
+
 ## V74 : l'actualité, ETH, ZEC et HYPE, et la preuve des zones de squeeze
 
 ### L'actualité (page Macro, onglet « Actualité »)
 - **D'où elle vient** : les flux publics des journaux (CoinDesk, Cointelegraph, The Block, Decrypt, DL News, Bloomberg, CNBC, la Fed, la SEC, Cryptoast, Journal du Coin, BeInCrypto) et la recherche Google Actualités pour chaque crypto suivie, en français et en anglais. **Aucune clé, aucun abonnement.** Seuls le titre, l'heure et le lien sont lus : l'article s'ouvre chez le journal. Essayé en vrai le 25 décembre 2026 : 24 flux sur 26 répondent. CoinDesk et CNBC ont refusé la lecture automatique : le terminal les redemande de moins en moins souvent, et leurs articles arrivent quand même par Google.
-- **À quelle vitesse** : les journaux suivis sont relus chaque minute. Google est relu toutes les trois minutes, sur la dernière heure, mais il range lui-même les articles en retard : un quart d'heure à une heure le plus souvent, relevé un soir de Noël sur peu d'articles. Une nouvelle reprise par un journal suivi arrive donc en une minute ou deux ; une nouvelle qui ne vient que de Google, plus tard.
+- **À quelle vitesse** (avant la V75) : les journaux suivis sont relus chaque minute. Google est relu toutes les trois minutes, sur la dernière heure, mais il range lui-même les articles en retard : un quart d'heure à une heure le plus souvent, relevé un soir de Noël sur peu d'articles. Une nouvelle reprise par un journal suivi arrive donc en une minute ou deux ; une nouvelle qui ne vient que de Google, plus tard.
 - **Ce qui est gardé** : sept jours. Une nouvelle ordinaire venue de Google est oubliée au bout de deux jours, pour ne pas alourdir le PC.
 - **Un clic sur BTC, ETH, SOL, ZEC, HYPE, PUMP ou Économie** ne garde que ce qui les concerne. L'onglet s'ouvre sur la crypto du graphique. Un tiret à la place de l'heure : Google n'a donné que le jour, l'effet sur le prix n'est alors pas mesuré. Les annonces de la Fed et de l'économie sont aussi rangées avec le Bitcoin.
 - **Un même fait raconté par dix journaux ne prend qu'une ligne**, avec le nombre de journaux qui en parlent.
